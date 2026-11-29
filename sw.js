@@ -6,9 +6,13 @@
  *   GitHub Pages' max-age can't serve stale code), falling back to the cache when offline or on a 5xx.
  * - Icons / fonts / images: CACHE-FIRST.
  * - Cross-origin requests (TomTom, Google APIs, anything else) are never intercepted or cached.
+ * - The scanner's page finder (any path containing /vendor/scan/, about 3.5 MB): CACHE-FIRST from its own cache MODEL_CACHE, which
+ *   activate never deletes (downloaded once per phone, not part of SHELL, so a release does not fetch it again).
  */
-const BUILD = 'a0965a41';
+const BUILD = '459f4ad9';
 const CACHE = 'waypoint-' + BUILD;
+const MODEL_CACHE = 'waypoint-scanmodel-1'; // the page finder's five files: kept across releases
+const MODEL_PATH = '/vendor/scan/';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'solver.js', 'reached.js', 'lunchbreak.js', 'budget.js', 'traveltimes.js', 'providers.js', 'storage.js', 'messages.js', 'daylog.js', 'geo.js', 'fuel.js', 'onboard.js', 'jobedit.js', 'wakelock.js', 'proof.js', 'camera.js', 'scan.js', 'manifest.json', 'icon-v2-192.png', 'icon-v2-512.png', 'maskable-v2-192.png', 'maskable-v2-512.png', 'apple-touch-icon-180.png', 'favicon-48.png', 'favicon-32.png', 'favicon.svg', 'symbol-on-light.svg', 'symbol-on-dark.svg', 'symbol-header-onlight.svg', 'logo-horizontal-on-dark.svg', 'whatsapp-glyph.svg'];
 const NEVER_CACHE = /(^|\.)(tomtom\.com|googleapis\.com)$/i; // belt and braces: these are cross-origin anyway
 const CODE = /\.(html|js|css|json)$/i;
@@ -23,7 +27,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       // only our own old caches: other sites on the same github.io origin share CacheStorage
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('waypoint-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('waypoint-') && k !== CACHE && k !== MODEL_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -50,9 +54,9 @@ async function networkFirst(e, isNav) {
   }
 }
 
-async function cacheFirst(e) {
+async function cacheFirst(e, name) {
   const req = e.request;
-  const cache = await caches.open(CACHE);
+  const cache = await caches.open(name || CACHE);
   const key = keyFor(req);
   const hit = await cache.match(key);
   if (hit) return hit;
@@ -67,6 +71,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || NEVER_CACHE.test(url.hostname)) return; // never touch APIs
   const isNav = req.mode === 'navigate';
+  if (!isNav && url.pathname.includes(MODEL_PATH)) { e.respondWith(cacheFirst(e, MODEL_CACHE)); return; } // before the CODE rule
   if (isNav || CODE.test(url.pathname) || url.pathname.endsWith('/')) e.respondWith(networkFirst(e, isNav));
   else if (STATIC.test(url.pathname)) e.respondWith(cacheFirst(e));
 });

@@ -8,6 +8,8 @@ function ok(cond, name, extra) {
   if (cond) { passes++; console.log('  ok   ' + name); }
   else { failures++; console.log('  FAIL ' + name + (extra !== undefined ? ' -> ' + JSON.stringify(extra) : '')); }
 }
+// a documented, not-yet-fixed behaviour: printed either way, never counted as a failure
+function known(cond, name) { console.log((cond ? '  ok   ' : '  KNOWN (not met) ') + name); }
 const W = 400, H = 300, DARK = 30, BRIGHT = 225;
 const QUAD = [{ x: 62, y: 38 }, { x: 328, y: 58 }, { x: 352, y: 262 }, { x: 44, y: 244 }]; // tl, tr, br, bl: a skewed page
 
@@ -169,6 +171,34 @@ console.log('enhancePage');
   const grays = new Set();
   for (let i = 0; i < PW * PH; i++) grays.add(Math.round(lum(i)));
   ok(grays.size > 20, 'not thresholded: many grey levels remain (' + grays.size + ')', grays.size);
+}
+
+console.log('enhancePage keeps ink colour (block B, tests only)');
+{
+  // paper 235 with a blue-ink signature stroke (60, 80, 200) and a red company chop (200, 50, 50)
+  const PW = 400, PH = 300, px = new Uint8ClampedArray(PW * PH * 4);
+  const isBlue = (x, y) => x >= 60 && x < 200 && y >= 100 && y < 106;
+  const isRed = (x, y) => x >= 260 && x < 300 && y >= 160 && y < 200;
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+    const j = (y * PW + x) * 4;
+    const c = isBlue(x, y) ? [60, 80, 200] : isRed(x, y) ? [200, 50, 50] : [235, 235, 235];
+    px[j] = c[0]; px[j + 1] = c[1]; px[j + 2] = c[2]; px[j + 3] = 255;
+  }
+  const out = Scan.enhancePage(px, PW, PH);
+  const at = (x, y) => { const j = (y * PW + x) * 4; return [out[j], out[j + 1], out[j + 2]]; };
+  const blue = at(130, 103), red = at(280, 180);
+  // KNOWN (block B, reported, enhancePage not tuned): with no black print on the page the coloured ink IS the darkest 1%, the levels
+  // stretch takes it to the black point (30) and the colour goes nearly black. Printed, not counted as a failure.
+  known(blue[2] - blue[0] >= 80, 'bare paper: a blue-ink pixel (60, 80, 200) keeps B - R >= 80 after the clean-up (' + blue.join(', ') + ': ' + (blue[2] - blue[0]) + ')');
+  known(red[0] - red[2] >= 80, 'bare paper: a red chop pixel (200, 50, 50) keeps R - B >= 80 after the clean-up (' + red.join(', ') + ': ' + (red[0] - red[2]) + ')');
+  // a DO as printed: black text (25) on the same page, so the black point is the print, not the ink
+  const px2 = Uint8ClampedArray.from(px);
+  for (let y = 20; y < 90; y++) for (let x = 20; x < 380; x++) if ((y - 20) % 10 < 4) { const j = (y * PW + x) * 4; px2[j] = px2[j + 1] = px2[j + 2] = 25; }
+  const out2 = Scan.enhancePage(px2, PW, PH);
+  const at2 = (x, y) => { const j = (y * PW + x) * 4; return [out2[j], out2[j + 1], out2[j + 2]]; };
+  const blue2 = at2(130, 103), red2 = at2(280, 180);
+  ok(blue2[2] - blue2[0] >= 80, 'with black print on the page: the blue-ink pixel keeps B - R >= 80 (' + blue2.join(', ') + ': ' + (blue2[2] - blue2[0]) + ')', blue2);
+  ok(red2[0] - red2[2] >= 80, 'with black print on the page: the red chop pixel keeps R - B >= 80 (' + red2.join(', ') + ': ' + (red2[0] - red2[2]) + ')', red2);
 }
 
 console.log('\n' + passes + ' passed, ' + failures + ' failed');

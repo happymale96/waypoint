@@ -10,7 +10,7 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const tests = fs.readdirSync(path.join(ROOT, 'test')).filter((f) => f.endsWith('.test.js')).sort().map((f) => 'test/' + f);
-const checks = ['check-icons.js', 'check-route-buttons.js', 'check-header-contrast.js', 'check-places-card.js', 'check-places-layout.js'].map((f) => 'tools/' + f);
+const checks = ['check-icons.js', 'check-route-buttons.js', 'check-header-contrast.js', 'check-places-card.js', 'check-places-layout.js', 'check-sw-model.js'].map((f) => 'tools/' + f);
 const smokes = fs.readdirSync(path.join(ROOT, 'tools')).filter((f) => /^smoke-.*\.js$/.test(f)).sort().map((f) => 'tools/' + f);
 const all = tests.concat(checks, smokes);
 

@@ -7,7 +7,7 @@
  *   - each PNG's IHDR width/height match its declared size (manifest "sizes", <link sizes>, or the size in the name)
  *   - each copied PNG/SVG's SHA-256 equals the matching line in the pack's SHA256SUMS.txt
  *   - the manifest has "any" and "maskable" entries at 192 and 512
- *   - every SHELL entry in sw.js and tools/stamp-sw.js (except './') exists on disk
+ *   - every SHELL entry in sw.js (except './') exists on disk, and so does every file tools/stamp-sw.js hashes (read from sw.js)
  *   - the four -v2 manifest icons have their fixed SHA-256 values
  */
 const fs = require('fs');
@@ -79,14 +79,19 @@ if (packDir) Object.entries(MAP).forEach(([repoFile, packFile]) => {
 });
 
 console.log('service worker SHELL files exist');
-for (const f of ['sw.js', path.join('tools', 'stamp-sw.js')]) {
-  const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+{
+  const src = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const m = /const SHELL = \[([\s\S]*?)\];/.exec(src);
-  ok(!!m, f + ' has a SHELL list');
+  ok(!!m, 'sw.js has a SHELL list');
   if (m) for (const e of m[1].matchAll(/'([^']+)'/g)) {
     if (e[1] === './') continue;
-    ok(fs.existsSync(path.join(ROOT, e[1])), f + ' SHELL: ' + e[1] + ' exists');
+    ok(fs.existsSync(path.join(ROOT, e[1])), 'sw.js SHELL: ' + e[1] + ' exists');
   }
+}
+// tools/stamp-sw.js has no list of its own since block B: it hashes sw.js's SHELL (plus sw.js)
+{
+  const stamped = require(path.join(ROOT, 'tools', 'stamp-sw.js')).SHELL;
+  ok(Array.isArray(stamped) && stamped.length > 10 && stamped.every((f) => fs.existsSync(path.join(ROOT, f))), 'tools/stamp-sw.js hashes sw.js\'s SHELL: ' + (stamped ? stamped.length : 0) + ' files, all exist');
 }
 
 console.log('renamed manifest icons keep their exact bytes (SHA-256)');

@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'a0965a41'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '459f4ad9'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -2990,12 +2990,45 @@
     } catch (e) { /* no IndexedDB: proof capture still opens; nothing to restore */ }
     try { await Proof.runRetention(Date.now()); } catch (e) { /* ignore */ }
   }
+  // ---------- the scanner's page finder (block B): five self-hosted files, downloaded once per phone, then offline ----------
+  // 5 s after load, once, when idle and online: Scan.mlPrefetch fetches the files missing from the model cache (scan.js owns the
+  // model and its files; app.js itself sends no request). Nothing else depends on it: without it the corner screen uses the old method.
+  const SCAN_MODEL_CACHE = 'waypoint-scanmodel-1'; // the same name as sw.js's MODEL_CACHE
+  let scanModel = 'downloading'; // 'ready' | 'downloading' | 'unavailable'
+  function scanModelText() {
+    const failed = window.Scan && Scan.mlState && Scan.mlState() === 'failed';
+    if (scanModel === 'ready' && !failed) return 'Scanner: page finder ready';
+    if (scanModel === 'downloading' && !failed) return 'Scanner: page finder downloading (3.5 MB, once)';
+    return 'Scanner: page finder not available - corners by the old method';
+  }
+  function scanModelShow(state) {
+    scanModel = state;
+    const el = document.getElementById('scanModelLine');
+    if (el) el.textContent = scanModelText();
+  }
+  const scanModelCached = () => (window.Scan && Scan.mlCached ? Scan.mlCached(SCAN_MODEL_CACHE) : Promise.resolve(false));
+  async function scanModelPrefetch() {
+    try {
+      if (await scanModelCached()) { scanModelShow('ready'); return; }
+      if (!('caches' in window) || typeof WebAssembly !== 'object' || !navigator.onLine || !window.Scan || !Scan.mlPrefetch) { scanModelShow('unavailable'); return; }
+      scanModelShow('downloading');
+      scanModelShow((await Scan.mlPrefetch(SCAN_MODEL_CACHE)) ? 'ready' : 'unavailable');
+    } catch (e) { scanModelShow('unavailable'); }
+  }
+  function scheduleScanModel() {
+    scanModelCached().then((hit) => scanModelShow(hit ? 'ready' : ('caches' in window && typeof WebAssembly === 'object' && navigator.onLine) ? 'downloading' : 'unavailable')).catch(() => scanModelShow('unavailable'));
+    setTimeout(() => {
+      const go = () => { scanModelPrefetch(); };
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(go, { timeout: 10000 }); else go();
+    }, 5000);
+  }
   function proofSettingsCard(s) {
     const line = h('div', { class: 'muted', id: 'proofLine' }, 'Checking…');
     Promise.all([Proof.usage().catch(() => ({ count: 0, bytes: 0 })), Proof.persisted()]).then(([u, prot]) => {
       line.textContent = u.count + (u.count === 1 ? ' delivery' : ' deliveries') + ' · ' + (u.bytes / 1048576).toFixed(1) + ' MB on this phone · kept 2 years · storage: ' + (prot ? 'protected' : 'not protected');
     });
     return h('div', { class: 'card', id: 'proofCard' }, h('h2', { style: 'margin-top:0' }, 'Proof of delivery'), line,
+      h('div', { class: 'muted', id: 'scanModelLine' }, scanModelText()),
       h('label', { class: 'check-row' },
         h('input', { type: 'checkbox', id: 'proofCaptionFirst', checked: !!s.proofCaptionFirst, style: 'width:auto;min-height:0', onchange: (e) => { s.proofCaptionFirst = e.target.checked; saveSettings(); } }),
         ' Send caption with first photo (2 steps)'));
@@ -3945,6 +3978,7 @@
     watchLocationPermission();
     setupServiceWorker();
     proofsOnLoad(); // SEND buttons, a draft proof's sheet, retention (once per load); never blocks
+    scheduleScanModel(); // the scanner's page finder: one download per phone, 5 s after load, when idle and online
   }).catch((e) => banner('Startup failed: ' + e.message, 'error'));
 
   window.WaypointDebug = { S, doPlan, render, minuteTick, wake };

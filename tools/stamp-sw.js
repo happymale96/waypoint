@@ -13,9 +13,15 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
-const SHELL = ['index.html', 'styles.css', 'app.js', 'solver.js', 'reached.js', 'lunchbreak.js', 'budget.js', 'traveltimes.js', 'providers.js', 'storage.js', 'messages.js', 'daylog.js', 'geo.js', 'fuel.js', 'onboard.js', 'jobedit.js', 'wakelock.js', 'proof.js', 'camera.js', 'scan.js',
-  'manifest.json', 'icon-v2-192.png', 'icon-v2-512.png', 'maskable-v2-192.png', 'maskable-v2-512.png', 'apple-touch-icon-180.png', 'favicon-48.png', 'favicon-32.png', 'favicon.svg',
-  'symbol-on-light.svg', 'symbol-on-dark.svg', 'symbol-header-onlight.svg', 'logo-horizontal-on-dark.svg', 'whatsapp-glyph.svg', 'sw.js'];
+// the files hashed: sw.js's own SHELL array (read from sw.js, so the precache list and the stamp cannot drift; './' is index.html,
+// already in the list) plus sw.js itself
+function shellFromSw() {
+  const m = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8').match(/const SHELL = \[([^\]]*)\]/);
+  if (!m) { console.error('No SHELL array found in sw.js'); process.exit(2); }
+  const list = m[1].split(',').map((s) => s.trim().replace(/^'|'$/g, '')).filter((f) => f && f !== './');
+  return Array.from(new Set(list.concat(['sw.js'])));
+}
+const SHELL = shellFromSw();
 const SW_RE = /const BUILD = '[^']*';/;
 const APP_RE = /const BUILD_STAMP = '[^']*';/;
 const TEXT = /\.(html|css|js|json)$/;
@@ -42,6 +48,7 @@ function current(f, re) {
   return m ? m[0].match(/'([^']*)'/)[1] : null;
 }
 
+if (require.main !== module) { module.exports = { SHELL, computeStamp }; return; }
 const stamp = computeStamp();
 const inSw = current('sw.js', SW_RE), inApp = current('app.js', APP_RE);
 

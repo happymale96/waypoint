@@ -5,6 +5,10 @@
  * (drawn at devicePixelRatio) with four draggable corner handles (placed at detectPage's corners, or inset 8% when it finds
  * none), a magnifier while dragging, the "Clean up page" toggle, the still's pixel size in small text, and Use (the warp samples
  * the full still; long side min(2000, the corners' span), never upscaled) / Keep as shot / Retake. sizeOf(blob).
+ * Block B: the page finder model (vendor/scan, self-hosted, loaded lazily: mlCorners, one session, numThreads 1, never throws);
+ * pickCorners (model when score >= 0.5, convex, >= 15% of the frame; else detectPage; else inset 8%); refineQuad (the model's corners
+ * moved onto the strongest page-brighter edge near each side). The corner screen waits up to 1,200 ms for the model only when it is
+ * already loaded; otherwise it uses detectPage at once and starts loading the model for the next photo.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(root);
@@ -253,6 +257,91 @@
     return isConvexQuad(f) ? f : q;
   }
 
+  // ---------- edge refine (block B: after the page finder model) ----------
+  // bilinear sample of a gray image at (u, v) in pixel coordinates (pixel i covers [i, i + 1], its centre at i + 0.5), edges clamped
+  function sampleAt(gray, w, h, u, v) {
+    let x = u - 0.5, y = v - 0.5;
+    if (x < 0) x = 0; else if (x > w - 1) x = w - 1;
+    if (y < 0) y = 0; else if (y > h - 1) y = h - 1;
+    const x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1), fx = x - x0, fy = y - y0;
+    const a = gray[y0 * w + x0], b = gray[y0 * w + x1], c = gray[y1 * w + x0], d = gray[y1 * w + x1];
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+  }
+  const lineThrough = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1e-9, nx = -dy / L, ny = dx / L; return { nx, ny, c: nx * a.x + ny * a.y }; };
+  const REFINE_SAMPLES = 40, REFINE_SEARCH = 0.03, REFINE_MIN_STEP = 12, REFINE_MIN_PTS = 8, REFINE_MAX_MOVE = 0.04;
+  // refineQuad(gray, w, h, quad [tl, tr, br, bl]) -> [tl, tr, br, bl]: each side moved onto the page's real edge. Per side: 40 points
+  // along it; at each, along the side's normal within +/- 3% of the image diagonal, the strongest luminance step that is brighter on
+  // the page side (steps under 12 grey levels ignored), at sub-pixel precision (where the profile crosses half-way between its two
+  // levels); a robust line (fitLine) through the kept points; a side with fewer than 8 kept points keeps its input line. Corners =
+  // the intersections. A corner that moved more than 4% of the diagonal keeps its input position; a non-convex result -> the input.
+  function refineQuad(gray, w, h, quad) {
+    if (!gray || !quad || quad.length !== 4 || !(w > 2) || !(h > 2)) return quad;
+    const q = quad.map((p) => ({ x: +p.x, y: +p.y }));
+    if (!isConvexQuad(q)) return q;
+    const diag = Math.hypot(w, h), R = Math.max(3, Math.round(REFINE_SEARCH * diag));
+    const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4, cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+    const f = (x, y) => sampleAt(gray, w, h, x, y);
+    const lines = [], changed = [];
+    for (let s = 0; s < 4; s++) {
+      const a = q[s], b = q[(s + 1) % 4];
+      const input = lineThrough(a, b);
+      // the outward normal (away from the page centre)
+      let nx = input.nx, ny = input.ny;
+      if (nx * (cx - a.x) + ny * (cy - a.y) > 0) { nx = -nx; ny = -ny; }
+      const pts = [];
+      for (let i = 0; i < REFINE_SAMPLES; i++) {
+        const t = 0.05 + 0.9 * i / (REFINE_SAMPLES - 1);
+        const px = a.x + (b.x - a.x) * t, py = a.y + (b.y - a.y) * t;
+        // the step at offset k: the mean of 2 px inside minus the mean of 2 px outside (inside = towards the page)
+        let best = -1, bk = 0;
+        for (let k = -R; k <= R; k++) {
+          const ins = (f(px + nx * (k - 1), py + ny * (k - 1)) + f(px + nx * (k - 2), py + ny * (k - 2))) / 2;
+          const out = (f(px + nx * (k + 1), py + ny * (k + 1)) + f(px + nx * (k + 2), py + ny * (k + 2))) / 2;
+          const g = ins - out;
+          if (g > best) { best = g; bk = k; }
+        }
+        if (best < REFINE_MIN_STEP) continue;
+        // sub-pixel: where the profile crosses half-way between the page level and the outside level, near bk
+        const hiL = f(px + nx * (bk - 3), py + ny * (bk - 3)), loL = f(px + nx * (bk + 3), py + ny * (bk + 3)), mid = (hiL + loL) / 2;
+        let e = bk, prev = f(px + nx * (bk - 2.5), py + ny * (bk - 2.5));
+        for (let d = bk - 2.25; d <= bk + 2.5 + 1e-9; d += 0.25) {
+          const cur = f(px + nx * d, py + ny * d);
+          if (prev > mid && cur <= mid) { e = d - 0.25 + 0.25 * (prev - mid) / ((prev - cur) || 1e-9); break; }
+          prev = cur;
+        }
+        pts.push({ x: px + nx * e, y: py + ny * e });
+      }
+      const L = pts.length >= REFINE_MIN_PTS ? fitLine(pts, 4, 0.2) : null;
+      lines.push(L || input);
+      changed.push(!!L);
+    }
+    if (!changed.some(Boolean)) return q;
+    // tl = left x top, tr = top x right, br = right x bottom, bl = bottom x left
+    const pairs = [[3, 0], [0, 1], [1, 2], [2, 3]];
+    const out = pairs.map(([i, j], c) => {
+      if (!changed[i] && !changed[j]) return q[c];
+      const p = intersect(lines[i], lines[j]);
+      if (!p || !isFinite(p.x) || !isFinite(p.y) || Math.hypot(p.x - q[c].x, p.y - q[c].y) > REFINE_MAX_MOVE * diag) return q[c];
+      return p;
+    });
+    return isConvexQuad(out) ? out : q;
+  }
+
+  // ---------- which corners the corner screen starts from ----------
+  const ML_MIN_SCORE = 0.5, ML_MIN_AREA = 0.15;
+  const quadArea = (q) => { let s = 0; for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; s += a.x * b.y - b.x * a.y; } return Math.abs(s) / 2; };
+  // pickCorners(ml {corners, score} | null, classical [4] | null, w, h) -> {corners, source: 'ml' | 'classical' | 'inset'}.
+  // The model's corners when its score >= 0.5, they form a convex quadrilateral and it covers >= 15% of the frame; else detectPage's
+  // corners when it found a page; else inset 8%.
+  function pickCorners(ml, classical, w, h) {
+    const c = ml && ml.corners;
+    if (c && c.length === 4 && typeof ml.score === 'number' && ml.score >= ML_MIN_SCORE && isConvexQuad(c) && quadArea(c) >= ML_MIN_AREA * w * h) {
+      return { corners: c.map((p) => ({ x: p.x, y: p.y })), source: 'ml' };
+    }
+    if (classical && classical.length === 4) return { corners: classical.map((p) => ({ x: p.x, y: p.y })), source: 'classical' };
+    return { corners: insetCorners(w, h), source: 'inset' };
+  }
+
   // ---------- page clean-up (the warped DO only) ----------
   // enhancePage(rgba, w, h) -> new RGBA pixels: even lighting (the paper's brightness per region, from a coarse 90th-percentile map
   // of the luminance - blocks of 1/48 of the long side - dark blocks filled from their neighbours, two 5 x 5 box blurs, divided out), levels (paper near 245, the darkest 1% of ink near 30),
@@ -498,15 +587,88 @@
   async function sizeOf(blob) {
     try { const b = await bitmapOf(blob); const r = { w: b.width, h: b.height }; try { b.close && b.close(); } catch (e) { /* ignore */ } return r; } catch (e) { return null; }
   }
-  // corners for a still: detectPage on a <= DETECT_LONG px copy (corners scaled back to the full still's pixels), else inset 8%
-  function cornersFor(bmp) {
+  // ---------- the page finder model (vendor/scan, self-hosted; loaded on first use, one session kept) ----------
+  const ML_WAIT = 1200;
+  const ML = { mod: null, loading: null, ready: false, failed: false, hook: null };
+  const mlBase = () => new URL('vendor/scan/', (root.document && root.document.baseURI) || root.location.href).href;
+  const mlOpts = () => ({ assetBaseUrl: mlBase(), numThreads: 1 });
+  // load the model (module + session) once; resolves true / false, never throws
+  function mlLoad() {
+    if (ML.ready) return Promise.resolve(true);
+    if (!ML.loading) {
+      ML.loading = (async () => {
+        try {
+          const m = await import('./vendor/scan/scanic-mlDetector.js');
+          await m.initializeMl(mlOpts());
+          ML.mod = m; ML.ready = true; ML.failed = false;
+          return true;
+        } catch (e) { ML.failed = true; ML.loading = null; return false; }
+      })();
+    }
+    return ML.loading;
+  }
+  // mlCorners(bitmap) -> Promise<{corners: [tl, tr, br, bl] in the still's pixels, score} | null>. Never throws.
+  async function mlCornersReal(bmp) {
+    try {
+      if (!(await mlLoad())) return null;
+      const r = await ML.mod.detectDocumentMl(bmp, mlOpts());
+      const c = r && r.corners;
+      if (!c || !c.topLeft || !c.topRight || !c.bottomRight || !c.bottomLeft) return null;
+      const corners = [c.topLeft, c.topRight, c.bottomRight, c.bottomLeft].map((p) => ({ x: +p.x, y: +p.y }));
+      if (corners.some((p) => !isFinite(p.x) || !isFinite(p.y))) return null;
+      return { corners, score: typeof r.score === 'number' ? r.score : null };
+    } catch (e) { return null; }
+  }
+  async function mlCorners(bmp) {
+    if (ML.hook) { try { return (await ML.hook(bmp)) || null; } catch (e) { return null; } }
+    return mlCornersReal(bmp);
+  }
+  // the five files, for the one-time download (app.js, 5 s after load): which are already in the model cache, and fetching the rest
+  // into it (the worker stores them too; the page stores them so it works before the worker controls the page). This site only.
+  const ML_FILES = ['scanic-mlDetector.js', 'scanic-ort.wasm.min.js', 'doccornernet_lean.ort', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs'];
+  const mlUrls = () => ML_FILES.map((f) => mlBase() + f);
+  async function mlCached(cacheName) {
+    if (!root.caches || typeof root.WebAssembly !== 'object') return false;
+    const c = await root.caches.open(cacheName);
+    return (await Promise.all(mlUrls().map((u) => c.match(u)))).every(Boolean);
+  }
+  async function mlPrefetch(cacheName) {
+    const c = await root.caches.open(cacheName);
+    for (const u of mlUrls()) {
+      if (await c.match(u)) continue;
+      const res = await root.fetch(u);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      await c.put(u, res);
+    }
+    return mlCached(cacheName);
+  }
+  // the model is loaded (or a test hook stands in for it): the corner screen waits for it
+  const mlLoaded = () => !!ML.hook || ML.ready;
+  // 'ready' | 'loading' | 'failed' | 'idle' (the Settings line)
+  const mlState = () => (ML.ready ? 'ready' : ML.failed ? 'failed' : ML.loading ? 'loading' : 'idle');
+  // tests: replace mlCorners (fn(bitmap) -> Promise<{corners, score} | null>); null puts the real one back
+  const setMl = (fn) => { ML.hook = typeof fn === 'function' ? fn : null; };
+  const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+
+  // corners for a still, worked on a <= DETECT_LONG px copy and scaled back to the full still's pixels: when the model is loaded,
+  // its corners (waited for up to 1,200 ms) refined onto the edges (refineQuad); when it is not, detectPage at once (and the model
+  // starts loading for next time). pickCorners decides: model, else detectPage, else inset 8%.
+  async function cornersFor(bmp) {
     const k = Math.min(1, DETECT_LONG / Math.max(bmp.width, bmp.height));
     const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
     const c = root.document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, w, h);
-    const found = detectPage(toGray(g.getImageData(0, 0, w, h).data, w, h), w, h);
+    const gray = toGray(g.getImageData(0, 0, w, h).data, w, h);
     const s = bmp.width / w, t = bmp.height / h;
-    return found ? { found: true, corners: found.map((p) => ({ x: p.x * s, y: p.y * t })) } : { found: false, corners: insetCorners(bmp.width, bmp.height) };
+    let ml = null;
+    if (mlLoaded()) {
+      const r = await within(mlCorners(bmp), ML_WAIT);
+      if (r && r.corners) ml = { corners: r.corners.map((p) => ({ x: p.x / s, y: p.y / t })), score: r.score };
+    } else mlLoad(); // not now: for the next DO photo
+    const classical = detectPage(gray, w, h);
+    const pick = pickCorners(ml, classical, w, h);
+    const corners = pick.source === 'ml' ? refineQuad(gray, w, h, pick.corners) : pick.corners;
+    return { found: pick.source !== 'inset', source: pick.source, corners: corners.map((p) => ({ x: p.x * s, y: p.y * t })) };
   }
 
   const CLEAN_KEY = 'waypoint:meta:scanClean'; // the corner screen's "Clean up page" (on unless turned off; remembered)
@@ -521,7 +683,7 @@
     return new Promise(async (resolve) => {
       let bmp;
       try { bmp = await bitmapOf(blob); } catch (e) { resolve({ action: 'keep', blob, srcW: null, srcH: null, cleaned: false }); return; } // undecodable: kept as shot
-      const det = cornersFor(bmp);
+      const det = await cornersFor(bmp);
       let pts = det.corners.map((p) => ({ x: p.x, y: p.y }));
       const img = el('canvas', { class: 'scan-img', id: 'scanImg' });
       const svg = root.document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -629,5 +791,6 @@
   const closeCornerScreen = () => { if (current) current.close(); };
   const cornerScreenOpen = () => !!current;
 
-  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, orderCorners, homography, apply, outputSize, warp, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf };
+  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, pickCorners, orderCorners, homography, apply, outputSize, warp, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
+    mlCorners, mlLoad, mlState, mlCached, mlPrefetch, ML_FILES, _setMl: setMl, _cornersFor: cornersFor };
 });
