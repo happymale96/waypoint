@@ -50,17 +50,11 @@
   const cleanText = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const itemsText = (proof) => ((proof && proof.items) || []).map(cleanText).filter(Boolean).join(', ');
 
-  // The WhatsApp caption: plain text, no emoji.
+  // The WhatsApp caption: exactly one line, "Delivered: <customer>, <item>" (several items joined with ", "); plain text, no emoji.
   function caption(proof) {
     const p = proof || {};
-    const L = ['DELIVERED - ' + cleanText(p.placeName), itemsText(p)];
-    const rcv = cleanText(p.receiver);
-    if (rcv) L.push('Received by: ' + rcv);
-    const noPhoto = cleanText(p.noPhotoReason);
-    if (noPhoto && !((p.photoIds || []).length)) L.push('No photo: ' + noPhoto);
-    const t = toMs(p.doneAt);
-    L.push(t != null && isFinite(t) ? klDate(t) + ', ' + klHm12(t) : '');
-    return L.join('\n');
+    const items = itemsText(p);
+    return 'Delivered: ' + cleanText(p.placeName) + (items ? ', ' + items : '');
   }
 
   // The text lines on the photo band, in order. shot = {takenAt, gps} of the one photo (default: the proof's own).
@@ -103,6 +97,14 @@
     const t = toMs(p.doneAt);
     const day = t != null && isFinite(t) ? klDay(t) : (p.dayKey || 'undated');
     return day + '_' + slug(p.placeName) + (kind === 'do' ? '_DO_' : '_item_') + n + '.jpg';
+  }
+  // The copy downloaded to the phone's gallery the moment a photo is accepted: "Waypoint_<yyyymmdd>_<hhmm>_<customer>_<item|DO><n>.jpg"
+  // (the capture time, Malaysia; customer = the place name, every run of other characters one "-"; n counts per kind from 1)
+  function galleryName(proof, kind, n, atMs) {
+    const p = proof || {}, t = toMs(atMs);
+    const k = kl(t != null && isFinite(t) ? t : Date.now());
+    const cust = String(cleanText(p.placeName) || 'Customer').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'Customer';
+    return 'Waypoint_' + k.y + pad2(k.mo + 1) + pad2(k.d) + '_' + pad2(k.h) + pad2(k.mi) + '_' + cust + '_' + (kind === 'do' ? 'DO' : 'item') + (n || 1) + '.jpg';
   }
   // capture order: takenAt, then the order in proof.photoIds
   function byCapture(photos, order) {
@@ -343,7 +345,7 @@
 
   return {
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
-    isProofStop, proofDeliveries, caption, stampLines, expired, fileName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, countKinds, csvCell, summaryOf, klDay, klDate,
+    isProofStop, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, countKinds, csvCell, summaryOf, klDay, klDate,
     open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, saveStamped, usage, runRetention, persistOnce, persisted,
     compose, composeDo, loadLogo,
   };

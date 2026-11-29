@@ -214,6 +214,17 @@ async function main() {
     check(/Searched \d+ points · \d+ stations remembered/.test(await text('#fuelSearched')) && rem1 > 0, 'the small line shows points searched and stations remembered (' + rem1 + ')');
     check(!(await ev('!!document.querySelector("#fuelLimited")')) && !(await ev('!!document.querySelector("#fuelNote")')), 'no limited / remembered-only note on a normal search');
     check(await ev('document.querySelectorAll("#fuelAdd,#fuelNext,#fuelCancel").length') === 3, 'Add, Next best and Cancel are there');
+    // Part 7 (29 Nov 2026): the last fuel search's stage counts, kept for Export JSON (no UI)
+    const st7 = await ev('WaypointDebug.S.fuelLastSearch');
+    check(st7 && st7.searched === expected && st7.found >= st7.afterFilter && st7.afterFilter > 0 && st7.afterMerge > 0 && st7.shortlisted > 0 && st7.timed > 0 && st7.timed <= st7.shortlisted && st7.shortlisted <= 8 && st7.requests <= 16,
+      'Part 7: stage counts recorded (searched ' + (st7 && st7.searched) + ', found ' + (st7 && st7.found) + ', after filter ' + (st7 && st7.afterFilter) + ', after merge ' + (st7 && st7.afterMerge) + ', shortlisted ' + (st7 && st7.shortlisted) + ', timed ' + (st7 && st7.timed) + ', ' + (st7 && st7.requests) + ' TomTom requests <= 16)', st7);
+    const exp7 = await ev(`(async () => { let blob = null; const real = URL.createObjectURL; URL.createObjectURL = (b) => { blob = b; return 'blob:x'; };
+      const realClick = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (!this.hasAttribute('download')) return realClick.call(this); };
+      try { const S = WaypointDebug.S, tab = S.tab; S.tab = 'settings'; WaypointDebug.render(); [...document.querySelectorAll('button')].find((b) => b.textContent === 'Export JSON').click();
+        for (let i = 0; i < 50 && !blob; i++) await new Promise((r) => setTimeout(r, 20)); S.tab = tab; WaypointDebug.render(); } finally { URL.createObjectURL = real; HTMLAnchorElement.prototype.click = realClick; }
+      const j = JSON.parse(await blob.text()); return j.fuelLastSearch; })()`);
+    check(exp7 && exp7.found === st7.found && exp7.shortlisted === st7.shortlisted && exp7.timed === st7.timed, 'Part 7: Export JSON carries fuelLastSearch', exp7);
+    await waitFor('document.querySelector("#fuelAdd")', 'the fuel preview (still open after the Export)');
     check(await ev('WaypointDebug.S.plan.result.plans[0].stops.some((s) => s.fuel)') === false, 'nothing is added before the tap on Add');
     await click('#fuelNext');
     check((await text('#fuelName')) !== null && (await calls()) === c1, '"Next best" cycles without a new search');

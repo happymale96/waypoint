@@ -373,6 +373,14 @@ button.send-group.sent { background: var(--chip); color: var(--muted); border-co
 .proof-reasons > .muted { flex-basis: 100%; }
 .proof-foot { text-align: center; }
 .sheet.proof-sheet .sticky-actions { margin-top: auto; }
+/* Save & send, still here: three buttons in the sheet's bottom row at 360 px (the labels wrap inside their button) */
+.sheet.proof-sheet .proof-actions button { padding: 4px 6px; line-height: 1.2; white-space: normal; }
+/* SENT ✓ on a done proof: the photo viewer (item photos first, then DO photos), view only */
+.proof-viewer .pv-list { display: flex; flex-direction: column; gap: 8px; }
+.proof-viewer .pv-img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--border); }
+/* the send link on an open stop's Reached line (Save & send, still here): same line, no extra row */
+button.link-undo.send-inline { padding: 0 2px; }
+.recap-sec .eyebrow { margin-bottom: 4px; }
 @media (min-width: 700px) { .sheet.proof-sheet { border-radius: 0; margin-bottom: 0; } }
 /* After (add / edit job form): the place-picker rows, as toggles */
 .after-list { margin: 4px 0 6px; }

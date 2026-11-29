@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '2f755525'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '35602ce4'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -78,6 +78,7 @@
     try { S.mem = TravelTimes.normaliseMemory(await WPStore.get('meta', 'travelMemory')); } catch (e) { S.mem = TravelTimes.emptyMemory(); }
     const fm = await WPStore.get('meta', 'fuelStations');
     S.fuelStations = fm && Array.isArray(fm.list) ? fm.list : [];
+    try { S.fuelLastSearch = (await WPStore.get('meta', 'fuelLastSearch')) || null; } catch (e) { S.fuelLastSearch = null; }
     (await WPStore.list('places')).forEach((p) => { S.places[p.id] = p; });
     if (!s.seeded && !Object.keys(S.places).length) {
       await savePlace(newPlace({ id: 'home', name: 'Home (Bloomsvale)', address: 'Bloomsvale', lat: 3.0757673, lng: 101.6609445, type: 'home' }));
@@ -963,6 +964,7 @@
     if (!navigator.geolocation) throw new Error('Location is not available on this device. Pick a start place instead.');
     const f = await Geo.getFix(navigator.geolocation);
     if (!f.ok) throw new Error('Could not get your location (' + FIX_ERR[f.code] + '). Pick a start place instead.');
+    S.loc.lastFix = Object.assign({ at: Date.now() }, f); // the latest fix (a navigation tap right after PLAN carries it)
     return { lat: f.lat, lng: f.lng };
   }
   const FIX_ERR = { denied: 'permission denied', timeout: 'timed out', unavailable: 'no position available' };
@@ -1195,7 +1197,15 @@
   // The ONE timing path: Solver.retime, then the driver's lunch break (assumed or real; LunchBreak.applyBreak), so the Route
   // ETAs, LATE, the end arrival and the WhatsApp ETA all see it.
   function timedPlan(plan, from, atIso, org) {
+    ensureCoords(plan);
     return LunchBreak.applyBreak(Solver.retime(plan, from, atIso, org), curLunch(), S.settings, Date.now());
+  }
+  // a plan stored before model.coords existed: the stops' coordinates from the places (Solver.retime estimates a leg the table lacks)
+  function ensureCoords(plan) {
+    const m = plan && plan.model;
+    if (!m || !Array.isArray(m.stopIds)) return;
+    if (!m.coords) m.coords = {};
+    m.stopIds.forEach((pid) => { if (m.coords[pid]) return; const p = S.places[pid] || (S.plan && S.plan.ctx.places[pid]) || S.places[baseId(pid)]; if (p && p.lat != null) m.coords[pid] = { lat: p.lat, lng: p.lng }; });
   }
   function retimeNow() { // also with nothing left to visit: the end arrival is then re-timed (from the last done stop, or the live origin)
     const P = S.plan, plan = curPlan();
@@ -1251,6 +1261,7 @@
     };
     try {
       const fix = opts.fix || await quickFix(!!opts.prompt); // opts.fix = a position the GPS watch / the foreground fix already took
+      if (fix && fix.ok && !opts.fix) S.loc.lastFix = Object.assign({ at: Date.now() }, fix); // the latest fix (navigation taps, proof stamps)
       if (S.plan !== P) return;
       if (!fix.ok) return await fail(fix.code === 'denied' ? 'denied' : 'nofix');
       if (!opts.fix) autoReachCheck(fix); // every GPS update: auto-Reached when the rules in Reached.autoReachTarget hold (takeFix did it already)
@@ -1384,6 +1395,17 @@
 
   async function loadDays() {
     try { await DL.runRepairOnce(WPStore, S.jobs, S.places, new Date().toISOString()); } catch (e) { /* repair retries next launch */ }
+    try { // once: the 27 Nov 2026 record moves to the navigation-tap day start (DayLog.repair27Nov); what it computed is printed + kept
+      const r27 = await DL.runNov27RepairOnce(WPStore, S.jobs, S.places, new Date().toISOString());
+      if (r27 && r27.changed) {
+        const d27 = await WPStore.get('daylogs', '2026-11-27'), sp27 = d27 ? Reached.splitOfSummary(DL.summarise(d27, S.jobs, S.places), Date.now()) : null;
+        r27.betweenMin = sp27 ? sp27.totals.betweenMin : null; r27.driveMin = sp27 ? sp27.totals.driveMin : null;
+        const flag = await WPStore.get('meta', 'nov27Repair');
+        if (flag) await WPStore.set('meta', 'nov27Repair', Object.assign({}, flag, { result: r27 }));
+        console.log('[waypoint] 27 Nov repair: Started ' + DL.fmtTime(r27.startedAt) + ', ' + DL.fmtDur(r27.hoursOutMin) + ' out, ' + DL.fmtDur(r27.betweenMin) + ' between stops (was Started '
+          + (r27.before && r27.before.startedAt != null ? DL.fmtTime(r27.before.startedAt) : '—') + ', ' + DL.fmtDur(r27.before && r27.before.hoursOutMin) + ' out)');
+      }
+    } catch (e) { /* retried next launch */ }
     S.days = {};
     (await WPStore.list('daylogs')).forEach((d) => { if (d && d.date && Array.isArray(d.events)) S.days[d.date] = d; });
     for (const k of DL.pruneDates(Object.keys(S.days), DL.dateKey(Date.now()))) { delete S.days[k]; await WPStore.remove('daylogs', k); } // keep 120 days
@@ -1400,7 +1422,35 @@
   const openDayKey = () => DL.openDayKey(S.days, planDayKey());
   function endDayTap() { // End day closes the open day whenever it is tapped; with nothing open it saves nothing
     const k = openDayKey();
-    if (k) openSummary(k); else toast('Nothing to close — no open day with activity.');
+    if (k) openDayRecap(k); else toast('Nothing to close — no open day with activity.'); // the recap first; its Day summary button goes on
+  }
+  // what was with the driver at the day's close (now, while it is open): the summary's own rule (OnBoard.summaryExtra)
+  function dayExtra(day) {
+    const closeMs = day.closed ? (Date.parse(day.closedAt != null ? day.closedAt : day.endedAt) || Date.now()) : Date.now();
+    return OnBoard.summaryExtra(boardState(), closeMs, DL.dayStartMs(day.date), DL.dayStartMs(DL.addDaysKey(day.date, 1)));
+  }
+  // ONE sheet on ARRIVED at the end point and at End day: what was done today (deliveries, collections, errands) and what is still
+  // with him (the signed DOs included), or that nothing is. "Day summary" opens the full summary (Close day is there).
+  function openDayRecap(date) {
+    const day = S.days[date];
+    if (!day) return;
+    const s = DL.summarise(day, S.jobs, S.places, dayExtra(day));
+    const sh = openSheet('Today · ' + DL.fmtDate(date));
+    sh.sheet.id = 'dayRecap';
+    const hm = DL.fmtTime;
+    const block = (id, title, rows, empty) => h('div', { class: 'card sum-sec recap-sec', id }, h('div', { class: 'eyebrow' }, title + ' (' + rows.length + ')'),
+      rows.length ? rows : h('div', { class: 'muted' }, empty));
+    const row = (text, t) => h('div', { class: 'sum-line' }, h('div', { class: 'sl-main' }, text), t != null ? h('div', { class: 'sl-time' }, hm(t)) : null);
+    const withRows = s.stillWithYou.map((r) => row((r.item || '(item)') + (r.to ? ' → ' + r.to : '')));
+    sh.body.append(
+      block('recapDelivered', 'Delivered', s.delivered.map((d) => row((d.item || '(item)') + ' - ' + d.place, d.t)), 'No deliveries'),
+      block('recapCollected', 'Collected', s.collected.map((c) => row((c.item || '(item)') + ' - ' + c.place, c.t)), 'Nothing collected'),
+      block('recapErrands', 'Errands', s.errands.map((e) => row((e.item || 'Errand') + ' - ' + e.place, e.t)), 'No errands'),
+      h('div', { class: 'card sum-sec inhand recap-sec', id: 'recapWithYou' }, h('div', { class: 'eyebrow' }, 'Still with you'),
+        withRows.length ? withRows : h('div', { class: 'muted', id: 'recapNothing' }, 'Nothing is with you.')),
+      h('div', { class: 'sticky-actions' },
+        h('button', { id: 'recapClose', type: 'button', onclick: sh.close }, 'Close'),
+        h('button', { class: 'primary', id: 'recapSummary', type: 'button', onclick: () => { sh.close(); openSummary(date); } }, 'Day summary')));
   }
   async function reopenDay(day) { // undo of "Close day": carried / dropped jobs go back exactly as they were
     const changed = DL.reopenDay(day, S.jobs, new Date().toISOString());
@@ -1514,7 +1564,7 @@
       await saveJob(j);
     }
     if (day) { DL.recordUndo(day, { nowIso: new Date().toISOString(), stopId: stop.placeId }); bgSaveDay(day); }
-    if (stop.proofId) voidProof(stop.proofId); // its photos stay; no SEND any more; a later PROOF makes a new one
+    if (stop.proofId) { voidProof(stop.proofId); await setLoose(OnBoard.removeSignedDo(S.loose, stop.proofId)); } // its photos stay; no SEND any more; a later PROOF makes a new one (its Signed DO entry goes too, unless dropped off)
     cur.stops[li] = Reached.undoDone(stop); // pending again; reachedAt / reachedSource stay (the stop is back to "reached")
     delete cur.stops[li].proofId;
     if (stop.leftOpen) { cur.stops[li].actions = stop.actions.concat(stop.leftOpen); delete cur.stops[li].leftOpen; } // the deliveries left open are back on the card
@@ -1546,6 +1596,7 @@
     attachFix([ev], day);
     banner('Day complete - view summary', 'info', () => openSummary(day.date));
     render();
+    openDayRecap(day.date); // what was done today and what is still with you
   }
   async function undoArrivedEnd() {
     const day = dayFor(Date.now(), false);
@@ -1575,30 +1626,61 @@
     let routing = false;
     // STILL WITH YOU = what was with the driver when the day closed (now, while open): the day's own rows + loose items;
     // "Dropped off" = loose items dropped off on this date. Closed days are re-rendered with the same rule.
-    const extraOf = () => {
-      const closeMs = day.closed ? (Date.parse(day.closedAt != null ? day.closedAt : day.endedAt) || Date.now()) : Date.now();
-      return OnBoard.summaryExtra(boardState(), closeMs, DL.dayStartMs(day.date), DL.dayStartMs(DL.addDaysKey(day.date, 1)));
-    };
+    const extraOf = () => dayExtra(day);
     const sum = () => DL.summarise(day, S.jobs, S.places, extraOf());
     const ro = () => !!opts.readOnly;
     const hm = DL.fmtTime;
 
-    async function routeNow(manual) { // NO request: only the legs not held yet, from the learned times, kept per pair
-      // (before: every leg of the chain had to be found in the learned times, held ones and the GPS start included, and the
-      // result only counted for that exact chain, so one gap or a later stop on the same date left the km blank)
+    // km of the day: the legs not held yet, first from the learned times (no request, also when the summary opens); then, on the
+    // TAP (manual), each leg still missing is fetched from TomTom (one request per leg, through the shared limiter) and kept per
+    // pair. The tap never does nothing: it shows the km, or a specific reason (no TomTom key, monthly limit reached, offline,
+    // a TomTom error, a stop whose location is not stored). Before, the tap only looked in the learned memory, which can never
+    // hold a leg to or from a fuel station (not a saved place), and with an unknown point it returned silently.
+    async function routeNow(manual) {
       const s = sum();
-      if (!s.route.needs || routing) return;
-      let added = 0, left = 0;
-      DL.missingLegs(day, s).forEach((g) => {
+      if (routing || s.km.status !== 'unavailable') return;
+      const say = (t) => { if (manual) toast(t); };
+      if (!s.route.pointsOk) {
+        const ids = s.route.unknown || [];
+        say(ids.length ? 'km unavailable: the location of ' + ids.map((id) => dName(pName(id)) || 'a stop').join(', ') + ' is not stored' : 'km unavailable: no stop visited yet');
+        return;
+      }
+      const missing = DL.missingLegs(day, s);
+      let added = 0;
+      const still = [];
+      missing.forEach((g) => {
         const l = learnedLeg(g.a, g.b), held = day.legs[g.key] || {};
-        if (!l) { left++; return; }
+        if (!l) { still.push(g); return; }
         day.legs[g.key] = { m: held.m != null ? held.m : l.m, s: held.s != null ? held.s : (l.s != null ? l.s : null) };
         added++;
       });
-      if (left && manual) toast('km unavailable: no stored distance for every leg driven');
-      if (!added) return;
-      await saveDay(day);
+      if (added) await saveDay(day);
+      if (!still.length) { draw(); const k = sum().km; say(k.status === 'ok' ? 'km: ' + k.value.toFixed(1) + ' km' : 'km unavailable: no leg left to fetch'); return; }
+      if (!manual) { if (added) draw(); return; } // opening the summary sends no request
+      if (!S.settings.tomtomKey) { draw(); say('km unavailable: no TomTom key - add it in Settings'); return; }
+      if (ttGuard()) { draw(); say('km unavailable: TomTom monthly limit reached'); return; }
+      if (navigator.onLine === false) { draw(); say('km unavailable: offline - try again when online'); return; }
+      routing = true; draw();
+      let fetched = 0, err = null;
+      try {
+        for (const g of still) {
+          try {
+            const r = await ttLeg(g.a, g.b, null); // one leg, through the shared limiter
+            if (r && (r.metres != null || r.seconds != null)) {
+              const held = day.legs[g.key] || {};
+              day.legs[g.key] = { m: held.m != null ? held.m : (r.metres != null ? r.metres : null), s: held.s != null ? held.s : (r.seconds != null ? r.seconds : null) };
+              fetched++;
+            }
+          } catch (e) { err = e; if (e && e.kind === 'limit') break; }
+        }
+      } finally { routing = false; }
+      if (fetched) await saveDay(day);
       draw();
+      const after = sum();
+      if (after.km.status === 'ok') toast('km: ' + after.km.value.toFixed(1) + ' km');
+      else if (err && err.kind === 'limit') toast('km unavailable: TomTom monthly limit reached');
+      else if (navigator.onLine === false || (err && /network error/i.test(err.message || ''))) toast('km unavailable: offline - try again when online');
+      else toast('km unavailable: TomTom gave no distance for ' + (still.length - fetched) + ' leg(s)' + (err && err.message ? ' (' + err.message + ')' : ''));
     }
 
     function editTime(field, current) {
@@ -1820,6 +1902,11 @@
     const remaining = view.stops.filter((s) => !s.status);
     const day = dayFor(now, false), arrEv = day ? DL.arrivedEnd(day) : null;
     const departMs = day && day.startedAt ? Date.parse(day.startedAt) : Date.parse(ctx.departAtISO);
+    // days on the navigation-tap rule: "Not departed yet" until the day start is locked (first REACHED / DONE), or a live fix is more
+    // than 200 m from the tap he started from; then "Departed <that tap>" (PLAN never sets it)
+    const reachedNow = plan.stops.filter((s) => !s.status && s.reachedAt != null).reduce((m, s) => Math.min(m, s.reachedAt), Infinity);
+    const navDep = day && DL.navRuleOn(day) ? DL.departState(day, freshPos(now), isFinite(reachedNow) ? reachedNow : null) : null;
+    const departText = navDep ? (navDep.departed ? 'Departed ' + fmt(navDep.startMs) : 'Not departed yet') : (departMs > now ? 'Departs ' : 'Departed ') + fmt(departMs);
     // estimated times (TomTom was out at PLAN): which ETAs depend on an estimated leg carry "est."
     curEst = Budget.estStops(plan, lastDoneIdx(plan), S.timesFrom != null);
     const estimated = curEst.stops.size > 0 || curEst.end || !!(P.provider && P.provider.estimated);
@@ -1834,7 +1921,7 @@
           h('div', null, h('b', { id: 'minLeft' }, Solver.formatDuration(view.leftSec)), h('span', { class: 'muted' }, 'left')),
           h('div', null, h('b', { id: 'endArrive' }, fmt(view.endArrival) + estMark(curEst.end)), h('span', { class: 'muted' }, 'arrive ' + (ctx.end.name || 'end')))),
         P.provider && P.provider.estimatedOrder ? h('div', { class: 'chip est', id: 'estHeader' }, Budget.ESTIMATED_ORDER) : estimated ? h('div', { class: 'chip est', id: 'estHeader' }, 'Estimated times') : null,
-        h('div', { class: 'muted', id: 'departedAt', style: 'margin-top:8px' }, (departMs > now ? 'Departs ' : 'Departed ') + fmt(departMs)),
+        h('div', { class: 'muted', id: 'departedAt', style: 'margin-top:8px' }, departText),
         P.shiftMs > 60000 ? h('div', { class: 'chip detour' }, 'Running ' + Math.round(P.shiftMs / 60000) + ' min behind plan') : null,
         lunchSkippedLine()),
       manualOrderNote() || '',
@@ -1863,16 +1950,7 @@
     if (P.alt) v.append(altCard(P));
 
     if (view.left > 0 && plan.stops.some((s) => s.status === 'skipped' && !s.fuel)) v.append(h('div', { class: 'prompt', id: 'skipPrompt' }, 'A stop was skipped. PLAN leaves it skipped; tap Undo skip on it to bring it back. ', h('button', { class: 'small', onclick: () => openTab('plan') }, 'Go to Plan')));
-    if (P.prompt) {
-      const stop = plan.stops.find((s) => s.placeId === P.prompt.placeId);
-      const place = S.places[baseId(P.prompt.placeId)];
-      if (stop && place) {
-        v.append(h('div', { class: 'prompt' }, h('div', { class: 'title' }, 'Send ETA to ' + dName(place.name) + '?'),
-          h('div', { class: 'row', style: 'margin-top:8px' },
-            h('button', { class: 'primary grow', onclick: () => { const m = stopMessage(stop, P.shiftMs); P.prompt = null; noteMsg(stop.placeId); shareMessage(m.place, m.text); render(); } }, 'Send'),
-            h('button', { class: 'grow', onclick: () => { P.prompt = null; render(); } }, 'Dismiss'))));
-      }
-    }
+    // (the "Send ETA to ...?" card after a DONE is gone: the ETA goes only through the stop card's MSG button)
 
     // timeline
     const lbar = lunchBar(plan);
@@ -1934,11 +2012,17 @@
   // A tap on a stop's own WAZE / MAPS: the FIRST one after the previous departure is that stop's navStartedAt (the link
   // still opens). Later taps, and taps on a reached / done / skipped stop, change nothing (Reached.stampNav).
   // Every tap is also a day-log event (type nav) - the day's timeline (Reached.dayTimeline) decides what it means.
+  // the latest GPS fix when it is fresh (the app's own rule: at most 5 minutes old), else null: a tap stored with no position
+  function freshPos(nowMs) {
+    const f = S.loc.lastFix;
+    return f && f.ok && f.lat != null && f.at != null && Solver.originFresh({ usedAt: f.at }, nowMs) ? { lat: f.lat, lng: f.lng } : null;
+  }
   function logNav(stopId, nowMs, isEnd) {
     try {
       const day = dayFor(nowMs, false);
       if (!day) return;
-      DL.recordNav(day, { nowIso: new Date(nowMs).toISOString(), at: nowMs, stopId, end: isEnd });
+      const pos = freshPos(nowMs); // the day start / each leg starts at the tap he drove away from (DayLog.navStart)
+      DL.recordNav(day, { nowIso: new Date(nowMs).toISOString(), at: nowMs, stopId, end: isEnd, lat: pos ? pos.lat : null, lng: pos ? pos.lng : null });
       bgSaveDay(day);
     } catch (e) { /* never block the navigation link */ }
   }
@@ -2060,9 +2144,10 @@
     btns.push(primaryBtn(stop, i)); // REACHED, then DONE: one button, the place and size DONE always had
     btns.push(h('button', { class: 'small', onclick: () => openSkipSheet(stop, i) }, 'SKIP')); // Skip for today / Cancel job
     const rin = reachedInline(stop, i); // "Reached 14:10 · auto  Undo" at the end of the card's action lines (no extra row)
+    const keptSend = rin && keptProof(stop) ? sendButton(stop, true) : null; // Save & send, still here: SEND / SEND REST / SENT ✓ on that same line
     return h('div', { class: 'card stop ' + (st || '') + (stop.detour ? ' detour' : '') + (rin ? ' reached' : '') },
       head, more,
-      lines.length || rin ? h('div', { class: 'stop-acts' }, lines, rin ? h('div', { class: 'muted reached-line' }, rin) : null) : null,
+      lines.length || rin ? h('div', { class: 'stop-acts' }, lines, rin ? h('div', { class: 'muted reached-line' }, rin, keptSend ? ' · ' : null, keptSend) : null) : null,
       h('div', { class: 'stop-btns' }, btns));
   }
 
@@ -2154,7 +2239,7 @@
   // OnBoard.doneSplit markDone uses): "📷 PROOF" (amber) in the DONE spot; every other stop keeps "✓ DONE".
   const isProofStopNow = (stop) => !stop.fuel && Proof.isProofStop(stop, OnBoard.doneSplit(stop, S.jobs, placeNameOf));
   const primaryBtn = (stop, i) => {
-    const reached = Reached.isReached(stop), proof = reached && isProofStopNow(stop);
+    const reached = Reached.isReached(stop), proof = reached && isProofStopNow(stop) && !keptProof(stop); // a kept proof: plain DONE
     return h('button', { class: 'small ok', 'data-act': proof ? 'proof' : reached ? 'done' : 'reached', onclick: () => primaryTap(stop, i) }, proof ? '📷 PROOF' : Reached.buttonLabel(stop));
   };
   function reachedInline(stop, i) { // text + a small Undo, or null while the stop is not reached
@@ -2195,8 +2280,8 @@
     if (!ls) return;
     if (!Reached.isReached(ls.stop)) return markReached(stop0, i0);
     if (Reached.tapIgnored(ls.stop, Date.now())) return;
-    if (isProofStopNow(ls.stop)) return openProofSheet(stop0, i0); // the proof sheet completes it (markDone with the proof)
-    return markDone(stop0, i0);
+    if (isProofStopNow(ls.stop) && !keptProof(ls.stop)) return openProofSheet(stop0, i0); // the proof sheet completes it (markDone with the proof)
+    return markDone(stop0, i0); // (a proof kept with "Save & send, still here" completes it here)
   }
   function toastUndo(msg, fn) {
     const t = document.getElementById('toast');
@@ -2352,6 +2437,7 @@
     if (S.lunch.endedAt == null) return;
     try { const d = dayFor(st.startedAt, false) || dayFor(now, true); DL.recordBreakEnd(d, { nowIso: iso(S.lunch.endedAt) }); bgSaveDay(d); } catch (e) { /* ignore */ }
     await lunchChanged();
+    if (!auto) { const t = LunchBreak.takenText(S.lunch); if (t) toast(t); } // his End break tap: "Break: 42 min"
   }
   async function lunchSkip() { S.lunch = LunchBreak.skip(curLunch()); await lunchChanged(); }
   async function lunchUndoSkip() { S.lunch = LunchBreak.unskip(curLunch()); await lunchChanged(); }
@@ -2401,8 +2487,10 @@
     const ls = liveStop(stop0, i0);
     if (!ls) return;
     const stop = ls.stop, i = ls.i;
-    const proof = (opts && opts.proof) || null;
-    const nowIso = (proof && proof.doneAt) || new Date().toISOString();
+    // a proof saved earlier with "Save & send, still here" completes the stop now (never asked for again); its DONE time is this tap
+    const kept = !(opts && opts.proof) ? keptProof(stop) : null;
+    const proof = (opts && opts.proof) || kept || null;
+    const nowIso = (!kept && proof && proof.doneAt) || new Date().toISOString();
     // a delivery whose item is not collected yet is never completed: it stays open on its job (OnBoard.doneSplit); a card holding
     // nothing else completes nothing and stays as it is. Either way the notice names the item and where it is collected.
     const split = stop.fuel ? { apply: stop.actions || [], held: [], notice: null } : OnBoard.doneSplit(stop, S.jobs, placeNameOf);
@@ -2436,14 +2524,8 @@
     P.shiftMs = 0;
     render();
     // (no whole-matrix refresh at a DONE: the live re-time below asks TomTom for the next leg only)
-    // offer to send the ETA to the next stop if it is a delivery and has a WhatsApp number
     const plan = P.result.plans[0];
-    const next = plan.stops.slice(i + 1).find((s) => !s.status);
-    P.prompt = null;
-    if (next && next.actions.some((a) => a.kind === 'deliver')) {
-      const np = S.places[baseId(next.placeId)];
-      if (np && np.whatsapp && np.type !== 'supplier') P.prompt = { placeId: next.placeId }; // suppliers are never messaged
-    }
+    P.prompt = null; // no "Send ETA to ...?" card any more (MSG on the card stays)
     if (!plan.stops.some((s) => !s.status)) toast('Run complete 🎉');
     await savePlan();
     render();
@@ -2466,13 +2548,16 @@
     PF.files.delete(id);
     Proof.getProof(id).then((p) => { if (p) { p.state = 'void'; return Proof.putProof(p); } }).catch(() => {});
   }
-  function sendButton(stop) {
+  // inline = on an open stop's "Reached" line (Save & send, still here): a small link, so the card gains no line
+  function sendButton(stop, inline) {
     const m = stop.proofId && PF.meta.get(stop.proofId);
     if (!m || m.state !== 'done') return null;
     const label = Proof.sendLabel((m.photoIds || []).length, !!S.settings.proofCaptionFirst, m.sendStep === 1 ? 1 : 0, m.sentAt);
     const sent = label === 'SENT ✓', rest = /^SEND REST/.test(label);
-    return h('button', { class: 'small send-group' + (sent ? ' sent' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id, 'aria-label': sent ? 'Sent to group, send again' : rest ? 'Send the rest of the photos to the group' : 'Send to group', onclick: () => sendTap(m.id) },
-      sent ? null : h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), label);
+    // SENT ✓ opens the viewer of that proof's photos (view only); before that the tap shares
+    return h('button', { class: (inline ? 'link-undo send-inline' : 'small send-group') + (sent ? ' sent' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id,
+      'aria-label': sent ? 'Sent to group, view the photos' : rest ? 'Send the rest of the photos to the group' : 'Send to group', onclick: () => (sent ? openProofViewer(m.id) : sendTap(m.id)) },
+      sent || inline ? null : h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), label);
   }
   // the shared files, in the exact share order (item photos in capture order, then DO photos): Proof.shareFiles names them
   // "01_<name>", "02_<name>", ... and gives the first the earliest lastModified, each next one 1000 ms later
@@ -2567,6 +2652,9 @@
     const thumbs = h('div', { class: 'proof-thumbs', id: 'proofThumbs' });
     const rcv = h('input', { id: 'proofReceiver', maxlength: String(Proof.RECEIVER_MAX), autocomplete: 'off', value: proof.receiver || '', placeholder: 'Name (optional)' });
     const saveBtn = h('button', { class: 'ok', id: 'proofSave', type: 'button' }, 'Save & done');
+    // Save & send, still here: the same save and the same WhatsApp share, but the stop stays open (he taps DONE when he leaves; the
+    // DONE then uses this proof and never asks for one again)
+    const stayBtn = h('button', { id: 'proofStay', type: 'button' }, 'Save & send, still here');
     const status = h('div', { class: 'muted', id: 'proofStatus', role: 'status' });
     const reasons = h('div', { class: 'proof-reasons', id: 'proofReasons', hidden: true },
       h('div', { class: 'muted' }, 'Why is there no photo?'),
@@ -2590,29 +2678,44 @@
         b.textContent = nOf(k) >= MAXK ? t + ' (' + MAXK + ' max)' : t;
       });
       saveBtn.disabled = busy || !photos.length;
+      stayBtn.disabled = busy || !photos.length;
     }
     // a photo of kind k into the draft (IndexedDB) the moment it is taken; at = the capture time; src = {srcW, srcH}: the pixel
     // size of the still the camera (or the picked file) gave
-    async function addPhoto(blob, k, at, src) {
-      if (!blob || nOf(k) >= MAXK || !PF.sheet) return;
+    async function addPhoto(blob, k, at, src, copy) {
+      if (!blob || nOf(k) >= MAXK || !PF.sheet) return null;
       const ph = { id: uid('ph'), proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: at, gps: proofFix(at), srcW: (src && src.srcW) || null, srcH: (src && src.srcH) || null };
       if (ph.gps) proof.gps = ph.gps;
       photos.push(ph);
       paint();
       try { await Proof.putPhoto(ph); await saveDraft(); status.textContent = ''; } catch (e) { status.textContent = 'Could not save the photo on this phone'; }
+      if (copy) galleryCopy(ph); // after the photo is safe in the draft; never awaited, never blocks or loses it
+      return ph;
+    }
+    // The gallery copy at the shutter: the moment a photo is accepted into the sheet it is also downloaded (<a download>: the phone's
+    // Download album). Item photo = the stamped photo without the "Received by" line; DO photo = the cleaned, straightened page (or
+    // the photo as shot after "Keep as shot"). A DO picked "From gallery" is already on the phone: no copy (its caller passes none).
+    // Name: Waypoint_<yyyymmdd>_<hhmm>_<customer>_<item|DO><n>.jpg. Any failure is swallowed: the proof photo is already saved.
+    function galleryCopy(ph) {
+      try {
+        const n = photos.filter((p) => Proof.kindOf(p) === Proof.kindOf(ph)).indexOf(ph) + 1 || 1;
+        const name = Proof.galleryName(proof, Proof.kindOf(ph), n, ph.takenAt);
+        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : Proof.compose(ph.blob, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null });
+        make.then((b) => downloadBlob(b, name)).catch(() => { /* no gallery copy; the proof photo is kept */ });
+      } catch (e) { /* never block the proof */ }
     }
     // a DO shot: the corner screen first (Use = straightened, Keep as shot, Retake = discarded) -> true when a photo was kept
     async function doShot(blob, at, parent) {
       const r = await Scan.cornerScreen(blob, { parent, maxLong: Proof.DO_LONG });
       if (r.action === 'retake' || !r.blob) return false;
-      await addPhoto(r.blob, 'do', at, { srcW: r.srcW, srcH: r.srcH });
+      await addPhoto(r.blob, 'do', at, { srcW: r.srcW, srcH: r.srcH }, true);
       return true;
     }
     function openCamera(k) {
       if (busy || nOf(k) >= MAXK) return;
       Camera.open(k, {
         label: k === 'do' ? 'DO photo' : 'Item photo', max: MAXK, count: nOf,
-        onShot: async (blob, kk, src) => { const at = Date.now(); if (kk === 'do') await doShot(blob, at, Camera.view()); else await addPhoto(blob, 'item', at, src); },
+        onShot: async (blob, kk, src) => { const at = Date.now(); if (kk === 'do') await doShot(blob, at, Camera.view()); else await addPhoto(blob, 'item', at, src, true); },
         onFallback: (kk) => pickFile(kk), // inside the tap: the file input opens the phone's camera app
         onGallery: k === 'do' ? () => { galleryIn.value = ''; galleryIn.click(); } : null, // inside the tap
         onClose: () => { if (PF.sheet === sh) paint(); },
@@ -2649,16 +2752,18 @@
       fileKind = 'item';
       if (!f || nOf(k) >= MAXK) return;
       const at = Date.now();
-      if (k !== 'do') { const size = await Scan.sizeOf(f); await addPhoto(f, 'item', at, size ? { srcW: size.w, srcH: size.h } : null); return; }
+      if (k !== 'do') { const size = await Scan.sizeOf(f); await addPhoto(f, 'item', at, size ? { srcW: size.w, srcH: size.h } : null, true); return; }
       // a DO photo from the phone's camera app still goes through the corner screen; Retake opens the phone camera again
       const kept = await doShot(f, at, null);
       if (!kept && PF.sheet === sh) pickFile('do');
     });
     rcv.addEventListener('change', () => { if (draft) saveDraft().catch(() => {}); });
     saveBtn.onclick = () => finish(null);
+    stayBtn.onclick = () => finish(null, true);
     // Save & done (reason null) or No photo (a reason): the stamped photos replace the raw ones, state "done", then the stop is
-    // completed through markDone, the one path the DONE tap uses.
-    async function finish(reason) {
+    // completed through markDone, the one path the DONE tap uses. stay (Save & send, still here): the same save, then the share
+    // opens (sendTap: the one SEND TO GROUP path) and the stop stays open with this proof on it.
+    async function finish(reason, stay) {
       if (busy) return;
       if (reason == null && !photos.length) return;
       busy = true; paint();
@@ -2695,6 +2800,10 @@
         return;
       }
       close();
+      if (stay) sendTap(proof.id); // the share first, while the tap still counts as the user's gesture
+      // a delivery with at least one DO photo: ONE "Signed DO - <customer>" entry under With you (either button)
+      if (proof.counts && proof.counts.do > 0) { try { await setLoose(OnBoard.addSignedDo(S.loose, { proofId: proof.id, customer: proof.placeName, at: Date.parse(proof.doneAt) })); } catch (e) { /* never block the proof */ } }
+      if (stay) { await keepProofOnStop(stop0, i0, proof); return; }
       await markDone(stop0, i0, { proof });
     }
     sh.body.replaceChildren(
@@ -2703,8 +2812,42 @@
       h('label', { class: 'field', for: 'proofReceiver' }, 'Received by'), rcv,
       status, reasons,
       h('div', { class: 'proof-foot' }, noPhoto),
-      h('div', { class: 'sticky-actions' }, cancelBtn, saveBtn));
+      h('div', { class: 'sticky-actions proof-actions' }, cancelBtn, stayBtn, saveBtn));
     paint();
+  }
+  // "Save & send, still here": the saved proof rides on the open stop (stop.proofId); DONE later completes it with this proof
+  async function keepProofOnStop(stop0, i0, proof) {
+    const ls = liveStop(stop0, i0);
+    if (!ls) return;
+    ls.stop.proofId = proof.id;
+    await savePlan();
+    if (S.tab === 'route') render();
+  }
+  // the saved proof of an open stop (Save & send, still here), or null
+  const keptProof = (stop) => { const m = stop && !stop.status && stop.proofId ? PF.meta.get(stop.proofId) : null; return m && m.state === 'done' ? m : null; };
+  // SENT ✓ on a done stop: the proof's photos, item photos first then DO photos, view only
+  async function openProofViewer(id) {
+    const m = PF.meta.get(id);
+    let phs = [];
+    try { phs = Proof.shareList(m || { id }, await Proof.photosOf(id)).map((x) => x.photo); } catch (e) { phs = []; }
+    const sh = openSheet((m && m.placeName) || 'Photos');
+    sh.sheet.id = 'proofViewer'; sh.sheet.classList.add('proof-viewer');
+    const urls = [];
+    const img = (ph) => { const u = URL.createObjectURL(ph.blob); urls.push(u); return h('img', { class: 'pv-img', 'data-kind': Proof.kindOf(ph), src: u, alt: (Proof.kindOf(ph) === 'do' ? 'DO photo ' : 'Item photo ') + fmt(ph.takenAt) }); };
+    const close = () => { urls.forEach((u) => URL.revokeObjectURL(u)); sh.close(); };
+    sh.back.onclick = (e) => { if (e.target === sh.back) close(); };
+    sh.body.append(
+      phs.length ? h('div', { class: 'pv-list', id: 'proofViewerList' }, phs.map(img)) : h('div', { class: 'muted' }, 'No photos on this phone for this delivery.'),
+      h('div', { class: 'sticky-actions' }, h('button', { id: 'proofViewerClose', type: 'button', onclick: close }, 'Close')));
+  }
+  // a file to the phone's Download album (<a download>); throws nothing
+  function downloadBlob(blob, name) {
+    try {
+      const u = URL.createObjectURL(blob);
+      const a = h('a', { href: u, download: name, hidden: true });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 60000);
+    } catch (e) { /* the proof is kept either way */ }
   }
   // After load: proofs of today's plan into memory (the SEND buttons), today's unsent photos as Files, a draft for a stop still
   // pending reopens its sheet; retention once per load. Never blocks the launch.
@@ -3158,6 +3301,8 @@
       const rkey = brand.toLowerCase() + '|' + Fuel.sameRouteKey(pts);
       const reuse = !!(fuelRun && fuelRun.key === rkey && Date.now() - fuelRun.at < Fuel.REUSE_MS);
       let searched = reuse ? fuelRun.searched : 0, rememberedOnly = false, failNote = '';
+      // stage counts of this search (Export JSON: fuelLastSearch; no UI): found -> after the name filter -> after the merge -> shortlisted -> timed
+      const stages = { at: new Date().toISOString(), brand, routePoints: pts.length, searchPoints: samples.length, searched: 0, found: 0, afterFilter: 0, afterMerge: null, candidates: 0, shortlisted: 0, timed: 0, requests: 0, reused: reuse };
       if (!reuse) {
         if (!s.googleKey || navigator.onLine === false || budget < 1) rememberedOnly = true;
         else {
@@ -3165,26 +3310,35 @@
           const found = [];
           const run = await Fuel.mapLimit(targets, 5, async (pt) => {
             const res = await Providers.searchGoogle(brand, s.googleKey, bumpPlacesCalls, { bias: { lat: pt.lat, lng: pt.lng, radius: FUEL_RADIUS_M } });
-            res.filter((r) => Fuel.nameHasBrand(r.name, brand) && Fuel.isStationName(r.name, brand)).forEach((r) => found.push({ placeId: r.id || ('ll:' + llKey(r)), name: r.name, address: r.address, lat: r.lat, lng: r.lng, brand }));
+            stages.found += res.length;
+            const kept = res.filter((r) => Fuel.nameHasBrand(r.name, brand) && Fuel.isStationName(r.name, brand));
+            stages.afterFilter += kept.length;
+            kept.forEach((r) => found.push({ placeId: r.id || ('ll:' + llKey(r)), name: r.name, address: r.address, lat: r.lat, lng: r.lng, brand }));
           }, (d, n) => { status.textContent = 'Searching ' + d + ' of ' + n + '…'; }, () => cancelled);
           if (cancelled) return;
           if (run.errors.length >= targets.length) { rememberedOnly = true; failNote = 'Google search failed (' + (run.errors[0].message || 'error') + ')'; }
           else fuelRun = { key: rkey, at: Date.now(), searched: targets.length };
-          searched = targets.length;
+          searched = targets.length; stages.searched = targets.length;
           S.fuelStations = Fuel.cleanStations(Fuel.mergeStations(S.fuelStations, found), brand); // duplicates (within 40 m, or 150 m with the same name): one stays
           await saveStations();
         }
       }
       // --- 4c: every (station, position) ranked by the estimator, then real times for the best 8 only (2 requests each) ---
       status.textContent = 'Getting travel times…';
-      const known = Fuel.stationsOfBrand(S.fuelStations, brand);
-      if (!known.length) { fail('No ' + brand + ' found near this route.'); return; }
+      const known = Fuel.stationsOfBrand(S.fuelStations, brand); // remembered stations count as candidates too
+      stages.afterMerge = known.length;
+      const saveStages = () => { S.fuelLastSearch = stages; WPStore.set('meta', 'fuelLastSearch', stages).catch(() => {}); };
+      if (!known.length) { saveStages(); fail('No ' + brand + ' found near this route.'); return; }
       const stationPts = known.map((st) => Object.assign({}, st, { fuel: true, key: llKey(st) }));
-      const cands = Fuel.allCandidates(pts, stationPts, legs);
+      const cands = Fuel.allCandidates(pts, stationPts, legs); // every station x every allowed leg of the whole remaining route
+      stages.candidates = cands.length;
       const estMin = (a, b) => (a.key === b.key ? 0 : Budget.estSec(a, b) / 60);
-      // in, out AND the direct leg it replaces, all from TomTom now (16 requests at most, as before); never the plan's table or an
-      // estimate for the direct leg (a live-GPS origin is not a plan point: the 35 km/h estimate made the figure "+0")
-      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b) => { const r = await ttLeg(a, b, null); return r && r.seconds != null ? r.seconds / 60 : null; }, 8, 16);
+      // the shortlist ranks by ESTIMATED ADDED TIME on the leg (Fuel.estAddedMin: the extra distance at that leg's speed), one entry
+      // per station; then in, out AND the direct leg it replaces, all from TomTom now (16 requests at most per fuel search)
+      const addedMin = (c) => Fuel.estAddedMin(c.a, c.station, c.b, Budget.speedFor, Budget.ROAD_FACTOR);
+      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b) => { const r = await ttLeg(a, b, null); return r && r.seconds != null ? r.seconds / 60 : null; }, 8, 16, { addedMin });
+      stages.shortlisted = pick.sorted.length; stages.timed = pick.sorted.filter((c) => c.detourMin != null).length; stages.requests = pick.requests;
+      saveStages();
       if (cancelled) return;
       const fzs = {};
       const fzOf = (st) => fzs[st.placeId] || (fzs[st.placeId] = makeFuelT(st, pick.times, pts, base));
@@ -3534,7 +3688,7 @@
     const data = Object.assign({ app: 'waypoint', version: APP_VERSION, exportedAt: new Date().toISOString(), dwellMigrated: true, pinMigrated: true, learnedCleared: true, places: Object.values(S.places), jobs: S.jobs, settings, fuelStations: S.fuelStations, travelTimes: S.mem },
       OnBoard.exportLoose(S.loose), // looseItems: the items still with you
       DL.exportPayload(S.days, S.jobs, S.places), // + dayLog (records) and dayHistory (per-day totals); keys never included
-      { proofs });
+      { proofs, fuelLastSearch: S.fuelLastSearch || null }); // the last fuel search's stage counts (found, after filter, after merge, shortlisted, timed)
     const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })), download: 'waypoint-' + new Date().toISOString().slice(0, 10) + '.json' });
     document.body.append(a); a.click(); a.remove();
   }

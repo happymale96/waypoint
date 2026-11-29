@@ -471,7 +471,7 @@ async function main() {
     const nEnd = await rt();
     await ev('window.__off += 30 * 60000');
     await tab('route'); await sleep(300);
-    await click('#routeEndDay');
+    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
     await waitFor('document.getElementById("closeDay")', 'the End day summary');
     await sleep(500);
     const tileKm = await ev('(document.querySelector(".tile.km .tv") || {}).textContent');

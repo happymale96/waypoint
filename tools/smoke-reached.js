@@ -50,7 +50,11 @@ const GPS_FAR = { lat: 3.07, lng: 101.65, accuracy: 20 };
 // runs in the page before anything else: mocks + seed
 const INIT = `(() => {
   const RealDate = Date;
-  window.__off = 0;
+  // the clock is pinned: 26 Nov 2026 09:00 MYT at the first load (kept across reloads in sessionStorage), moved only by the smoke
+  let st0 = null;
+  try { st0 = sessionStorage.getItem('__off0'); } catch (e) { st0 = null; } // (about:blank has no sessionStorage)
+  window.__off = st0 != null ? Number(st0) : RealDate.UTC(2026, 10, 26, 1, 0, 0) - RealDate.now();
+  try { if (st0 == null) sessionStorage.setItem('__off0', String(window.__off)); } catch (e) { /* about:blank */ }
   window.Date = class extends RealDate {
     constructor(...a) { if (a.length === 0) super(RealDate.now() + window.__off); else super(...a); }
     static now() { return RealDate.now() + window.__off; }
@@ -363,7 +367,7 @@ async function main() {
     check(await ev('Object.keys(window.__watches).length') === 0, 'every stop done: the GPS watch is cleared');
 
     console.log('7. End day summary');
-    await click('#routeEndDay');
+    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
     await waitFor('document.querySelector("#sumSplitLine")', 'the Driving / On site / Between stops line');
     const sumLine = await text('#sumSplitLine');
     const D = '(\\d+ h \\d\\d min|\\d+ min)';
@@ -429,7 +433,7 @@ async function main() {
     check(near2(tlv.t.betweenMin, 7) && near2(tlv.t.driveMin, 73) && near2(tlv.t.onSiteMin, 50) && near2(tlv.t.totalMin, 130), 'totals: between 7, driving 73, on site 50, time out 130', tlv.t);
     check(near2(tlv.t.betweenMin + tlv.t.driveMin + tlv.t.onSiteMin + tlv.t.lunchMin, tlv.t.totalMin), 'the four buckets sum to the time out');
     check(tlv.nav.length === 3 && tlv.nav.filter((x) => x === X).length === 2 && tlv.nav.filter((x) => x === Y).length === 1, 'the day log has the three nav taps (X twice, Y once)', tlv.nav);
-    await click('#routeEndDay');
+    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
     await waitFor('document.querySelector("#sumSplitLine")', 'the End day summary (second world)');
     const T = await text('.sheet.summary');
     check(!/null|undefined/.test(T), 'summary text has no "null" / "undefined"');

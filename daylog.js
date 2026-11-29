@@ -139,12 +139,88 @@
   // 2 = the previous format (one navStartedAt per done stop), converted into nav events when read; none = before any split.
   const TIME_SPLIT_V = 3;
   // A tap on a stop's own navigation button (WAZE / MAPS) or on the end point's (end: true). Every tap is recorded, not only the
-  // first per stop; the whole-route "Open in Google Maps" button records nothing. info: {nowIso, at (ms), stopId, end?}
+  // first per stop; the whole-route "Open in Google Maps" button records nothing. info: {nowIso, at (ms), stopId, end?, lat?, lng?}
+  // lat / lng = the latest GPS fix when it was fresh at the tap (the app decides), else null ("no position").
   function recordNav(day, info) {
-    return appendEvent(day, { t: info.nowIso, type: 'nav', stopId: info.end ? null : info.stopId, end: !!info.end, at: info.at != null ? info.at : Date.parse(info.nowIso) });
+    const pos = info.lat != null && info.lng != null && isFinite(info.lat) && isFinite(info.lng);
+    return appendEvent(day, { t: info.nowIso, type: 'nav', stopId: info.end ? null : info.stopId, end: !!info.end, at: info.at != null ? info.at : Date.parse(info.nowIso),
+      lat: pos ? Number(info.lat) : null, lng: pos ? Number(info.lng) : null });
+  }
+
+  // ---------- the day start from the navigation tap he drove away from ----------
+  // Days from 28 Nov 2026 on (and the 27 Nov record once repaired: day.navStart === 1): the day start is the earliest navigation
+  // tap, except that a later tap REPLACES the current one when (a) the two positions are within 200 m, (b) the straight-line speed
+  // between them is under 3 km/h and the taps are 60 minutes or more apart, or (c) either tap has no position. It locks at the
+  // first REACHED or DONE of the day; with no tap before that, the day start is that REACHED / DONE. PLAN never sets it. A Started
+  // time edited by hand always wins (summarise). Days before 27 Nov keep the first plan's depart time, exactly as stored.
+  const NAV_RULE_FROM = '2026-11-28';
+  const NAV_SAME_M = 200, NAV_SLOW_KMH = 3, NAV_SLOW_GAP_MS = 60 * 60000;
+  const navRuleOn = (day) => !!day && (day.navStart === 1 || String(day.date || '') >= NAV_RULE_FROM);
+  function distM(a, b) { // haversine, metres
+    const R = 6371000, rad = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(x)));
+  }
+  const hasPos = (t) => !!t && t.lat != null && t.lng != null && isFinite(t.lat) && isFinite(t.lng);
+  // Does the later tap b replace the earlier tap a? ({at (ms), lat, lng}; lat / lng null = no position)
+  function navReplaces(a, b) {
+    if (!hasPos(a) || !hasPos(b)) return true;
+    const d = distM(a, b);
+    if (d <= NAV_SAME_M) return true;
+    const dt = b.at - a.at;
+    return dt >= NAV_SLOW_GAP_MS && (d / 1000) / (dt / 3600000) < NAV_SLOW_KMH;
+  }
+  // The tap he drove away from among taps (any order; only those at or before lockMs count when lockMs is finite) -> tap | null
+  function navCandidate(taps, lockMs) {
+    const lim = lockMs != null && isFinite(lockMs) ? lockMs : Infinity;
+    const list = (taps || []).filter((t) => t && t.at != null && isFinite(t.at) && t.at <= lim).map((t, i) => ({ t, i })).sort((a, b) => a.t.at - b.t.at || a.i - b.i).map((x) => x.t);
+    let cand = null;
+    list.forEach((t) => { if (!cand || navReplaces(cand, t)) cand = t; });
+    return cand;
+  }
+  // The day's first REACHED or DONE (ms) from its record (extraLockMs: a stop reached now, not done yet, on the live plan) -> ms | null
+  function firstReachOrDone(day, extraLockMs) {
+    let best = Infinity;
+    doneGroups(day).forEach((g) => {
+      if (isFinite(g.tMs)) best = Math.min(best, g.tMs);
+      const r = g.events[0] && g.events[0].reachedAt;
+      if (r != null && isFinite(r)) best = Math.min(best, r);
+    });
+    skipsOf(day).forEach((s) => { if (s.reachedAt != null && isFinite(s.reachedAt)) best = Math.min(best, s.reachedAt); });
+    if (extraLockMs != null && isFinite(extraLockMs)) best = Math.min(best, extraLockMs);
+    return isFinite(best) ? best : null;
+  }
+  const navTapsOf = (day) => (day.events || []).filter((e) => e.type === 'nav').map((e) => ({ at: e.at != null ? e.at : ms(e.t), lat: e.lat != null ? e.lat : null, lng: e.lng != null ? e.lng : null, stopId: e.end ? null : e.stopId, end: !!e.end }));
+  // -> {startMs | null, locked, candidate: tap | null, lockMs | null}
+  function navStart(day, extraLockMs) {
+    const lockMs = firstReachOrDone(day, extraLockMs);
+    const cand = navCandidate(navTapsOf(day), lockMs);
+    return { startMs: cand ? cand.at : lockMs, locked: lockMs != null, candidate: cand, lockMs };
+  }
+  // The Route header: departed once the day start is locked, or once a candidate tap with a position exists and a live fix
+  // (fix = {lat, lng} | null) is more than 200 m from it. -> {departed, startMs}
+  function departState(day, fix, extraLockMs) {
+    if (!day) return { departed: false, startMs: null };
+    const ns = navStart(day, extraLockMs);
+    const edited = ms(day.edits && day.edits.startedAt);
+    if (edited != null && !isNaN(edited)) return { departed: true, startMs: edited };
+    if (ns.locked) return { departed: true, startMs: ns.startMs };
+    const c = ns.candidate;
+    if (c && hasPos(c) && hasPos(fix) && distM(c, fix) > NAV_SAME_M) return { departed: true, startMs: c.at };
+    return { departed: false, startMs: null };
   }
   // A stop skipped after it had been reached is a departure for the timeline (a skip without Reached changes nothing, so the
   // app only logs the former). info: {nowIso, stopId, name, reachedAt, places{}}
+  // the day's skips of stops that had been reached, still standing (an Undo skip cancels the latest of that stop)
+  function skipsOf(day) {
+    const skips = [];
+    (day.events || []).forEach((e) => {
+      if (e.type === 'skip') skips.push({ stopId: e.stopId, name: e.name || '', at: ms(e.t), reachedAt: e.reachedAt != null ? e.reachedAt : null });
+      else if (e.type === 'undo' && e.of === 'skip') { for (let i = skips.length - 1; i >= 0; i--) if (skips[i].stopId === e.skipStopId) { skips.splice(i, 1); break; } }
+    });
+    return skips;
+  }
   function recordSkip(day, info) {
     snapPlace(day, info.places, info.stopId);
     return appendEvent(day, { t: info.nowIso, type: 'skip', stopId: info.stopId, name: info.name || '', reachedAt: info.reachedAt != null ? info.reachedAt : null });
@@ -346,7 +422,9 @@
   function summarise(day, jobs, places, extra) {
     const jobMap = {};
     (jobs || []).forEach((j) => { jobMap[j.id] = j; });
-    const placeOf = (id) => (places && places[id]) || day.places[id] || null;
+    // a second visit '<placeId>#2' is that saved place (same coordinates) when its own key was never snapshotted
+    const baseOf = (id) => String(id == null ? '' : id).split('#')[0];
+    const placeOf = (id) => (places && places[id]) || day.places[id] || (places && places[baseOf(id)]) || day.places[baseOf(id)] || null;
     const nameOf = (id) => (placeOf(id) ? clean(placeOf(id).name) : '(deleted place)');
     const groups = doneGroups(day);
     // a done event voided by a repair (e.voided) still counts as a visit (km, times, the stop order) but never completes a job
@@ -421,7 +499,9 @@
     // Started = first plan's depart, but never after the first DONE (a DONE can predate the first logged plan, e.g. backfilled)
     const firstDone = groups.reduce((acc, g) => Math.min(acc, g.tMs), Infinity);
     const planStart = snap ? ms(snap.departAt || snap.t) : null;
-    const autoStart = planStart != null ? (isFinite(firstDone) ? Math.min(planStart, firstDone) : planStart) : null;
+    const navRule = navRuleOn(day);
+    const ns = navRule ? navStart(day, extra && extra.reachedNowMs) : null;
+    const autoStart = navRule ? ns.startMs : planStart != null ? (isFinite(firstDone) ? Math.min(planStart, firstDone) : planStart) : null;
     const startedAt = ms(day.edits.startedAt) != null ? ms(day.edits.startedAt) : autoStart;
     const arrEv = arrivedEnd(day), arrivedAt = arrEv ? ms(arrEv.t) : null;
     const finishedAt = ms(day.edits.finishedAt) != null ? ms(day.edits.finishedAt) : arrivedAt != null ? arrivedAt : (isFinite(lastDone) ? lastDone : null);
@@ -438,11 +518,14 @@
     // The chain starts at the plan's start point only if that plan departed BEFORE the first visited stop; otherwise it
     // starts at the first visited stop (a plan that departed after the first DONE never drove a leg from its start).
     const pts = [];
-    const planStartOk = !!(snap && snap.start);
+    const planStartOk = !!(snap && snap.start && snap.start.lat != null && snap.start.lng != null);
     const useStart = planStartOk && (planStart == null || !isFinite(firstDone) || planStart < firstDone);
     if (useStart) pts.push({ lat: snap.start.lat, lng: snap.start.lng });
-    let pointsOk = planStartOk;
-    doneSeq.forEach((id) => { const p = placeOf(id); if (p) pts.push({ lat: p.lat, lng: p.lng }); else pointsOk = false; });
+    // without a stored start point the chain starts at the first visited stop (as when the plan departed after it); before, a
+    // missing start made the whole chain "unknown" and the retry did nothing
+    let pointsOk = planStartOk || doneSeq.length > 0;
+    const unknown = [];
+    doneSeq.forEach((id) => { const p = placeOf(id); if (p && p.lat != null && p.lng != null) pts.push({ lat: p.lat, lng: p.lng }); else { pointsOk = false; unknown.push(id); } });
     if (arrEv && arrEv.endPoint && pointsOk && pts.length) pts.push({ lat: arrEv.endPoint.lat, lng: arrEv.endPoint.lng }); // final leg: last done stop -> end point
     const key = seqKey(pts);
     const routed = routedPairs(day); // filled legs of an older record, per pair (still valid when the sequence grew)
@@ -477,34 +560,31 @@
         navStartedAt: e0.navStartedAt != null ? e0.navStartedAt : null };
     });
 
-    // every navigation tap (v3 days) and every skip of a stop that had been reached (an Undo skip cancels the latest of that stop)
-    const navs = (day.events || []).filter((e) => e.type === 'nav').map((e) => ({ stopId: e.end ? null : e.stopId, end: !!e.end, at: e.at != null ? e.at : ms(e.t) }));
-    const skips = [];
-    (day.events || []).forEach((e) => {
-      if (e.type === 'skip') skips.push({ stopId: e.stopId, name: e.name || nameOf(e.stopId), at: ms(e.t), reachedAt: e.reachedAt != null ? e.reachedAt : null });
-      else if (e.type === 'undo' && e.of === 'skip') { for (let i = skips.length - 1; i >= 0; i--) if (skips[i].stopId === e.skipStopId) { skips.splice(i, 1); break; } }
-    });
+    // every navigation tap (v3 days; lat / lng = the fix at the tap, null = no position) and every skip of a stop that had been
+    // reached (an Undo skip cancels the latest of that stop)
+    const navs = navTapsOf(day);
+    const skips = skipsOf(day).map((s) => Object.assign({}, s, { name: s.name || nameOf(s.stopId) }));
 
     const rowsWith = rows.filter((r) => r.withYou), listed = new Set(rowsWith.map((r) => r.jobId));
     const stillWithYou = rowsWith.concat(((extra && extra.withYou) || []).filter((x) => !(x.jobId && listed.has(x.jobId))));
     const droppedOff = ((extra && extra.dropped) || []).slice();
 
     return {
-      visits, navs, skips, timeSplitV: day.timeSplitV || 1,
+      visits, navs, skips, timeSplitV: day.timeSplitV || 1, navRule,
       arrivedEndNavAt: arrEv && arrEv.navStartedAt != null ? arrEv.navStartedAt : null,
       breakStartedAt: ms(day.breakStartedAt || null), breakEndedAt: ms(day.breakEndedAt || null),
       date: day.date, driverId: day.driverId, closed: !!day.closed, closedAt: ms(day.closedAt != null ? day.closedAt : day.endedAt),
       jobsDone: rows.filter((r) => r.complete).length, jobsTotal: rows.length,
       stopsVisited: visitSeq.length, doneSeq, fuel,
       km, driveMin, hoursOutMin, atStopsMin, startedAt, finishedAt, arrivedEndAt: arrivedAt,
-      startedSource: ms(day.edits.startedAt) != null ? 'edited' : snap ? 'first plan' : '—',
+      startedSource: ms(day.edits.startedAt) != null ? 'edited' : navRule ? (ns.candidate ? 'navigation tap' : ns.lockMs != null ? 'first reached or done' : '—') : snap ? 'first plan' : '—',
       collected, delivered, errands,
       stillWithYou, droppedOff,
       cancelled: cancelled.filter((c) => cancelledIds.has(c.jobId)).map((c) => ({ jobId: c.jobId, item: c.item, place: c.place, t: c.t })),
       notDone: rows.filter((r) => !r.complete),
       plan: { plannedKm: snap ? snap.plannedKm : null, plannedDriveMin: snap ? snap.plannedDriveMin : null, replans, outOfOrder, stopsDone: visitSeq.length, stopsPlanned: order.length },
       rows, cancelledRows,
-      route: { key, points: pts, needs: enough && pointsOk && (!mOk || !sOk), startDropped: planStartOk && !useStart },
+      route: { key, points: pts, needs: enough && pointsOk && (!mOk || !sOk), startDropped: planStartOk && !useStart, pointsOk, unknown },
     };
   }
 
@@ -688,6 +768,39 @@
     return res;
   }
 
+  // Repair (once, its own flag meta/nov27Repair): the 27 Nov 2026 record only. PLAN at 01:27 at home set Started 01:27, so the
+  // day showed 14 h 35 out and 8 h 08 between stops. The record is switched to the navigation-tap day start (navStart = 1); its
+  // stored taps have no position, so the "no position" branch applies (a later tap before the first REACHED / DONE replaces the
+  // earlier one). Nothing is forced: the start and the time split are recomputed from the stored events. A Started time edited by
+  // hand still wins. -> {changed, date, startedAt, finishedAt, hoursOutMin} (the figures it computed), never throws.
+  const R27 = '2026-11-27';
+  function repair27Nov(days, jobs, places) {
+    try {
+      const day = days && days[R27];
+      if (!day || !Array.isArray(day.events) || day.navStart === 1) return { changed: false, date: R27 };
+      const before = summarise(day, jobs, places);
+      day.navStart = 1;
+      const s = summarise(day, jobs, places);
+      if (day.closed) refreshTotals(day, jobs, places);
+      return { changed: true, date: R27, before: { startedAt: before.startedAt, hoursOutMin: before.hoursOutMin }, startedAt: s.startedAt, finishedAt: s.finishedAt, hoursOutMin: s.hoursOutMin, startedSource: s.startedSource };
+    } catch (e) { return { changed: false, date: R27, error: String(e && e.message || e) }; }
+  }
+  // Runs repair27Nov once over a WPStore-like store, after a backup of that record (backup:daylog-2026-11-27-nav). -> result | null
+  async function runNov27RepairOnce(store, jobs, places, nowIso) {
+    const flag = await store.get('meta', 'nov27Repair');
+    if (flag && flag.done) return null;
+    const rec = await store.get('daylogs', R27);
+    const days = {};
+    if (rec && rec.date === R27 && Array.isArray(rec.events)) days[R27] = JSON.parse(JSON.stringify(rec));
+    const res = repair27Nov(days, jobs, places);
+    if (res.changed) {
+      if (!(await store.get('backup', 'daylog-2026-11-27-nav'))) await store.set('backup', 'daylog-2026-11-27-nav', { at: nowIso, day: rec });
+      await store.set('daylogs', R27, days[R27]);
+    }
+    await store.set('meta', 'nov27Repair', { done: true, at: nowIso, result: res });
+    return res;
+  }
+
   // ---------- Export / Import JSON (day log + day history) ----------
   // dayLog = the full records (everything the summary is computed from); dayHistory = their per-day totals.
   function exportPayload(days, jobs, places) {
@@ -789,7 +902,8 @@
   }
 
   return {
-    SCHEMA, KEEP_DAYS, REASONS, CSV_HEADER, CANCELLED, repair25Nov,
+    SCHEMA, KEEP_DAYS, REASONS, CSV_HEADER, CANCELLED, repair25Nov, repair27Nov, runNov27RepairOnce,
+    NAV_RULE_FROM, NAV_SAME_M, navRuleOn, navReplaces, navCandidate, navStart, departState, firstReachOrDone, skipsOf, distM,
     dateKey, fmtDate, fmtTime, fmtDur, fmtKm, addDaysKey, dayStartMs, ageDays,
     newDay, appendEvent, recordPlan, recordReplan, recordDone, recordFuel, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
     ptKey, legKey, seqKey, legFromMatrices, captureLeg, holdLeg, legsFrom, missingLegs, routedPairs, plannedFromMatrices,

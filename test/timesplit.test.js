@@ -11,7 +11,9 @@ function ok(cond, name, extra) {
 }
 const near = (a, b, name) => ok(a != null && Math.abs(a - b) < 1e-6, name, { got: a, want: b });
 const MIN = 60000;
-const at = (h, m) => new Date(2030, 0, 15, h, m, 0).getTime();
+// (a January 2026 day: these cases pin the stored-day timeline of days before 27 Nov 2026, whose day start is the first plan;
+// the navigation-tap day start of later days is test/navstart.test.js)
+const at = (h, m) => new Date(2026, 0, 15, h, m, 0).getTime();
 const iso = (ms) => new Date(ms).toISOString();
 const hm = (ms) => DL.fmtTime(ms);
 const sumOf = (t) => t.betweenMin + t.driveMin + t.onSiteMin + t.lunchMin;
@@ -134,7 +136,7 @@ console.log('summary text and the day log');
 {
   const places = { A: { id: 'A', name: 'Alpha', lat: 3.1, lng: 101.6 }, B: { id: 'B', name: 'Beta', lat: 3.2, lng: 101.7 } };
   const jobs = [{ id: 'j1', pickups: [], deliveryPlaceId: 'A', status: 'pending' }, { id: 'j2', pickups: [], deliveryPlaceId: 'B', status: 'pending' }];
-  const day = DL.newDay({ date: '2030-1-15' });
+  const day = DL.newDay({ date: '2026-1-15' });
   DL.recordPlan(day, { nowIso: iso(START), start: { lat: 3, lng: 101.5 }, departAtIso: iso(START), jobs, places, stopOrder: ['A', 'B'] });
   DL.recordDone(day, { nowIso: iso(at(13, 52)), stopId: 'A', actions: [{ jobId: 'j1', kind: 'deliver', item: 'x' }], places, reachedAt: at(13, 30), reachedSource: 'tap', dwellMin: 10, navStartedAt: at(13, 12) });
   DL.recordBreakStart(day, { nowIso: iso(at(13, 53)) });
@@ -285,7 +287,7 @@ console.log('timeline 10. a day recorded under the previous format (per-stop nav
 {
   const places = { A: { id: 'A', name: 'Alpha', lat: 3.1, lng: 101.6 }, B: { id: 'B', name: 'Chi-Tak Electrical (Selangor)', lat: 3.2, lng: 101.7 }, C: { id: 'C', name: 'Gamma', lat: 3.3, lng: 101.8 } };
   const jobs = ['A', 'B', 'C'].map((p, i) => ({ id: 'j' + i, pickups: [], deliveryPlaceId: p, status: 'pending' }));
-  const day = DL.newDay({ date: '2030-1-15' });
+  const day = DL.newDay({ date: '2026-1-15' });
   DL.recordPlan(day, { nowIso: iso(at(12, 0)), start: { lat: 3, lng: 101.5 }, departAtIso: iso(at(12, 0)), jobs, places, stopOrder: ['A', 'B', 'C'] });
   const done = (id, j, h, m, nv, rc) => DL.recordDone(day, { nowIso: iso(at(h, m)), stopId: id, actions: [{ jobId: j, kind: 'deliver', item: 'x' }], places, reachedAt: at(...rc), reachedSource: 'tap', dwellMin: 10, navStartedAt: nv ? at(...nv) : null });
   done('A', 'j0', 12, 55, [12, 10], [12, 30]); done('C', 'j2', 13, 50, [13, 20], [13, 35]); done('B', 'j1', 14, 30, [13, 0], [14, 10]);
@@ -305,7 +307,7 @@ console.log('timeline 11. the day log round trip (nav events, skip, undo skip) -
 {
   const places = { A: { id: 'A', name: 'Alpha', lat: 3.1, lng: 101.6 }, B: { id: 'B', name: 'Beta', lat: 3.2, lng: 101.7 }, C: { id: 'C', name: 'Gamma', lat: 3.3, lng: 101.8 } };
   const jobs = ['A', 'B', 'C'].map((p, i) => ({ id: 'j' + i, pickups: [], deliveryPlaceId: p, status: 'pending' }));
-  const day = DL.newDay({ date: '2030-1-15' });
+  const day = DL.newDay({ date: '2026-1-15' });
   DL.recordPlan(day, { nowIso: iso(at(12, 0)), start: { lat: 3, lng: 101.5 }, departAtIso: iso(at(12, 0)), jobs, places, stopOrder: ['A', 'B', 'C'] });
   const navE = (s, h, m) => DL.recordNav(day, { nowIso: iso(at(h, m)), at: at(h, m), stopId: s, end: false });
   const done = (id, j, h, m, rc) => DL.recordDone(day, { nowIso: iso(at(h, m)), stopId: id, actions: [{ jobId: j, kind: 'deliver', item: 'x' }], places, reachedAt: at(...rc), reachedSource: 'tap', dwellMin: 10 });
@@ -321,7 +323,7 @@ console.log('timeline 11. the day log round trip (nav events, skip, undo skip) -
   near(c.betweenMin, 5, 'C between 5'); near(c.driveMin, 35, 'C driving 35'); near(b.betweenMin, 2, 'B between 2'); near(b.driveMin, 18, 'B driving 18'); near(b.onSiteMin, 20, 'B on site 20');
   near(sumOf(sp.totals), sp.totals.totalMin, 'buckets sum to the time out');
   // a skip of a stop that WAS reached (and stays skipped) is a departure
-  const day2 = DL.newDay({ date: '2030-1-15' });
+  const day2 = DL.newDay({ date: '2026-1-15' });
   DL.recordPlan(day2, { nowIso: iso(at(12, 0)), start: { lat: 3, lng: 101.5 }, departAtIso: iso(at(12, 0)), jobs, places, stopOrder: ['A', 'B', 'C'] });
   DL.recordDone(day2, { nowIso: iso(at(12, 55)), stopId: 'A', actions: [{ jobId: 'j0', kind: 'deliver', item: 'x' }], places, reachedAt: at(12, 30), reachedSource: 'tap', dwellMin: 10 });
   DL.recordSkip(day2, { nowIso: iso(at(13, 20)), stopId: 'B', name: '', reachedAt: at(13, 5), places });

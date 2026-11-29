@@ -59,14 +59,19 @@ console.log('isProofStop');
 
 console.log('caption');
 const base = { id: 'pf1', state: 'done', placeName: 'Beta Customer', address: 'Lot 5, Jalan Kebun', doneAt: new Date(T0).toISOString(), items: ['Gasket'], receiver: '', noPhotoReason: '', photoIds: ['a'], gps: null };
-eq(Proof.caption(base), 'DELIVERED - Beta Customer\nGasket\n26 Nov 2026, 2:32 pm', 'caption without receiver');
-eq(Proof.caption(Object.assign({}, base, { receiver: 'Encik Ali' })), 'DELIVERED - Beta Customer\nGasket\nReceived by: Encik Ali\n26 Nov 2026, 2:32 pm', 'caption with receiver');
-eq(Proof.caption(Object.assign({}, base, { items: ['Gasket', 'Pump motor'] })), 'DELIVERED - Beta Customer\nGasket, Pump motor\n26 Nov 2026, 2:32 pm', 'caption with two items');
+// Part 3 (29 Nov 2026): exactly one line, "Delivered: <customer>, <item>"; several items joined with ", "
+eq(Proof.caption(base), 'Delivered: Beta Customer, Gasket', 'caption: one line');
+eq(Proof.caption(Object.assign({}, base, { receiver: 'Encik Ali' })), 'Delivered: Beta Customer, Gasket', 'the receiver is not in the caption');
+eq(Proof.caption(Object.assign({}, base, { items: ['Gasket', 'Pump motor'] })), 'Delivered: Beta Customer, Gasket, Pump motor', 'two items joined with ", "');
 eq(Proof.caption(Object.assign({}, base, { photoIds: [], noPhotoReason: 'Left at guard house', doneAt: new Date(Date.UTC(2026, 10, 26, 1, 5)).toISOString() })),
-  'DELIVERED - Beta Customer\nGasket\nNo photo: Left at guard house\n26 Nov 2026, 9:05 am', 'caption for a no-photo proof (morning time)');
+  'Delivered: Beta Customer, Gasket', 'a no-photo proof: the same one line');
 ok(!/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(Proof.caption(Object.assign({}, base, { receiver: 'Ali' }))), 'caption: no emoji');
-eq(Proof.caption(Object.assign({}, base, { doneAt: new Date(Date.UTC(2026, 10, 26, 4, 0)).toISOString() })).split('\n').pop(), '26 Nov 2026, 12:00 pm', 'noon reads 12:00 pm');
-eq(Proof.caption(Object.assign({}, base, { doneAt: new Date(Date.UTC(2026, 10, 25, 16, 10)).toISOString() })).split('\n').pop(), '26 Nov 2026, 12:10 am', 'Malaysia date, not UTC: 12:10 am on 26 Nov');
+ok(Proof.caption(Object.assign({}, base, { items: ['A\nB', '  C  '] })).indexOf('\n') < 0, 'never more than one line (line breaks in an item are spaces)');
+eq(Proof.caption(Object.assign({}, base, { items: [] })), 'Delivered: Beta Customer', 'no item: the customer only');
+
+console.log('galleryName (Part 5)');
+eq(Proof.galleryName(base, 'item', 1, T0), 'Waypoint_20261126_1432_Beta-Customer_item1.jpg', 'item photo 1, Malaysia time');
+eq(Proof.galleryName(Object.assign({}, base, { placeName: 'Café Ölmez Sdn. Bhd.' }), 'do', 2, Date.UTC(2026, 10, 25, 16, 10)), 'Waypoint_20261126_0010_Cafe-Olmez-Sdn-Bhd_DO2.jpg', 'DO photo 2: accents and punctuation folded, Malaysia date');
 
 console.log('stampLines');
 {

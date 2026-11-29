@@ -56,12 +56,13 @@
   // A stop carried to another day starts fresh: no reached time, no navigation tap, no "no auto-reach" flag.
   function carryForward(stop) {
     const out = Object.assign({}, stop, { reachedAt: null, reachedSource: null });
-    delete out.noAutoReach; delete out.navStartedAt;
+    delete out.noAutoReach; delete out.navStartedAt; delete out.proofId;
     return out;
   }
   // The per-stop state that survives a re-solve / re-insertion of the same pending stop (Replan from here, No detour,
   // Avoid lunch, the fuel stop put back): reached time + source, the no-auto-reach flag and the navigation tap.
-  const KEEP = ['reachedAt', 'reachedSource', 'noAutoReach', 'navStartedAt'];
+  // (+ proofId: a proof kept on the open stop with "Save & send, still here")
+  const KEEP = ['reachedAt', 'reachedSource', 'noAutoReach', 'navStartedAt', 'proofId'];
   function keptState(stop) {
     if (!stop || stop.status) return null;
     const o = {};
@@ -270,7 +271,12 @@
     const hasBreak = bs != null && !isNaN(bs) && be != null && !isNaN(be) && be > bs;
     const overlap = (a, b) => (hasBreak ? Math.max(0, Math.min(b, be) - Math.max(a, bs)) : 0);
 
-    const evs = (events || []).map((e, i) => ({ type: e && e.type, stopId: e && e.stopId != null ? e.stopId : null, at: toMs(e && e.at), name: e && e.name || null, fuel: !!(e && e.fuel), i }))
+    // opts.navReplace (days on the navigation-tap rule, DayLog.navRuleOn): while DRIVING, a later tap that replaces the current
+    // one (opts.replaces(a, b): within 200 m, under 3 km/h over 60+ min, or either without a position) moves the leg's start to
+    // it, and the time before it becomes BETWEEN stops: the leg starts at the tap he drove away from.
+    const replaces = opts.navReplace && typeof opts.replaces === 'function' ? opts.replaces : null;
+    const evs = (events || []).map((e, i) => ({ type: e && e.type, stopId: e && e.stopId != null ? e.stopId : null, at: toMs(e && e.at), name: e && e.name || null, fuel: !!(e && e.fuel), i,
+      lat: e && e.lat != null ? e.lat : null, lng: e && e.lng != null ? e.lng : null }))
       .filter((e) => TL_TYPES[e.type] === 1 && e.at != null && !isNaN(e.at)).sort((a, b) => a.at - b.at || a.i - b.i);
     // pair every DONE with its Reached: a missing one, or one under 60 s before the DONE, is not used (the arrival is estimated)
     const open = {};
@@ -285,6 +291,7 @@
 
     const segs = [], entries = [], stack = [];
     let state = 'between', t = start, now = start, depart = start, navMs = null, navOnSite = false, legSegs = [], last = start, finished = false;
+    let curTap = null, siteTap = null; // the tap the current leg starts at ({at: the tap's own time, lat, lng}); a tap made on site
     const endEntry = { driveMin: 0, betweenMin: 0, lunchMin: 0 };
     let end = null;
     const addSeg = (kind, from, to, entry, stopId) => {
@@ -327,8 +334,9 @@
       if (e.name) entry.name = e.name;
       if (e.fuel) entry.fuel = true;
       if (!stack.length) { // the departure
-        state = 'between'; t = at; depart = at; navMs = null; legSegs = [];
-        if (navOnSite) { state = 'driving'; navMs = at; navOnSite = false; }
+        state = 'between'; t = at; depart = at; navMs = null; legSegs = []; curTap = null;
+        if (navOnSite) { state = 'driving'; navMs = at; navOnSite = false; curTap = siteTap; }
+        siteTap = null;
       }
     }
     for (const e of evs) {
@@ -338,8 +346,13 @@
       now = at;
       if (e.type !== 'nav') last = at;
       if (e.type === 'nav') {
-        if (state === 'between') { const s = addSeg('between', t, at, null); if (s) legSegs.push(s); state = 'driving'; t = at; navMs = at; }
-        else if (state === 'onsite') navOnSite = true;
+        const tap = { at: e.at, lat: e.lat, lng: e.lng };
+        if (state === 'between') { const s = addSeg('between', t, at, null); if (s) legSegs.push(s); state = 'driving'; t = at; navMs = at; curTap = tap; }
+        else if (state === 'onsite') { navOnSite = true; siteTap = tap; }
+        else if (state === 'driving' && replaces && curTap && replaces(curTap, tap)) { // he had not left yet: the leg starts here
+          const s = addSeg('between', t, at, null); if (s) legSegs.push(s);
+          t = at; navMs = at; curTap = tap;
+        }
       } else if (e.type === 'reached') {
         if (!stack.some((x) => x.stopId === e.stopId)) arrive(e, at, false);
       } else if (e.type === 'done') leave(e, at, false);
@@ -384,14 +397,14 @@
   // is never counted twice), the Reached + DONE of each visit, the SKIP of a stop that had been reached, ARRIVED.
   function timelineEventsOfSummary(sum) {
     const ev = [], seen = {}, dwells = {};
-    const nav = (stopId, at, isEnd) => {
+    const nav = (stopId, at, isEnd, lat, lng) => {
       if (at == null) return;
       const k = (isEnd ? '@end' : stopId) + '|' + at;
       if (seen[k]) return;
       seen[k] = true;
-      ev.push({ type: 'nav', stopId: isEnd ? null : stopId, at });
+      ev.push({ type: 'nav', stopId: isEnd ? null : stopId, at, lat: lat != null ? lat : null, lng: lng != null ? lng : null });
     };
-    ((sum && sum.navs) || []).forEach((n) => nav(n.stopId, n.at, n.end));
+    ((sum && sum.navs) || []).forEach((n) => nav(n.stopId, n.at, n.end, n.lat, n.lng));
     ((sum && sum.visits) || []).forEach((v) => {
       nav(v.stopId, v.navStartedAt, false);
       if (v.dwellMin != null) dwells[v.stopId] = v.dwellMin;
@@ -414,12 +427,22 @@
   //        a break still running counts up to nowMs.
   //   v: 1 (a day closed before that): driving vs on site only (daySplit), and only when some done stop has a Reached time
   //        (nothing is backfilled).
+  // The navigation-tap rule (same as DayLog.navReplaces): a later tap b replaces the current tap a when they are within 200 m, or
+  // under 3 km/h apart over 60 minutes or more, or either has no position.
+  const hasPos = (t) => !!t && t.lat != null && t.lng != null && isFinite(t.lat) && isFinite(t.lng);
+  function navReplaces(a, b) {
+    if (!hasPos(a) || !hasPos(b)) return true;
+    const d = Solver.distanceM(a, b);
+    if (d <= 200) return true;
+    const dt = b.at - a.at;
+    return dt >= 3600000 && (d / 1000) / (dt / 3600000) < 3;
+  }
   function splitOfSummary(sum, nowMs) {
     const visits = (sum && sum.visits) || [];
     const v2 = !!(sum && sum.timeSplitV >= 2);
     if (v2 ? !visits.length : !visits.some((v) => v.reachedAt != null)) return null;
     if (v2) {
-      const o = {};
+      const o = sum.navRule ? { navReplace: true, replaces: navReplaces } : {};
       if (sum.breakStartedAt != null) { o.breakStartedAt = sum.breakStartedAt; o.breakEndedAt = sum.breakEndedAt != null ? sum.breakEndedAt : (nowMs != null ? nowMs : null); }
       const te = timelineEventsOfSummary(sum);
       const tl = dayTimeline(te.events, te.dwells, sum.startedAt, null, o);
@@ -450,5 +473,5 @@
 
   return { RADIUS_M, RADIUS_MIN, RADIUS_MAX, RADIUS_FLAG, STOPPED_MPS, STILL_MS, radiusOf, autoReachStep, MAX_ACCURACY_M, TAP_GUARD_MS, MIN_ON_SITE_MS, isReached, buttonLabel, tapIgnored, stampReached, undoReached, undoDone, carryForward,
     keptState, keepStateOf, stampNav, WATCH_OPTS, WATCH_RETIME_MS, shouldWatch, retimeDue,
-    reachedText, onSiteStop, canAutoReach, autoReachTarget, daySplit, dayTimeline, timelineEventsOfSummary, splitOfSummary, splitLine, stopLine };
+    reachedText, onSiteStop, canAutoReach, autoReachTarget, daySplit, dayTimeline, timelineEventsOfSummary, splitOfSummary, splitLine, stopLine, navReplaces };
 });

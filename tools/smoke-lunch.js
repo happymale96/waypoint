@@ -49,7 +49,7 @@ const INIT = `(() => {
   if (location.protocol !== 'http:') return; // about:blank between runs: no app, no storage
   const stored = sessionStorage.getItem('__off');
   if (stored != null) window.__off = Number(stored);
-  else { const d = new RealDate(); d.setHours(11, 0, 0, 0); window.__off = d.getTime() - RealDate.now(); sessionStorage.setItem('__off', String(window.__off)); }
+  else { const d = new RealDate(2026, 10, 26, 11, 0, 0, 0); window.__off = d.getTime() - RealDate.now(); sessionStorage.setItem('__off', String(window.__off)); } // pinned: 26 Nov 2026 11:00
   window.__advance = (ms) => { window.__off += ms; sessionStorage.setItem('__off', String(window.__off)); return true; };
   window.Date = class extends RealDate {
     constructor(...a) { if (a.length === 0) super(RealDate.now() + window.__off); else super(...a); }
@@ -259,7 +259,7 @@ async function main() {
     await advanceMin(20);
     if ((await ev('(() => { const b = ' + first + '; b.click(); return b.textContent; })()')) === '📷 PROOF') await viaProof();
     await waitFor('WaypointDebug.S.plan.result.plans[0].stops[0].status === "done"', 'stop 1 done');
-    await click('#routeEndDay');
+    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
     await waitFor('document.querySelector("#sumSplitLine")', 'the summary split line');
     const sl = await text('#sumSplitLine');
     check(/^Driving .+ · On site .+ · Between stops .+ · Lunch 40 min( \(part estimated\))?$/.test(sl), 'End day summary: "… · Lunch 40 min"', sl);

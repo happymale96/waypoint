@@ -55,7 +55,7 @@ const INIT = `(() => {
   if (location.protocol !== 'http:') return; // about:blank between runs: no app, no storage
   const stored = sessionStorage.getItem('__off');
   if (stored != null) window.__off = Number(stored);
-  else { const d = new RealDate(); d.setHours(11, 0, 0, 0); window.__off = d.getTime() - RealDate.now(); sessionStorage.setItem('__off', String(window.__off)); }
+  else { const d = new RealDate(2026, 10, 26, 11, 0, 0, 0); window.__off = d.getTime() - RealDate.now(); sessionStorage.setItem('__off', String(window.__off)); } // pinned: 26 Nov 2026 11:00
   window.__advance = (ms) => { window.__off += ms; sessionStorage.setItem('__off', String(window.__off)); return true; };
   window.Date = class extends RealDate {
     constructor(...a) { if (a.length === 0) super(RealDate.now() + window.__off); else super(...a); }
@@ -272,7 +272,7 @@ async function main() {
     console.log('6. End day: "Dropped off" in the summary; the Route tab shows the closed-day card');
     await advanceMs(30 * 60000);
     await tab('route');
-    await click('#routeEndDay');
+    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
     await waitFor('document.querySelector("#sumWithYou")', 'the summary');
     const wy = await text('#sumWithYou');
     check(/Dropped off: printer ribbon \d\d:\d\d \(Home \(Bloomsvale\)\)/.test(wy || ''), 'the summary lists "Dropped off: printer ribbon HH:MM (Home (Bloomsvale))"', wy);
@@ -303,7 +303,7 @@ async function main() {
     await planNow(4);
     await reachDone('carrier', 'Carrier');
     check(/^With you: 1 item/.test(await barText() || ''), 'the item is with you');
-    await click('#routeEndDay');
+    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
     await waitFor('document.querySelector("#sumWithYou")', 'the summary');
     const wy2 = await text('#sumWithYou');
     check(/printer ribbon/.test(wy2 || '') && /from Carrier International/.test(wy2 || '') && !/Nothing in the van/.test(wy2 || ''), 'STILL WITH YOU lists the printer ribbon and where it came from', wy2);
@@ -362,7 +362,7 @@ async function main() {
     check(afterCancel.sup && afterCancel.sup.length === 1 && /valve/.test(afterCancel.sup[0]), 'the Supplier One card keeps only the other job (valve), without the cancelled line', afterCancel.sup);
     check(/^Cancelled: sensor \(Delta Works\) · Undo$/.test(afterCancel.toast), 'an Undo toast: "Cancelled: sensor (Delta Works) · Undo"', afterCancel.toast);
     check(await S('jobs.length') === jobsBefore3b, 'no job removed from storage (it is cancelled, not deleted)');
-    await click('#routeEndDay');
+    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
     await waitFor('document.querySelector("#sumCancelled")', 'the summary with a Cancelled section');
     const sc = await text('#sumCancelled');
     check(/Cancelled/.test(sc) && /sensor - Delta Works/.test(sc), 'the summary shows the Cancelled line: sensor - Delta Works', sc);

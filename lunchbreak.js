@@ -151,5 +151,12 @@
     return out;
   }
 
-  return { DEFAULTS, settingsOf, atLocal, lenLabel, fresh, forDay, untilMs, phase, autoEnd, start, end, skip, unskip, bar, applyBreak };
+  // The notice when he taps End break: "Break: 42 min" (the minutes from Start to End, rounded; null while not ended)
+  function takenText(st) {
+    if (!st || st.startedAt == null || st.endedAt == null) return null;
+    const min = Math.max(0, Math.round((Number(st.endedAt) - Number(st.startedAt)) / MIN));
+    return 'Break: ' + min + ' min';
+  }
+
+  return { DEFAULTS, settingsOf, atLocal, lenLabel, fresh, forDay, untilMs, phase, autoEnd, start, end, skip, unskip, bar, applyBreak, takenText };
 });

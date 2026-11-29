@@ -488,11 +488,12 @@
       end: { lat: c.input.end.lat, lng: c.input.end.lng },
       stopIds: bs.stopIds.slice(),
       matrices: c.input.matrices,
-      dwellSec: {}, afterMs: {}, closed: {}, beforeMs: {}, names: {},
+      dwellSec: {}, afterMs: {}, closed: {}, beforeMs: {}, names: {}, coords: {},
       respectClosed: c.respect,
     };
     bs.stopIds.forEach((pid, i) => {
       model.dwellSec[pid] = c.dwell[i];
+      { const pc = placeOf(places, pid); if (pc && pc.lat != null && pc.lng != null) model.coords[pid] = { lat: pc.lat, lng: pc.lng }; } // retime: a leg missing from the table is estimated, never 3 days
       model.afterMs[pid] = c.after[i] > -Infinity ? Math.round(t0ms + c.after[i] * 1000) : null;
       const pl = placeOf(places, pid);
       model.closed[pid] = pl.closedWindows || [];
@@ -570,12 +571,20 @@
     const k = m.stopIds.length;
     const slices = m.matrices.map((s) => ({ at: Date.parse(s.departAt), m: s.m }));
     const pidx = (pid) => { const i = m.stopIds.indexOf(pid); return i < 0 ? null : i + 1; };
+    // the coordinates of model point i (0 start, 1..k stops, k + 1 end) when the model holds them (model.coords), else null
+    const ptOf = (i) => (i === 0 ? m.start : i === k + 1 ? m.end : (m.coords && m.coords[m.stopIds[i - 1]]) || null);
+    // A leg with no time in the table (a pair never fetched: a new order after ▲ / ▼, a look-ahead switch, a stop next to the fuel
+    // stop) is a straight-line estimate (35 km/h x 1.4, as the fuel stop's own fallback). It was BIG (3 days): one such leg put
+    // "74 h 46 min left" in the Route header while every card showed the right clock time.
+    const estSecOf = (p, q) => (p && q && p.lat != null && q.lat != null ? Math.round(distanceM(p, q) / 1000 * 1.4 / 35 * 3600) : null);
     const leg = (a, b, ms) => {
       if (a === b) return 0;
       let best = slices[0], bd = Infinity;
       slices.forEach((s) => { const d = Math.abs(s.at - ms); if (d < bd) { bd = d; best = s; } });
-      const v = best.m[a][b];
-      return (v == null || !isFinite(v) || v < 0) ? BIG : v;
+      const v = best.m[a] ? best.m[a][b] : null;
+      if (v != null && isFinite(v) && v >= 0) return v;
+      const e = estSecOf(ptOf(a), ptOf(b));
+      return e != null ? e : BIG;
     };
     // Fuel stop (s.fuel): not a model point. Its legs come from model.fuelT, a table keyed by rounded coordinates:
     //   {lat, lng, pid2key:{placeId:key}, ll:{key:{lat,lng}}, slices:[{at, to:{key:sec}, from:{key:sec}}]}  (to = point -> fuel)
@@ -590,7 +599,9 @@
       const other = a === FUEL ? b : a, key = keyOfIdx(other);
       const v = best && key != null ? (a === FUEL ? best.from : best.to)[key] : null;
       if (v != null && isFinite(v) && v >= 0) return v;
-      const ll = key != null && fz.ll ? fz.ll[key] : null; // no table cell: straight line at 35 km/h x 1.4
+      // no table cell: straight line at 35 km/h x 1.4, from the fuel table's own point list, else the model's coordinates of that
+      // point (the last done stop is not in the fuel table when the search started from a live fix: that leg was BIG = 72 h)
+      const ll = (key != null && fz.ll ? fz.ll[key] : null) || ptOf(other);
       return ll ? Math.round(distanceM(ll, fz) / 1000 * 1.4 / 35 * 3600) : BIG;
     };
     const legAny = (a, b, ms) => (a === FUEL || b === FUEL ? fuelLeg(a, b, ms) : leg(a, b, ms));

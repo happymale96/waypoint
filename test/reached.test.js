@@ -13,8 +13,8 @@ function ok(cond, name, extra) {
 const near = (a, b, tol, name) => ok(a != null && Math.abs(a - b) <= tol, name, { got: a, want: b });
 
 const MIN = 60000;
-const T = new Date(2030, 0, 15, 9, 0, 0).getTime(); // 09:00 local
-const at = (h, m, s) => new Date(2030, 0, 15, h, m, s || 0).getTime();
+const T = new Date(2026, 0, 15, 9, 0, 0).getTime(); // 09:00 local
+const at = (h, m, s) => new Date(2026, 0, 15, h, m, s || 0).getTime();
 const hm = (ms) => DL.fmtTime(ms);
 
 console.log('state: button, guard, undo, carry-forward');
@@ -123,7 +123,7 @@ console.log('daySplit');
 console.log('re-time: a stop that is on site');
 {
   // world: start (0,0), A(1,0) B(2,0) C(3,0), end (0,0); 1 unit = 60 s; 5 min dwell; departs 09:00
-  const DEP = new Date(2030, 0, 15, 9, 0, 0);
+  const DEP = new Date(2026, 0, 15, 9, 0, 0);
   const place = (id, x, y) => ({ id, name: id, lat: x, lng: y, type: 'other', dwellMin: 5, closedWindows: [] });
   const errand = (id, pid) => ({ id, pickups: [], deliveryPlaceId: null, errandPlaceId: pid, dwellMin: 5, notes: id, urgent: false, urgentRank: 0, arriveBefore: null, arriveAfter: null, status: 'pending', createdAt: 0 });
   const places = { A: place('A', 1, 0), B: place('B', 2, 0), C: place('C', 3, 0) };
@@ -170,7 +170,7 @@ console.log('re-time: a stop that is on site');
 
 console.log('day log: Reached fields and the summary split');
 {
-  const day = DL.newDay({ date: '2030-01-15' });
+  const day = DL.newDay({ date: '2026-01-15' });
   const places = { A: { name: 'Alpha', lat: 1, lng: 1 }, B: { name: 'Beta', lat: 2, lng: 2 }, C: { name: 'Gamma', lat: 3, lng: 3 } };
   const jobs = [
     { id: 'j1', pickups: [], inHandItem: 'x', deliveryPlaceId: 'A', urgent: false, status: 'pending' },
@@ -192,7 +192,7 @@ console.log('day log: Reached fields and the summary split');
   ok(DL.fmtDur(sp.totals.driveMin) === '55 min' && DL.fmtDur(160) === '2 h 40 min' && DL.fmtDur(107) === '1 h 47 min', 'durations read like "2 h 40 min"');
   ok(hm(sp.stops[0].arrivalMs) === hm(T + 20 * MIN) && hm(sp.stops[0].departMs) === hm(T + 40 * MIN), 'per stop: arr / left times');
   // an old day: no stop has reachedAt -> no split, nothing backfilled
-  const old = DL.newDay({ date: '2030-01-14' });
+  const old = DL.newDay({ date: '2026-01-14' });
   DL.recordPlan(old, { nowIso: new Date(T).toISOString(), start: { lat: 0, lng: 0 }, departAtIso: new Date(T).toISOString(), jobs, places, stopOrder: ['A'] });
   DL.recordDone(old, { nowIso: iso(T + 40 * MIN), stopId: 'A', actions: [{ jobId: 'j1', kind: 'deliver', item: 'x' }], places });
   delete old.timeSplitV; // a record written before the navigation-tap timing has no version mark
@@ -200,7 +200,7 @@ console.log('day log: Reached fields and the summary split');
   ok(Reached.splitOfSummary(so) === null, 'a day closed before this feature (no reachedAt anywhere): no split line');
   ok(so.visits[0].reachedAt === null && so.jobsDone === 1, 'old events summarise exactly as before');
   // the existing totals are unchanged by the new fields
-  const plain = DL.newDay({ date: '2030-01-16' });
+  const plain = DL.newDay({ date: '2026-01-16' });
   DL.recordPlan(plain, { nowIso: new Date(T).toISOString(), start: { lat: 0, lng: 0 }, departAtIso: new Date(T).toISOString(), jobs, places, stopOrder: ['A', 'B'] });
   DL.recordDone(plain, { nowIso: iso(T + 40 * MIN), stopId: 'A', actions: [{ jobId: 'j1', kind: 'deliver', item: 'x' }], places });
   DL.recordDone(plain, { nowIso: iso(T + 90 * MIN), stopId: 'B', actions: [{ jobId: 'j2', kind: 'deliver', item: 'y' }], places });

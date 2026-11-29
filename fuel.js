@@ -149,11 +149,16 @@
   // (fetchMin(p, q) -> Promise<minutes>, the live service, now), each distinct leg once. Added minutes = t(A,S) + t(S,B) - t(A,B).
   // A candidate missing any of the three has detourMin null ("time not available") and ranks after every real figure.
   // Points carry .key. Returns {sorted, requests, times: Map "a>b" -> minutes, estimated (TomTom out part-way)}.
-  async function realTimeShortlist(candidates, estMin, fetchMin, n, maxRequests) {
+  // opts.addedMin(c) -> estimated added minutes of candidate c (estAddedMin): the ranking uses it instead of estMin(a, S) +
+  // estMin(S, b) - estMin(a, b), and each station is shortlisted once (its best leg), so stations next to one stop cannot fill
+  // every place. Without opts the old ranking stays (kept for the regression test).
+  async function realTimeShortlist(candidates, estMin, fetchMin, n, maxRequests, opts) {
     n = n == null ? 8 : n;
     maxRequests = maxRequests == null ? 2 * n : maxRequests;
+    opts = opts || {};
     const lk = (p, q) => p.key + '>' + q.key;
-    const ranked = pickInsertion(candidates, estMin);
+    let ranked = typeof opts.addedMin === 'function' ? rankByAdded(candidates, opts.addedMin) : pickInsertion(candidates, estMin);
+    if (opts.addedMin) { const one = new Set(); ranked = ranked.filter((c) => { const id = c.station.placeId; if (one.has(id)) return false; one.add(id); return true; }); }
     const picked = [], seen = new Set(), need = [];
     for (const c of ranked) {
       if (picked.length >= n) break;
@@ -181,6 +186,22 @@
       return x.order - y.order; // no figure: the estimate ranking
     });
     return { sorted: rows, requests, times, estimated: down };
+  }
+  // The estimated added minutes of a stop at station S on the leg A -> B, before any real time: the extra road distance
+  // (straight-line detour x roadFactor) at the speed of the leg it sits on (speedOf(km of A -> B)). The older ranking estimated
+  // A -> S and S -> B each with the speed band of their OWN length, so a station halfway along a 40 km leg (two 20 km halves at
+  // 40 km/h instead of one 40 km leg at 75 km/h) looked about 30 minutes worse than a station 300 m from a stop and was never
+  // shortlisted, though on the road it adds about 0 min.
+  function estAddedMin(a, s, b, speedOf, roadFactor) {
+    const rf = roadFactor || 1.3, direct = haversineKm(a, b);
+    const v = Math.max(1, Number(speedOf ? speedOf(direct) : 40) || 40);
+    return Math.max(0, corridorDetourKm(a, s, b)) * rf / v * 60;
+  }
+  // candidates sorted by addedMin(c) (ties: earlier leg, then the given order)
+  function rankByAdded(candidates, addedMin) {
+    return (candidates || []).map((c, order) => Object.assign({}, c, { estAdded: addedMin(c), order }))
+      .filter((c) => c.estAdded != null && isFinite(c.estAdded))
+      .sort((x, y) => (Math.abs(x.estAdded - y.estAdded) > 1e-9 ? x.estAdded - y.estAdded : (x.legIndex - y.legIndex) || (x.order - y.order)));
   }
   // The added-minutes text on the sheet: "+N min", or "time not available" when any of the three legs is missing (never "+0").
   const detourText = (c) => (c && c.detourMin != null && isFinite(c.detourMin) ? '+' + Math.max(0, Math.round(c.detourMin)) + ' min' : 'time not available');
@@ -298,7 +319,7 @@
 
   return {
     DAILY_GUARD, REUSE_MS, FUEL_ID,
-    haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText,
+    haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText, estAddedMin, rankByAdded,
     searchBudget, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, stationsOfBrand, mapLimit,
   };
 });

@@ -89,6 +89,18 @@
     const it = looseForCancel(job, ctx);
     return !it || (list || []).some((x) => x.id === it.id) ? (list || []) : (list || []).concat([it]);
   };
+  // A proof saved at a delivery with at least one DO photo: the signed DO goes back with the driver. ONE loose entry per delivery
+  // ("Signed DO - <customer>", id signeddo_<proofId>), however many DO photos; Dropped off like any item. It is not a job: job counts
+  // never change. A second save of the same proof adds nothing. info: {proofId, customer, at (ms), place?}
+  const signedDoId = (proofId) => 'signeddo_' + proofId;
+  function addSignedDo(list, info) {
+    if (!info || !info.proofId) return list || [];
+    const id = signedDoId(info.proofId);
+    if ((list || []).some((x) => x.id === id)) return list || [];
+    return (list || []).concat([{ id, item: 'Signed DO - ' + String(info.customer || '').trim(), notes: '', collectedFrom: String(info.place || info.customer || '').trim(), collectedAt: isoOf(info.at != null ? info.at : Date.now()), signedDo: true, proofId: info.proofId, status: 'with-me' }]);
+  }
+  // the proof was voided (Undo of its DONE): its signed DO entry goes, unless he already dropped it off
+  const removeSignedDo = (list, proofId) => (list || []).filter((x) => !(x.id === signedDoId(proofId) && x.status !== 'dropped'));
   const mapItem = (list, id, fn) => (list || []).map((x) => (x.id === id ? fn(Object.assign({}, x)) : x));
 
   function dropOff(list, id, atMs, placeName) {
@@ -398,6 +410,7 @@
 
   return {
     STATUS, DROP_RADIUS_M, isCollectOnly, looseFromJob, addForJob, removeForJob, looseForCancel, addForCancel, dropOff, undoDrop, setDropPlace, convert, looseHeldAt,
+    signedDoId, addSignedDo, removeSignedDo,
     onBoard, barLabel, whenLabel, distanceM, nearestPlace, summaryExtra, backfillKeys, backfill, runBackfillOnce, exportLoose, importLoose,
     isDayRunning, jobsForPlan, closedRouteCard, cancelFromPlan, jobsOnCard, cancelInfo, cancelJobs, undoCancel, doneSplit, cancelOnDelete,
   };

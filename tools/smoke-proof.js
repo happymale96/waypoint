@@ -87,9 +87,23 @@ const INIT = `(() => {
   window.__canShare = true; window.__shareReject = false; window.__shares = []; window.__canShareCalls = [];
   Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d) => { window.__canShareCalls.push({ files: d && d.files ? d.files.length : 0 }); return window.__canShare; } });
   Object.defineProperty(navigator, 'share', { configurable: true, value: (d) => {
-    window.__shares.push({ text: d.text, files: d.files ? d.files.map((f) => ({ name: f.name, type: f.type, size: f.size, isFile: f instanceof File, lm: f.lastModified })) : null });
+    window.__shares.push({ text: d.text, title: d.title, keys: Object.keys(d).sort().join(), files: d.files ? d.files.map((f) => ({ name: f.name, type: f.type, size: f.size, isFile: f instanceof File, lm: f.lastModified })) : null });
     return window.__shareReject ? Promise.reject(new DOMException('Share canceled', 'AbortError')) : Promise.resolve();
   } });
+  // downloads (<a download>): every one recorded {name, type, size} (the blob behind its object URL), never really saved;
+  // window.__dlFail = true makes the click throw (a failed download)
+  window.__blobOf = {}; window.__downloads = []; window.__dlFail = false;
+  const realCOU = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = (b) => { const u = realCOU(b); window.__blobOf[u] = b; return u; };
+  const realAClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.hasAttribute('download')) {
+      if (window.__dlFail) throw new Error('download refused');
+      const b = window.__blobOf[this.href]; window.__downloads.push({ name: this.getAttribute('download'), type: b ? b.type : null, size: b ? b.size : null, at: Date.now() });
+      return;
+    }
+    return realAClick.call(this);
+  };
   const km = (a, b) => { const r = Math.PI / 180, dl = (b.lat - a.lat) * r, dg = (b.lng - a.lng) * r;
     const x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dg / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
   const realFetch = window.fetch.bind(window);
@@ -319,6 +333,12 @@ async function main() {
     check(th.length === 1 && th[0].k === 'item' && th[0].h === 'Item' && th[0].n === 2, 'thumbnails under the "Item" heading', th);
     check(await ev('Object.keys(localStorage).every((k) => (localStorage.getItem(k) || "").indexOf("data:image") < 0)') && (await ev('(localStorage.getItem(Camera.LENS_KEY) || "").length')) < 300, 'no photo data in localStorage (only the lens id)');
     check(await ev('!document.getElementById("proofSave").disabled'), 'Save & done is enabled with a photo');
+    // Part 5: the gallery copy at the shutter, the stamped item photo
+    await waitFor('window.__downloads.length === 2', 'two gallery copies (item photos)');
+    const dl1 = await ev('window.__downloads');
+    check(dl1.every((d) => /^Waypoint_20261126_\d{4}_Beta-Customer_item[12]\.jpg$/.test(d.name) && d.type === 'image/jpeg' && d.size > 0) && dl1.map((d) => d.name.slice(-9)).sort().join() === 'item1.jpg,item2.jpg',
+      'Part 5: each item shot is also downloaded at once: Waypoint_<yyyymmdd>_<hhmm>_Beta-Customer_item1 / item2.jpg (stamped JPEG)', dl1);
+    check(await ev('Proof.listProofs().then((a) => a.find((p) => p.state === "draft")).then((p) => Proof.photosOf(p.id)).then((a) => a.every((x) => !window.__downloads.some((d) => d.size === x.blob.size)))'), 'the copy is the stamped photo, not the raw shot (different bytes)');
     await send('Page.navigate', { url: appUrl });
     await waitFor('document.getElementById("proofSheet") && document.querySelectorAll("#proofThumbs .proof-thumb").length === 2', 'the sheet reopened with the draft photos after the reload');
     check(true, 'reload with a draft for a pending stop: the sheet reopens with its photos');
@@ -367,6 +387,11 @@ async function main() {
     await waitFor('!document.getElementById("scanScreen") && !!document.getElementById("camView")', 'Retake: back to the camera', 15000);
     await sleep(300);
     check(await ev('document.getElementById("camCount").textContent') === '2 of 6', 'Retake: the shot discarded (still 2 of 6)');
+    await waitFor('window.__downloads.length === 2', 'the DO gallery copies');
+    const dl2 = await ev('window.__downloads');
+    const doBlobs = await ev('Proof.listProofs().then((a) => a.find((p) => p.state === "draft")).then((p) => Proof.photosOf(p.id)).then((a) => a.filter((x) => x.kind === "do").map((x) => x.blob.size))');
+    check(dl2.map((d) => d.name.replace(/_\d{4}_/, '_HHMM_')).join() === 'Waypoint_20261126_HHMM_Beta-Customer_DO1.jpg,Waypoint_20261126_HHMM_Beta-Customer_DO2.jpg' && dl2.every((d, i) => d.size === doBlobs[i]),
+      'Part 5: DO copies = the straightened page (Use) and the photo as shot (Keep as shot), the same bytes as kept; Retake: no copy', { dl2, doBlobs });
     await click('#camDone');
     await waitFor('!document.getElementById("camView") && window.__liveTracks() === 0', 'the camera closed, every track stopped');
     const th2 = await ev('(() => [...document.querySelectorAll("#proofThumbs .proof-group")].map((g) => ({ k: g.dataset.kind, h: g.querySelector(".proof-group-h").textContent, n: g.querySelectorAll(".proof-thumb").length })))()');
@@ -410,7 +435,7 @@ async function main() {
     check(sh0.files && sh0.files.map((f) => f.name).join() === ['01_', '02_', '03_', '04_'].map((n, i) => n + '2026-11-26_beta-customer_' + ['item_1', 'item_2', 'DO_1', 'DO_2'][i] + '.jpg').join() && sh0.files.every((f) => f.isFile && f.type === 'image/jpeg'),
       'share(): item files first (01_ item_1, 02_ item_2), then DO files (03_ DO_1, 04_ DO_2)', sh0.files);
     check(sh0.files.every((f, i) => i === 0 || f.lm - sh0.files[i - 1].lm === 1000), 'lastModified: the first file the earliest, each next 1000 ms later', sh0.files.map((f) => f.lm));
-    check(/^DELIVERED - Beta Customer\nGasket\nReceived by: Encik Ali\n26 Nov 2026, \d+:\d\d (am|pm)$/.test(sh0.text), 'the caption text is unchanged', sh0.text);
+    check(sh0.text === 'Delivered: Beta Customer, Gasket', 'Part 3: the caption is one line "Delivered: <customer>, <item>"', sh0.text);
     await waitFor('(' + sendBtn + ' || {}).textContent === "SENT ✓"', 'SENT ✓ after the mixed share');
     await ev('window.__shares = []; true');
 
@@ -425,8 +450,13 @@ async function main() {
     await waitFor('document.getElementById("proofSheet")', 'a fresh sheet');
     check(await ev('document.querySelectorAll("#proofThumbs .proof-thumb").length') === 0, 'the new sheet has no photos (the void proof is not a draft)');
     await ev('window.__watchFire({ lat: 3.125, lng: 101.705, accuracy: 9 })');
+    await ev('window.__dlFail = true; window.__downloads = []; true'); // Part 5: the gallery copy fails
     await ev('window.__feedPhoto(1200, 900)');
     await waitFor('document.querySelectorAll("#proofThumbs .proof-thumb").length === 1', 'photo 1');
+    await waitFor('Proof.listProofs().then((a) => a.some((p) => p.state === "draft" && p.photoIds.length === 1))', 'photo 1 in the draft');
+    await sleep(500);
+    check(await ev('window.__downloads.length === 0 && !document.getElementById("proofSave").disabled && document.getElementById("proofStatus").textContent === ""'), 'Part 5: a failed gallery copy neither blocks nor loses the proof photo');
+    await ev('window.__dlFail = false; true');
     await advance(5000);
     await ev('window.__feedPhoto(2000, 2000)');
     await waitFor('document.querySelectorAll("#proofThumbs .proof-thumb").length === 2', 'photo 2');
@@ -441,7 +471,7 @@ async function main() {
     check(dims2[0] === 1200 && dims2[1] === 900, 'a photo already under 1600 px is not scaled up', dims2);
 
     console.log('5. SEND TO GROUP');
-    const cap = 'DELIVERED - Beta Customer\nGasket\nReceived by: Encik Ali\n26 Nov 2026, ' + await ev('(() => { const d = new Date(Date.parse(' + JSON.stringify(p2.doneAt) + ') + 8 * 3600000); const h = d.getUTCHours(); return (h % 12 || 12) + ":" + String(d.getUTCMinutes()).padStart(2, "0") + " " + (h < 12 ? "am" : "pm"); })()');
+    const cap = 'Delivered: Beta Customer, Gasket';
     await click('.card.stop.done button.send-group');
     await waitFor('window.__shares.length === 1', 'navigator.share called');
     const sh1 = await ev('window.__shares[0]');
@@ -453,16 +483,14 @@ async function main() {
     const sent1 = (await proofs()).find((p) => p.id === p2.id).sentAt;
     check(!!sent1, 'sentAt stored', sent1);
     await advance(60000);
-    await ev('window.__shareReject = true');
+    // Part 6: SENT ✓ opens a viewer of that proof's photos (view only, Close); it shares nothing
     await click('.card.stop.done button.send-group');
-    await waitFor('window.__shares.length === 2', 'the second share (backed out)');
-    await sleep(300);
-    check((await proofs()).find((p) => p.id === p2.id).sentAt === sent1 && await ev('(' + sendBtn + ').textContent') === 'SENT ✓', 'SENT ✓ can be tapped again; a rejected share changes nothing');
-    await ev('window.__shareReject = false; window.__canShare = false');
-    await click('.card.stop.done button.send-group');
-    await waitFor('/This browser cannot share photos/.test(document.getElementById("banner").textContent)', 'the cannot-share notice');
-    check(await ev('window.__shares.length') === 2 && (await proofs()).find((p) => p.id === p2.id).sentAt === sent1, 'canShare "no": no share, nothing changes');
-    await ev('window.__canShare = true; document.querySelector("#banner button") && document.querySelector("#banner button").click()');
+    await waitFor('document.getElementById("proofViewer") && document.querySelectorAll("#proofViewerList img").length === 1', 'Part 6: the photo viewer');
+    const pv = await ev('(() => { const v = document.getElementById("proofViewer"); return { title: v.querySelector("h3").textContent, kinds: [...v.querySelectorAll("#proofViewerList img")].map((i) => i.dataset.kind), loaded: [...v.querySelectorAll("#proofViewerList img")].every((i) => /^blob:/.test(i.src)), btns: [...v.querySelectorAll("button")].map((b) => b.textContent) }; })()');
+    check(pv.title === 'Beta Customer' && pv.kinds.join() === 'item' && pv.loaded && pv.btns.join() === 'Close', 'Part 6: SENT ✓ -> the viewer: the proof\'s photo, one Close button, nothing else', pv);
+    check(await ev('window.__shares.length') === 1 && (await proofs()).find((p) => p.id === p2.id).sentAt === sent1, 'Part 6: viewing shares nothing and changes nothing');
+    await click('#proofViewerClose');
+    await waitFor('!document.getElementById("proofViewer")', 'the viewer closed');
 
     console.log('6. Delta Works: Cancel deletes the draft; No photo');
     await reach('Delta Works');
@@ -485,10 +513,21 @@ async function main() {
     await waitFor(planStop('pD') + '.status === "done"', 'DONE at D (no photo)');
     const p3 = (await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done');
     check(p3 && p3.photoIds.length === 0 && p3.noPhotoReason === 'Left at guard house', 'a no-photo proof with its reason', p3);
+    // canShare "no": a notice, nothing shared, nothing changes; a rejected (backed-out) share changes nothing either
+    await ev('window.__canShare = false; true');
+    await click('#view ' + '.card.stop.done.has-send:not(:has(.sent)) button.send-group');
+    await waitFor('/This browser cannot share photos/.test(document.getElementById("banner").textContent)', 'the cannot-share notice');
+    check(await ev('window.__shares.length') === 1 && !(await proofs()).find((p) => p.id === p3.id).sentAt, 'canShare "no": no share, nothing changes');
+    await ev('window.__canShare = true; window.__shareReject = true; document.querySelector("#banner button") && document.querySelector("#banner button").click(); true');
+    await click('#view ' + '.card.stop.done.has-send:not(:has(.sent)) button.send-group');
+    await waitFor('window.__shares.length === 2', 'the backed-out share');
+    await sleep(300);
+    check(!(await proofs()).find((p) => p.id === p3.id).sentAt && await ev('!!document.querySelector(".card.stop.done.has-send:not(:has(.sent)) button.send-group")'), 'a rejected share changes nothing (still SEND TO GROUP)');
+    await ev('window.__shareReject = false; true');
     await click('#view ' + '.card.stop.done.has-send:not(:has(.sent)) button.send-group');
     await waitFor('window.__shares.length === 3', 'the text-only share');
     const sh3 = await ev('window.__shares[2]');
-    check(!sh3.files && /^DELIVERED - Delta Works\nFuse\nNo photo: Left at guard house\n26 Nov 2026, \d+:\d\d (am|pm)$/.test(sh3.text), 'a no-photo proof shares the text only', sh3);
+    check(!sh3.files && sh3.text === 'Delivered: Delta Works, Fuse', 'a no-photo proof shares the text only (the one-line caption)', sh3);
 
     console.log('7. CSV columns, Settings line, Export');
     const csv = await ev('(() => { const S = WaypointDebug.S, d = S.days[Object.keys(S.days).sort().pop()]; return DayLog.toCSV(DayLog.summarise(d, S.jobs, S.places)).trim().split("\\r\\n"); })()');
@@ -578,6 +617,9 @@ async function main() {
     await ev('window.__scanObs.disconnect(); true');
     const galRec = await ev('Proof.listProofs().then((a) => a.find((p) => p.state === "draft")).then((p) => Proof.photosOf(p.id)).then((a) => a.filter((x) => x.kind === "do").sort((x, y) => x.takenAt - y.takenAt).slice(1).map((x) => ({ srcW: x.srcW, srcH: x.srcH, type: x.blob.type })))');
     check(galRec.length === 2 && galRec.every((x) => x.srcW === 1200 && x.srcH === 1700), 'gallery photos record their own size (1200 x 1700)', galRec);
+    await sleep(500);
+    const dl9 = await ev('window.__downloads.map((d) => d.name.replace(/_\\d{4}_/, "_HHMM_"))');
+    check(dl9.sort().join() === 'Waypoint_20261126_HHMM_Delta-Works_DO1.jpg,Waypoint_20261126_HHMM_Delta-Works_item1.jpg', 'Part 5: the phone-camera item and the cleaned DO are copied; the two From gallery picks (already on the phone) are not', dl9);
     await click('#camDone');
     await waitFor('!document.getElementById("camView")', 'the camera view closed (gallery)');
     await ev('document.querySelector("#proofThumbs .proof-group[data-kind=do] .proof-thumb:last-child .proof-del").click()');
@@ -604,7 +646,7 @@ async function main() {
     await waitFor('window.__shares.length === 1', 'tap 1');
     await waitFor('(' + sendD + ' || {}).textContent === "SEND REST (2)"', 'the button to read SEND REST (2)');
     const t1 = await ev('window.__shares[0]');
-    check(t1.files && t1.files.length === 1 && t1.files[0].name === '01_2026-11-26_delta-works_item_1.jpg' && /^DELIVERED - Delta Works\nFuse\n26 Nov 2026, \d+:\d\d (am|pm)$/.test(t1.text), 'tap 1: exactly one file (01_ item_1) and the caption', t1);
+    check(t1.files && t1.files.length === 1 && t1.files[0].name === '01_2026-11-26_delta-works_item_1.jpg' && t1.text === 'Delivered: Delta Works, Fuse' && t1.keys === 'files,text', 'tap 1: exactly one file (01_ item_1) and the caption, no title', t1);
     check(await ev('window.__copied.length') === 1 && !(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt, 'tap 1: the caption copied; sentAt not set yet');
     check(await cardH('Delta Works') <= hSend, 'SEND REST (2) does not make the card taller', { h: await cardH('Delta Works'), hSend });
     await ev('window.__shareReject = true');
@@ -616,10 +658,88 @@ async function main() {
     await click('.card.stop.done button.send-group');
     await waitFor('window.__shares.length === 3', 'tap 2');
     const t2 = await ev('window.__shares[2]');
-    check(t2.files && t2.files.map((f) => f.name).join() === '02_2026-11-26_delta-works_DO_1.jpg,03_2026-11-26_delta-works_DO_2.jpg' && t2.text == null, 'tap 2: the other two files (02_ DO_1, 03_ DO_2) and no text', t2);
+    check(t2.files && t2.files.map((f) => f.name).join() === '02_2026-11-26_delta-works_DO_1.jpg,03_2026-11-26_delta-works_DO_2.jpg' && t2.text == null && t2.keys === 'files', 'tap 2: the other two files (02_ DO_1, 03_ DO_2), no text, no title', t2);
     check(t1.files[0].lm < t2.files[0].lm && t2.files[1].lm - t2.files[0].lm === 1000, 'lastModified increasing across the two shares', [t1.files[0].lm, t2.files[0].lm, t2.files[1].lm]);
     await waitFor('(' + sendD + ' || {}).textContent === "SENT ✓"', 'SENT ✓ after tap 2');
     check(!!(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt && await ev('window.__copied.length') === 1, 'SENT ✓, sentAt set only after tap 2; the caption copied on tap 1 only');
+
+    console.log('11. Save & send, still here (2 steps on): 1 item + 1 DO at Beta Customer; Signed DO under With you; DONE asks for no proof');
+    await reach('Supplier One');
+    await tapPrimary('Supplier One');
+    await waitFor(planStop('pS') + '.status === "done"', 'DONE at S (2nd world)');
+    await reach('Beta Customer');
+    const hR11 = await cardH('Beta Customer');
+    await tapPrimary('Beta Customer');
+    await waitFor('document.getElementById("proofSheet")', 'the sheet at C (2nd world)');
+    const stay0 = await ev('(() => { const b = document.getElementById("proofStay"), s = document.getElementById("proofSave"); return { text: b && b.textContent, off: b && b.disabled, save: s.textContent, row: [...document.querySelectorAll("#proofSheet .sticky-actions button")].map((x) => x.textContent), fits: [...document.querySelectorAll("#proofSheet .sticky-actions button")].every((x) => x.getBoundingClientRect().right <= innerWidth + 0.5) }; })()');
+    check(stay0.text === 'Save & send, still here' && stay0.off && stay0.save === 'Save & done' && stay0.row.join('|') === 'Cancel|Save & send, still here|Save & done' && stay0.fits, 'Part 10: a second button "Save & send, still here" next to Save & done (off with no photo), inside 360 px', stay0);
+    await ev('(() => { const r = document.getElementById("proofReceiver"); r.value = "Puan Siti"; r.dispatchEvent(new Event("change")); return true; })()');
+    await ev('window.__downloads = []; window.__composeRcv = []; const rc = Proof.compose; Proof.compose = (i, p, s, o) => { window.__composeRcv.push(p.receiver || ""); return rc(i, p, s, o); }; true');
+    await click('#proofItemBtn');
+    await waitFor('document.getElementById("camFallback")', 'the refused-camera message (item, 11)');
+    await click('#camFallback');
+    await waitFor('!document.getElementById("camView")', 'the camera view closed (11)');
+    await ev('window.__feedPhoto(1600, 1200)');
+    await waitFor('document.querySelectorAll("#proofThumbs .proof-group[data-kind=item] .proof-thumb").length === 1', 'the item photo (11)');
+    await advance(4000);
+    await click('#proofDoBtn');
+    await waitFor('document.getElementById("camFallback")', 'the refused-camera message (DO, 11)');
+    await click('#camFallback');
+    await waitFor('!document.getElementById("camView")', 'the camera view closed (DO, 11)');
+    await ev('window.__feedPage(2000, 1500)');
+    await waitFor('document.getElementById("scanScreen") && document.getElementById("scanKeep")', 'the corner screen (11)', 20000);
+    await click('#scanKeep');
+    await waitFor('!document.getElementById("scanScreen") && document.querySelectorAll("#proofThumbs .proof-group[data-kind=do] .proof-thumb").length === 1', 'Keep as shot (11)', 20000);
+    await waitFor('window.__downloads.length === 2', 'the two gallery copies (11)');
+    const dl11 = await ev('({ names: window.__downloads.map((d) => d.name.replace(/_\\d{4}_/, "_HHMM_")).sort(), rcv: window.__composeRcv[0] })');
+    check(dl11.names.join() === 'Waypoint_20261126_HHMM_Beta-Customer_DO1.jpg,Waypoint_20261126_HHMM_Beta-Customer_item1.jpg' && dl11.rcv === '', 'Part 5: the item copy is stamped WITHOUT the "Received by" line (receiver already typed: Puan Siti); the DO kept as shot is copied', dl11);
+    await ev('window.__shares = []; window.__copied = []; true');
+    await advance(30000);
+    await click('#proofStay');
+    await waitFor('window.__shares.length === 1 && !document.getElementById("proofSheet")', 'Part 10: the share opened from Save & send, still here', 20000);
+    const s11 = await ev('window.__shares[0]');
+    check(s11.files && s11.files.length === 1 && /_item_1\.jpg$/.test(s11.files[0].name) && s11.text === 'Delivered: Beta Customer, Gasket' && s11.keys === 'files,text', 'Part 4: step 1 shares exactly ONE file (the item photo) + the caption, no title', s11);
+    const open11 = await ev('(() => { const s = ' + planStop('pC') + '; return { status: s.status || null, proofId: s.proofId || null }; })()');
+    const pf11 = (await proofs()).find((p) => p.stopKey === 'pC' && p.state === 'done');
+    check(!open11.status && pf11 && open11.proofId === pf11.id && pf11.photoIds.length === 2, 'Part 10: the proof is saved (1 item + 1 DO) and the stop stays open, the proof on it', { open11, pf11 });
+    check(await primary('Beta Customer') === '✓ DONE', 'Part 10: the card now reads ✓ DONE (no second PROOF)', await primary('Beta Customer'));
+    const inl = '(' + cardOf('Beta Customer') + ').querySelector(".reached-line button.send-inline")';
+    await waitFor('(' + inl + ' || {}).textContent === "SEND REST (1)"', 'SEND REST (1) on the Reached line');
+    check(await cardH('Beta Customer') <= hR11, 'Part 10: SEND REST (1) sits on the Reached line - the card grows by no line', { h: await cardH('Beta Customer'), hR11 });
+    await click('.reached-line button.send-inline');
+    await waitFor('window.__shares.length === 2', 'Part 4: step 2');
+    const s11b = await ev('window.__shares[1]');
+    check(s11b.files && s11b.files.length === 1 && /_DO_1\.jpg$/.test(s11b.files[0].name) && s11b.text == null && s11b.title == null && s11b.keys === 'files', 'Part 4: step 2 shares the remaining file (the DO) with no text and no title', s11b);
+    check(await ev('window.__copied.length') === 1, 'the caption copied on step 1 only');
+    await waitFor('(' + inl + ' || {}).textContent === "SENT ✓"', 'SENT ✓ on the Reached line');
+    // Part 11: the signed DO under With you (one entry), with Dropped off like any item
+    await waitFor('document.getElementById("onBoardBar")', 'the With you bar');
+    if (!(await ev('!!document.getElementById("onBoardList")'))) await click('#onBoardToggle');
+    const wy = await ev('[...document.querySelectorAll("#onBoardList .ob-row")].map((r) => ({ name: r.querySelector(".ob-name").textContent, drop: !!r.querySelector("button[data-act=drop]") }))');
+    const sdo = wy.filter((r) => r.name === 'Signed DO - Beta Customer');
+    check(sdo.length === 1 && sdo[0].drop && wy.some((r) => r.name === 'Signed DO - Delta Works'), 'Part 11: ONE "Signed DO - Beta Customer" under With you, with Dropped off (Delta Works\' own from its DO photos too)', wy);
+    await advance(60000);
+    await tapPrimary('Beta Customer');
+    await waitFor(planStop('pC') + '.status === "done"', 'DONE at C with the kept proof');
+    check(!(await ev('!!document.getElementById("proofSheet")')), 'Part 10: DONE did not ask for proof a second time');
+    const ev11 = await ev('(() => { const S = WaypointDebug.S, d = S.days[Object.keys(S.days).sort().pop()]; const e = d.events.filter((x) => x.type === "done" && x.kind === "deliver" && x.jobId === "j1").pop(); return { proofId: e && e.proofId, t: e && e.t, loose: S.loose.filter((x) => x.signedDo && x.proofId === e.proofId).length }; })()');
+    check(ev11.proofId === pf11.id && Date.parse(ev11.t) > Date.parse(pf11.doneAt) && ev11.loose === 1, 'the DONE carries the kept proof, at the DONE tap (after the save); still one Signed DO entry', ev11);
+    await ev('(' + cardOf('Beta Customer') + ').querySelector("button.send-group.sent").click()');
+    await waitFor('document.getElementById("proofViewer") && document.querySelectorAll("#proofViewerList img").length === 2', 'the viewer (11)');
+    check((await ev('[...document.querySelectorAll("#proofViewerList img")].map((i) => i.dataset.kind).join()')) === 'item,do', 'Part 6: the viewer shows the item photo first, then the DO photo');
+    await click('#proofViewerClose');
+    // Part 11: ARRIVED -> one sheet: done today + still with you (the Signed DO)
+    await click('#arrivedBtn');
+    await waitFor('document.getElementById("dayRecap")', 'the recap sheet on ARRIVED');
+    const rc = await ev('(() => { const r = document.getElementById("dayRecap"), t = (id) => (r.querySelector("#" + id) || {}).textContent || ""; return { del: t("recapDelivered"), col: t("recapCollected"), err: t("recapErrands"), wy: t("recapWithYou"), btns: [...r.querySelectorAll(".sticky-actions button")].map((b) => b.textContent) }; })()');
+    check(/Delivered \(2\)/.test(rc.del) && /Gasket - Beta Customer/.test(rc.del) && /Fuse - Delta Works/.test(rc.del) && /Collected \(1\)/.test(rc.col) && /Errands \(0\)/.test(rc.err), 'Part 11: ARRIVED shows what was done today (2 delivered, 1 collected, 0 errands)', rc);
+    check(/Signed DO - Beta Customer/.test(rc.wy) && rc.btns.join('|') === 'Close|Day summary', 'Part 11: ... and what is still with him (the Signed DO); Close / Day summary', rc);
+    await click('#recapClose');
+    await click('#routeEndDay');
+    await waitFor('document.getElementById("dayRecap")', 'the recap sheet at End day');
+    await click('#recapSummary');
+    await waitFor('document.getElementById("closeDay") && !document.getElementById("dayRecap")', 'Day summary opens from the recap');
+    check(true, 'Part 11: End day shows the same sheet; Day summary goes on to the summary (Close day)');
     check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'no page exceptions (2nd world)', page.logs);
   } catch (e) {
     fails++;
