@@ -20,7 +20,7 @@
  * an item photo, a generated 4000 x 3000 JPEG of a skewed, unevenly lit page as a DO photo (devicePixelRatio 3 in this world: the
  * corner screen's canvas backing store >= CSS size x DPR, "4000 x 3000" at the bottom, Use -> long side 1800..2000, evenly light),
  * "From gallery" adding two DO photos without the corner screen; then the Settings toggle "Send caption with first photo (2 steps)":
- * tap 1 shares one file + the caption ("SEND REST (2)"), backing out keeps it, tap 2 the other two with no text, then SENT ✓.
+ * tap 1 shares one file + the caption ("SEND THE REST", the step-2 sheet), backing out keeps it, tap 2 the other two with no text, then SENT ✓.
  * Share names carry "01_", "02_", ... and lastModified 1000 ms apart in share order. Exit 1 on failure.
  * Needs Node 22+ (global WebSocket / fetch) and Chrome or Edge (set CHROME=<path> to choose one).
  */
@@ -487,7 +487,7 @@ async function main() {
     await click('.card.stop.done button.send-group');
     await waitFor('document.getElementById("proofViewer") && document.querySelectorAll("#proofViewerList img").length === 1', 'Part 6: the photo viewer');
     const pv = await ev('(() => { const v = document.getElementById("proofViewer"); return { title: v.querySelector("h3").textContent, kinds: [...v.querySelectorAll("#proofViewerList img")].map((i) => i.dataset.kind), loaded: [...v.querySelectorAll("#proofViewerList img")].every((i) => /^blob:/.test(i.src)), btns: [...v.querySelectorAll("button")].map((b) => b.textContent) }; })()');
-    check(pv.title === 'Beta Customer' && pv.kinds.join() === 'item' && pv.loaded && pv.btns.join() === 'Close', 'Part 6: SENT ✓ -> the viewer: the proof\'s photo, one Close button, nothing else', pv);
+    check(pv.title === 'Beta Customer' && pv.kinds.join() === 'item' && pv.loaded && pv.btns.join() === 'Delete this proof,Close', 'Part 6: SENT ✓ -> the viewer: the proof\'s photo, the "Delete this proof" link (block 30) and Close, nothing else', pv);
     check(await ev('window.__shares.length') === 1 && (await proofs()).find((p) => p.id === p2.id).sentAt === sent1, 'Part 6: viewing shares nothing and changes nothing');
     await click('#proofViewerClose');
     await waitFor('!document.getElementById("proofViewer")', 'the viewer closed');
@@ -644,23 +644,24 @@ async function main() {
     await ev('window.__shares = []; window.__copied = []; true');
     await click('.card.stop.done button.send-group');
     await waitFor('window.__shares.length === 1', 'tap 1');
-    await waitFor('(' + sendD + ' || {}).textContent === "SEND REST (2)"', 'the button to read SEND REST (2)');
+    await waitFor('(' + sendD + ' || {}).textContent === "SEND THE REST"', 'the button to read SEND THE REST');
+    await waitFor('document.getElementById("sendSheet") && document.getElementById("sendSheet").dataset.step === "2"', 'the step-2 sheet after tap 1');
     const t1 = await ev('window.__shares[0]');
     check(t1.files && t1.files.length === 1 && t1.files[0].name === '01_2026-11-26_delta-works_item_1.jpg' && t1.text === 'Delivered: Delta Works, Fuse' && t1.keys === 'files,text', 'tap 1: exactly one file (01_ item_1) and the caption, no title', t1);
     check(await ev('window.__copied.length') === 1 && !(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt, 'tap 1: the caption copied; sentAt not set yet');
-    check(await cardH('Delta Works') <= hSend, 'SEND REST (2) does not make the card taller', { h: await cardH('Delta Works'), hSend });
+    check(await cardH('Delta Works') <= hSend, 'SEND THE REST does not make the card taller', { h: await cardH('Delta Works'), hSend });
     await ev('window.__shareReject = true');
-    await click('.card.stop.done button.send-group');
+    await click('#sendSheetGo');
     await waitFor('window.__shares.length === 2', 'tap 2 (backed out)');
     await sleep(300);
-    check(await ev('(' + sendD + ').textContent') === 'SEND REST (2)' && !(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt, 'backing out of tap 2 keeps the button on SEND REST (2)');
+    check(await ev('(' + sendD + ').textContent') === 'SEND THE REST' && !!(await ev('document.getElementById("sendSheet")')) && !(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt, 'backing out of tap 2 keeps the step-2 sheet and SEND THE REST');
     await ev('window.__shareReject = false');
-    await click('.card.stop.done button.send-group');
+    await click('#sendSheetGo');
     await waitFor('window.__shares.length === 3', 'tap 2');
     const t2 = await ev('window.__shares[2]');
     check(t2.files && t2.files.map((f) => f.name).join() === '02_2026-11-26_delta-works_DO_1.jpg,03_2026-11-26_delta-works_DO_2.jpg' && t2.text == null && t2.keys === 'files', 'tap 2: the other two files (02_ DO_1, 03_ DO_2), no text, no title', t2);
     check(t1.files[0].lm < t2.files[0].lm && t2.files[1].lm - t2.files[0].lm === 1000, 'lastModified increasing across the two shares', [t1.files[0].lm, t2.files[0].lm, t2.files[1].lm]);
-    await waitFor('(' + sendD + ' || {}).textContent === "SENT ✓"', 'SENT ✓ after tap 2');
+    await waitFor('(' + sendD + ' || {}).textContent === "SENT ✓" && !document.getElementById("sendSheet")', 'SENT ✓ after tap 2, the sheet closed');
     check(!!(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt && await ev('window.__copied.length') === 1, 'SENT ✓, sentAt set only after tap 2; the caption copied on tap 1 only');
 
     console.log('11. Save & send, still here (2 steps on): 1 item + 1 DO at Beta Customer; Signed DO under With you; DONE asks for no proof');
@@ -704,9 +705,10 @@ async function main() {
     check(!open11.status && pf11 && open11.proofId === pf11.id && pf11.photoIds.length === 2, 'Part 10: the proof is saved (1 item + 1 DO) and the stop stays open, the proof on it', { open11, pf11 });
     check(await primary('Beta Customer') === '✓ DONE', 'Part 10: the card now reads ✓ DONE (no second PROOF)', await primary('Beta Customer'));
     const inl = '(' + cardOf('Beta Customer') + ').querySelector(".reached-line button.send-inline")';
-    await waitFor('(' + inl + ' || {}).textContent === "SEND REST (1)"', 'SEND REST (1) on the Reached line');
-    check(await cardH('Beta Customer') <= hR11, 'Part 10: SEND REST (1) sits on the Reached line - the card grows by no line', { h: await cardH('Beta Customer'), hR11 });
-    await click('.reached-line button.send-inline');
+    await waitFor('(' + inl + ' || {}).textContent === "SEND THE REST"', 'SEND THE REST on the Reached line');
+    await waitFor('document.getElementById("sendSheet") && document.getElementById("sendSheet").dataset.step === "2"', 'the step-2 sheet after step 1 (11)');
+    check(await cardH('Beta Customer') <= hR11, 'Part 10: SEND THE REST sits on the Reached line - the card grows by no line', { h: await cardH('Beta Customer'), hR11 });
+    await click('#sendSheetGo');
     await waitFor('window.__shares.length === 2', 'Part 4: step 2');
     const s11b = await ev('window.__shares[1]');
     check(s11b.files && s11b.files.length === 1 && /_DO_1\.jpg$/.test(s11b.files[0].name) && s11b.text == null && s11b.title == null && s11b.keys === 'files', 'Part 4: step 2 shares the remaining file (the DO) with no text and no title', s11b);
@@ -736,10 +738,9 @@ async function main() {
     check(/Signed DO - Beta Customer/.test(rc.wy) && rc.btns.join('|') === 'Close|Day summary', 'Part 11: ... and what is still with him (the Signed DO); Close / Day summary', rc);
     await click('#recapClose');
     await click('#routeEndDay');
-    await waitFor('document.getElementById("dayRecap")', 'the recap sheet at End day');
-    await click('#recapSummary');
-    await waitFor('document.getElementById("closeDay") && !document.getElementById("dayRecap")', 'Day summary opens from the recap');
-    check(true, 'Part 11: End day shows the same sheet; Day summary goes on to the summary (Close day)');
+    await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap")', 'End day: the summary in one tap');
+    const er = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumRecap"), kids = [...s.querySelector("div").children]; return { recap: !document.getElementById("dayRecap"), top: kids.indexOf(r) <= 1, wy: (r.querySelector("#recapWithYou") || {}).textContent || "", del: (r.querySelector("#recapDelivered") || {}).textContent || "" }; })()');
+    check(er.recap && er.top && /Signed DO - Beta Customer/.test(er.wy) && /Delivered \(2\)/.test(er.del), 'block 30 Part 7: End day is one tap - the summary opens with the recap (done today, still with you) at its top; Close day in it', er);
     check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'no page exceptions (2nd world)', page.logs);
   } catch (e) {
     fails++;

@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '35602ce4'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'a0965a41'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -99,8 +99,34 @@
     S.loose = (await WPStore.list('loose')).filter((x) => x && x.id);
     await backfillLoose(); // once: today's / the latest closed day's collect-only jobs get their loose item
     await restorePlan(); // the Route tab comes back exactly as it was left
+    try { await runCleanup29(); } catch (e) { /* retried next launch */ } // once: the 29 Nov 2026 test leaves no trace
     if (dwellRes && dwellRes.changed) { dwellToPlan(); toast(dwellToastText(dwellRes)); }
     try { S.lunch = LunchBreak.forDay(await WPStore.get('meta', 'lunchBreak'), lunchDayKey()); } catch (e) { S.lunch = LunchBreak.fresh(lunchDayKey()); }
+  }
+
+  // One-time, guarded clean-up of the 29 Nov 2026 test (DayLog.cleanup29Plan decides, keyed by its ids; a step whose id is absent is
+  // skipped). What it did is printed to the console and kept in meta (DayLog.C29.flag). An IndexedDB error leaves the flag unset.
+  async function runCleanup29() {
+    const C = DL.C29;
+    if (await WPStore.get('meta', C.flag)) return null;
+    let proofExists = false;
+    try { proofExists = !!(await Proof.getProof(C.proofId)); } catch (e) { if (Proof.open && typeof indexedDB !== 'undefined') return null; }
+    const plan = curPlan();
+    // the jobs the active plan holds: every action on its stops (ctx.jobs also carries other jobs only for context)
+    const planJobIds = S.plan && plan ? [...new Set(plan.stops.flatMap((s) => (s.actions || []).concat(s.leftOpen || []).map((a) => a.jobId)).filter(Boolean))] : null;
+    const r = DL.cleanup29Plan({ jobs: S.jobs, loose: S.loose, days: S.days, planJobIds, proofExists, baseId });
+    if (r.voidProof) await Proof.voidAndPurge(C.proofId, new Date().toISOString());
+    if (r.removeLoose) await setLoose(S.loose.filter((x) => x.id !== C.looseId));
+    if (r.cancelJob) {
+      const j = S.jobs.find((x) => x.id === r.cancelJob);
+      j.status = 'cancelled'; j.cancelledAt = new Date().toISOString(); // no OnBoard.addForCancel: its blank item does not go into With you
+      await saveJob(j);
+    }
+    if (r.deleteDay) { delete S.days[C.day]; await WPStore.remove('daylogs', C.day); }
+    if (r.clearPlan) { S.plan = null; S.loc.origin = null; await WPStore.remove('plan', 'current'); }
+    r.log.forEach((l) => console.log('[waypoint] 29 Nov clean-up: ' + l));
+    await WPStore.set('meta', C.flag, { ranAt: new Date().toISOString(), log: r.log, dayKept: r.dayKept });
+    return r;
   }
 
   // ---------- closed windows: {days:[1..7] (ISO, Mon=1), from, to} ----------
@@ -227,10 +253,10 @@
   }
 
   // ---------- sheets ----------
-  function openSheet(title, onClose) {
+  function openSheet(title, onClose, opts) { // opts.stay: a tap outside does not close it
     const body = h('div');
     const sheet = h('div', { class: 'sheet', role: 'dialog' }, h('h3', null, title), body);
-    const back = h('div', { class: 'backdrop', onclick: (e) => { if (e.target === back) close(); } }, sheet);
+    const back = h('div', { class: 'backdrop', onclick: (e) => { if (e.target === back && !(opts && opts.stay)) close(); } }, sheet);
     document.body.append(back);
     function close() { back.remove(); if (onClose) onClose(); }
     return { body, close, sheet, back };
@@ -630,12 +656,19 @@
       return { day, ev };
     } catch (e) { return null; }
   }
+  // Right after the page comes back (from WhatsApp, the phone's share sheet) or a share settles, the layout can still move under a
+  // finger: a Dropped off tap in that moment is ignored (performance.now: the real elapsed time, whatever the wall clock says).
+  let quietUntil = 0;
+  function quietTaps(ms) { try { quietUntil = performance.now() + (ms || 800); } catch (e) { /* ignore */ } }
+  const tapsQuiet = () => { try { return performance.now() < quietUntil; } catch (e) { return false; } };
+  // Dropped off: ONLY from his tap on the visible Dropped off button of that row (boardRow). The place is the saved place within
+  // 150 m of a fresh fix, found after the tap; until then (or with none) it is stored as "place not recorded" (OnBoard.NO_PLACE).
   async function looseDrop(id) {
     const it = S.loose.find((x) => x.id === id);
-    if (!it || it.status === 'dropped') return;
+    if (!it || it.status === 'dropped' || tapsQuiet()) return;
     const at = Date.now();
     await setLoose(OnBoard.dropOff(S.loose, id, at, ''));
-    const logged = logDropoff('drop', it, at, '');
+    const logged = logDropoff('drop', it, at, OnBoard.NO_PLACE);
     toastUndo('Dropped off: ' + (it.item || '(item)'), () => looseUndoDrop(id, at));
     render();
     try { // where it was left: a fresh fix within 150 m of a saved place (never prompts, never blocks the tap)
@@ -1422,32 +1455,36 @@
   const openDayKey = () => DL.openDayKey(S.days, planDayKey());
   function endDayTap() { // End day closes the open day whenever it is tapped; with nothing open it saves nothing
     const k = openDayKey();
-    if (k) openDayRecap(k); else toast('Nothing to close — no open day with activity.'); // the recap first; its Day summary button goes on
+    if (k) openSummary(k, { recap: true }); else toast('Nothing to close — no open day with activity.'); // one tap: the summary, the recap at its top, Close day in it
+  }
+  // The recap (what was done today, what is still with him): ARRIVED's own sheet, and the top of the summary End day opens
+  function recapBlocks(s) {
+    const hm = DL.fmtTime;
+    const block = (id, title, rows, empty) => h('div', { class: 'card sum-sec recap-sec', id }, h('div', { class: 'eyebrow' }, title + ' (' + rows.length + ')'),
+      rows.length ? rows : h('div', { class: 'muted' }, empty));
+    const row = (text, t) => h('div', { class: 'sum-line' }, h('div', { class: 'sl-main' }, text), t != null ? h('div', { class: 'sl-time' }, hm(t)) : null);
+    const withRows = s.stillWithYou.map((r) => row((r.item || '(item)') + (r.to ? ' → ' + r.to : '')));
+    return [
+      block('recapDelivered', 'Delivered', s.delivered.map((d) => row((d.item || '(item)') + ' - ' + d.place, d.t)), 'No deliveries'),
+      block('recapCollected', 'Collected', s.collected.map((c) => row((c.item || '(item)') + ' - ' + c.place, c.t)), 'Nothing collected'),
+      block('recapErrands', 'Errands', s.errands.map((e) => row((e.item || 'Errand') + ' - ' + e.place, e.t)), 'No errands'),
+      h('div', { class: 'card sum-sec inhand recap-sec', id: 'recapWithYou' }, h('div', { class: 'eyebrow' }, 'Still with you'),
+        withRows.length ? withRows : h('div', { class: 'muted', id: 'recapNothing' }, 'Nothing is with you.'))];
   }
   // what was with the driver at the day's close (now, while it is open): the summary's own rule (OnBoard.summaryExtra)
   function dayExtra(day) {
     const closeMs = day.closed ? (Date.parse(day.closedAt != null ? day.closedAt : day.endedAt) || Date.now()) : Date.now();
     return OnBoard.summaryExtra(boardState(), closeMs, DL.dayStartMs(day.date), DL.dayStartMs(DL.addDaysKey(day.date, 1)));
   }
-  // ONE sheet on ARRIVED at the end point and at End day: what was done today (deliveries, collections, errands) and what is still
-  // with him (the signed DOs included), or that nothing is. "Day summary" opens the full summary (Close day is there).
+  // ARRIVED at the end point: its own sheet with what was done today (deliveries, collections, errands) and what is still with
+  // him (the signed DOs included), or that nothing is. "Day summary" opens the full summary (Close day is there).
   function openDayRecap(date) {
     const day = S.days[date];
     if (!day) return;
     const s = DL.summarise(day, S.jobs, S.places, dayExtra(day));
     const sh = openSheet('Today · ' + DL.fmtDate(date));
     sh.sheet.id = 'dayRecap';
-    const hm = DL.fmtTime;
-    const block = (id, title, rows, empty) => h('div', { class: 'card sum-sec recap-sec', id }, h('div', { class: 'eyebrow' }, title + ' (' + rows.length + ')'),
-      rows.length ? rows : h('div', { class: 'muted' }, empty));
-    const row = (text, t) => h('div', { class: 'sum-line' }, h('div', { class: 'sl-main' }, text), t != null ? h('div', { class: 'sl-time' }, hm(t)) : null);
-    const withRows = s.stillWithYou.map((r) => row((r.item || '(item)') + (r.to ? ' → ' + r.to : '')));
-    sh.body.append(
-      block('recapDelivered', 'Delivered', s.delivered.map((d) => row((d.item || '(item)') + ' - ' + d.place, d.t)), 'No deliveries'),
-      block('recapCollected', 'Collected', s.collected.map((c) => row((c.item || '(item)') + ' - ' + c.place, c.t)), 'Nothing collected'),
-      block('recapErrands', 'Errands', s.errands.map((e) => row((e.item || 'Errand') + ' - ' + e.place, e.t)), 'No errands'),
-      h('div', { class: 'card sum-sec inhand recap-sec', id: 'recapWithYou' }, h('div', { class: 'eyebrow' }, 'Still with you'),
-        withRows.length ? withRows : h('div', { class: 'muted', id: 'recapNothing' }, 'Nothing is with you.')),
+    sh.body.append(...recapBlocks(s),
       h('div', { class: 'sticky-actions' },
         h('button', { id: 'recapClose', type: 'button', onclick: sh.close }, 'Close'),
         h('button', { class: 'primary', id: 'recapSummary', type: 'button', onclick: () => { sh.close(); openSummary(date); } }, 'Day summary')));
@@ -1789,7 +1826,18 @@
         toast((await copyText(DL.toWhatsApp(cs, csp && csp.v === 2 ? Reached.splitLine(csp, DL.fmtDur) : null))) ? 'Summary copied — paste into WhatsApp' : 'Could not copy');
       } }, 'Copy summary');
       const csvBtn = h('button', { class: 'grow', onclick: () => downloadCsv(sum()) }, 'Download CSV');
-      const main = ro() ? null : day.closed
+      // an open day that is not today (End day cannot reach it once a newer day exists): ONE button, Close this day; it ends the
+      // day at its last event, never now, and only on this tap
+      const pastOpen = DL.isPastOpen(day, DL.dateKey(Date.now()));
+      const main = pastOpen
+        ? h('button', { class: 'primary big grow', id: 'closePastDay', onclick: async () => {
+          const res = DL.closePastDay(S.days, day.date, { jobs: S.jobs, places: S.places, todayKey: DL.dateKey(Date.now()) });
+          if (!res.key) { toast('Nothing to close on this day. Nothing saved.'); return; }
+          for (const j of res.changed) await saveJob(j);
+          await saveDay(day); render(); draw();
+          toast('Day closed at ' + hm(Date.parse(res.endedAt)) + (day.carried.length ? ' · ' + day.carried.filter((c) => c.mode !== 'dropped').length + ' job(s) carried' : ''));
+        } }, 'Close this day')
+        : ro() ? null : day.closed
         ? h('button', { class: 'big grow', id: 'reopenDay', onclick: async () => { await reopenDay(day); render(); draw(); toast('Day reopened'); } }, 'Reopen day')
         : h('button', { class: 'primary big grow', id: 'closeDay', onclick: async () => {
           const res = DL.endDay(S.days, { key: day.date, jobs: S.jobs, places: S.places, nowIso: new Date().toISOString() });
@@ -1802,6 +1850,7 @@
       // replaceChildren() turns a null into the text "null": only real nodes go in
       sh.body.replaceChildren(...[
         h('div', { class: 'muted sum-sub' }, day.driverId + ' · ' + (day.closed ? 'closed ' + (day.endedAt ? DL.fmtDate(DL.dateKey(Date.parse(day.endedAt))) + ' ' + hm(Date.parse(day.endedAt)) : '') : 'open') + (ro() ? ' · read-only' : '')),
+        opts.recap ? h('div', { class: 'sum-recap', id: 'sumRecap' }, recapBlocks(s)) : null, // End day: the recap first, in the same sheet
         tiles, timeRow, replansLine, splitCard, collected, delivered, errands, fuelLine, withYou, cancelledSec, notDone,
         h('div', { class: 'sum-actions' }, h('div', { class: 'row' }, copyBtn, csvBtn), h('div', { class: 'row' }, main, h('button', { onclick: sh.close }, 'Back')))].filter(Boolean));
     }
@@ -2538,7 +2587,7 @@
   // each saved to IndexedDB under a draft the moment it is taken; a DO shot goes through the corner screen, scan.js, first),
   // "Received by", Save & done (item photos stamped, DO photos re-encoded without a band, then markDone with the proof), No photo
   // (a reason chip, then markDone), Cancel (deletes the draft). A done card with an unsent proof shows SEND TO GROUP.
-  const PF = { meta: new Map(), files: new Map(), sheet: null }; // meta: proofId -> record (no blobs); files: proofId -> [File] (today's unsent)
+  const PF = { meta: new Map(), files: new Map(), sheet: null, sendSheet: null }; // meta: proofId -> record (no blobs); files: proofId -> [File] (today's unsent); sendSheet: {sh, id}
   const WA_GLYPH = 'whatsapp-glyph.svg'; // copied byte-for-byte from the brand pack (README); never drawn by the app
   const proofDayKey = () => DL.dateKey(Date.now());
   const stopItems = (split) => Proof.proofDeliveries(split).map((a) => deliverItem(a) || 'Item');
@@ -2549,15 +2598,58 @@
     Proof.getProof(id).then((p) => { if (p) { p.state = 'void'; return Proof.putProof(p); } }).catch(() => {});
   }
   // inline = on an open stop's "Reached" line (Save & send, still here): a small link, so the card gains no line
+  // SENT ✓ opens the viewer of that proof's photos; SEND THE REST (step 2 due) reopens the step-2 sheet, never step 1. On an open
+  // stop (inline) the SEND link opens the send sheet (SEND TO GROUP, View photos, Later); on a done stop SEND TO GROUP shares at once.
   function sendButton(stop, inline) {
     const m = stop.proofId && PF.meta.get(stop.proofId);
     if (!m || m.state !== 'done') return null;
     const label = Proof.sendLabel((m.photoIds || []).length, !!S.settings.proofCaptionFirst, m.sendStep === 1 ? 1 : 0, m.sentAt);
-    const sent = label === 'SENT ✓', rest = /^SEND REST/.test(label);
-    // SENT ✓ opens the viewer of that proof's photos (view only); before that the tap shares
-    return h('button', { class: (inline ? 'link-undo send-inline' : 'small send-group') + (sent ? ' sent' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id,
-      'aria-label': sent ? 'Sent to group, view the photos' : rest ? 'Send the rest of the photos to the group' : 'Send to group', onclick: () => (sent ? openProofViewer(m.id) : sendTap(m.id)) },
+    const sent = label === 'SENT ✓', rest = label === 'SEND THE REST';
+    return h('button', { class: (inline ? 'link-undo send-inline' : 'small send-group') + (sent ? ' sent' : '') + (rest ? ' send-rest' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id,
+      'aria-label': sent ? 'Sent to group, view the photos' : rest ? 'Send the rest of the photos to the group' : 'Send to group',
+      onclick: () => (sent ? openProofViewer(m.id) : rest || inline ? openSendSheet(m.id) : sendTap(m.id)) },
       sent || inline ? null : h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), label);
+  }
+  // The send sheet. Step 2 due: "Step 2 of 2 - send the DO photos", one large WhatsApp-green SEND THE REST (the remaining files, no
+  // text, no title; the proof is marked sent only when that share settles), a small Later. Otherwise (an open stop's SEND link):
+  // the place name and SEND TO GROUP. Both carry "View photos" (the viewer: view, Delete this proof). A tap outside does not close
+  // it (only Later / View photos / the share), so a stray tap cannot lose step 2.
+  function openSendSheet(id) {
+    const m = PF.meta.get(id);
+    if (!m || m.state !== 'done') return;
+    closeSendSheet();
+    const n = (m.photoIds || []).length, two = !!S.settings.proofCaptionFirst;
+    const rest = Proof.restDue(n, two, m.sendStep === 1 ? 1 : 0, m.sentAt);
+    const sh = openSheet(rest ? 'Step 2 of 2 - send the DO photos' : (m.placeName || 'Send to group'), () => { if (PF.sendSheet && PF.sendSheet.sh === sh) PF.sendSheet = null; }, { stay: true });
+    sh.sheet.id = 'sendSheet'; sh.sheet.classList.add('send-sheet'); sh.sheet.dataset.step = rest ? '2' : '1';
+    PF.sendSheet = { sh, id };
+    const go = h('button', { class: 'wa-big', id: 'sendSheetGo', type: 'button', onclick: () => sendTap(id) },
+      h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), rest ? 'SEND THE REST' : 'SEND TO GROUP');
+    const later = h('button', { class: 'link-undo', id: 'sendSheetLater', type: 'button', onclick: () => { laterProof(id); sh.close(); } }, 'Later');
+    const view = h('button', { class: 'link-undo', id: 'sendSheetView', type: 'button', onclick: () => { sh.close(); openProofViewer(id); } }, 'View photos');
+    sh.body.append(
+      h('div', { class: 'muted send-sheet-sub' }, rest ? (n - 1) + (n - 1 === 1 ? ' photo' : ' photos') + ' still to send · ' + (m.placeName || '') : Proof.caption(m)),
+      go, h('div', { class: 'send-sheet-links' }, view, later));
+  }
+  function closeSendSheet() { if (PF.sendSheet) { const s = PF.sendSheet.sh; PF.sendSheet = null; s.close(); } }
+  // "Later" on the step-2 sheet: it no longer opens by itself for this proof (SEND THE REST still reopens it)
+  function laterProof(id) {
+    const m = PF.meta.get(id);
+    if (!m) return;
+    m.laterAt = new Date().toISOString();
+    Proof.getProof(id).then((p) => { if (p) { p.laterAt = m.laterAt; return Proof.putProof(p); } }).catch(() => {});
+  }
+  // Back in the app after step 1 (the share settled, the page became visible again, or a fresh load): the step-2 sheet for a
+  // today's proof whose step 2 is due, unless he tapped Later on it or another sheet is open. Shows the sheet only, never shares.
+  function step2Check() {
+    try {
+      if (document.visibilityState === 'hidden' || PF.sendSheet || document.querySelector('.backdrop')) return false;
+      const today = proofDayKey(), two = !!S.settings.proofCaptionFirst;
+      const due = [...PF.meta.values()].filter((p) => Proof.step2Auto(p, two, today)).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)))[0];
+      if (!due) return false;
+      openSendSheet(due.id);
+      return true;
+    } catch (e) { return false; }
   }
   // the shared files, in the exact share order (item photos in capture order, then DO photos): Proof.shareFiles names them
   // "01_<name>", "02_<name>", ... and gives the first the earliest lastModified, each next one 1000 ms later
@@ -2592,10 +2684,14 @@
         const p = (await Proof.getProof(id).catch(() => null)) || m;
         p.sendStep = nx.step; m.sendStep = nx.step;
         if (nx.sent) { p.sentAt = new Date().toISOString(); m.sentAt = p.sentAt; PF.files.delete(id); }
-        else PF.files.set(id, files); // tap 2 shares from memory, inside the tap
+        else { PF.files.set(id, files); delete p.laterAt; delete m.laterAt; } // tap 2 shares from memory, inside the tap; step 1 again: the sheet comes back
         await Proof.putProof(p).catch(() => {});
+        quietTaps();
+        if (nx.sent && PF.sendSheet && PF.sendSheet.id === id) closeSendSheet();
+        if (!nx.sent && PF.sendSheet && PF.sendSheet.id === id) closeSendSheet(); // the step-1 sheet becomes the step-2 one
         if (S.tab === 'route') render();
-      }).catch(() => { /* backed out: nothing changes (the same step) */ });
+        if (!nx.sent) step2Check(); // step 1 settled: step 2 of 2 (hidden now: when the page is visible again)
+      }).catch(() => { /* backed out: nothing changes (the same step; an open step-2 sheet stays) */ });
     };
     if (cached || !(m.photoIds || []).length) { go(cached || []); return; } // inside the tap: share() runs before any await
     proofFiles(m).then(go).catch(() => banner('Could not read the photos on this phone', 'error'));
@@ -2836,9 +2932,36 @@
     const img = (ph) => { const u = URL.createObjectURL(ph.blob); urls.push(u); return h('img', { class: 'pv-img', 'data-kind': Proof.kindOf(ph), src: u, alt: (Proof.kindOf(ph) === 'do' ? 'DO photo ' : 'Item photo ') + fmt(ph.takenAt) }); };
     const close = () => { urls.forEach((u) => URL.revokeObjectURL(u)); sh.close(); };
     sh.back.onclick = (e) => { if (e.target === sh.back) close(); };
+    // Delete this proof: a confirm step first (Delete / Keep); never the delivery's own done record
+    const del = h('div', { class: 'pv-delete', id: 'proofDeleteRow' });
+    const ask = () => del.replaceChildren(h('div', { class: 'muted' }, 'Delete this proof and its photos from this phone? The delivery stays done.'),
+      h('div', { class: 'row' }, h('button', { id: 'proofDeleteKeep', type: 'button', onclick: idle }, 'Keep'),
+        h('button', { class: 'danger', id: 'proofDeleteYes', type: 'button', onclick: async () => { await deleteProofTap(id); close(); } }, 'Delete')));
+    function idle() { del.replaceChildren(h('button', { class: 'link-undo', id: 'proofDelete', type: 'button', onclick: ask }, 'Delete this proof')); }
+    if (m && m.state === 'done') idle();
     sh.body.append(
       phs.length ? h('div', { class: 'pv-list', id: 'proofViewerList' }, phs.map(img)) : h('div', { class: 'muted' }, 'No photos on this phone for this delivery.'),
+      del,
       h('div', { class: 'sticky-actions' }, h('button', { id: 'proofViewerClose', type: 'button', onclick: close }, 'Close')));
+  }
+  // Delete this proof (confirmed in the viewer): the proof becomes void, its photos leave storage, its Signed DO entry goes (dropped
+  // off or not), it leaves the Settings counts (Proof.usage counts done proofs only). The delivery's done record, its job and the
+  // day log are left as they are; an open stop that carried it gets PROOF again.
+  async function deleteProofTap(id) {
+    const m = PF.meta.get(id);
+    if (!m) return;
+    const atIso = new Date().toISOString();
+    let v = null;
+    try { v = await Proof.voidAndPurge(id, atIso); } catch (e) { v = null; }
+    PF.meta.set(id, v || Proof.voided(m, atIso));
+    PF.files.delete(id);
+    if (PF.sendSheet && PF.sendSheet.id === id) closeSendSheet();
+    await setLoose(S.loose.filter((x) => x.id !== OnBoard.signedDoId(id)));
+    const cur = curPlan();
+    const open = cur ? cur.stops.find((s) => !s.status && s.proofId === id) : null;
+    if (open) { delete open.proofId; await savePlan(); }
+    toast('Proof deleted');
+    render();
   }
   // a file to the phone's Download album (<a download>); throws nothing
   function downloadBlob(blob, name) {
@@ -2863,7 +2986,7 @@
         const i = plan.stops.findIndex((s) => s.placeId === draft.stopKey && !s.status);
         if (S.tab !== 'route') { S.tab = 'route'; render(); }
         await openProofSheet(plan.stops[i], i, draft);
-      }
+      } else step2Check(); // a reload after step 1 (the phone dropped the page while WhatsApp was open): step 2 of 2
     } catch (e) { /* no IndexedDB: proof capture still opens; nothing to restore */ }
     try { await Proof.runRetention(Date.now()); } catch (e) { /* ignore */ }
   }
@@ -3769,8 +3892,10 @@
   // Hidden: the GPS watch stops. Visible: the watch starts again and one fresh fix is requested (auto-reach on it).
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') { stopWatch(); return; }
+    quietTaps(); // back from WhatsApp / the share sheet: no Dropped off from a stray tap while the page settles
     W.blocked = false; // a watch stopped by an error is retried now
     wake.sync({ retry: true }).then(paintWake); // the browser dropped the screen lock when the page was hidden: ask again (day running only)
+    step2Check(); // step 1 of a two-step send went: step 2 of 2 is offered (a sheet; the share still needs his tap)
     if (!S.plan) return;
     lunchTick();
     if (retimeNow()) { savePlan(); if (S.tab === 'route') render(); }

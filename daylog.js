@@ -229,7 +229,7 @@
   // A loose item (collected by a collect-only job) dropped off, and its Undo. They carry no timing, so the day's time-split mark is left alone.
   // info: {nowIso, looseId, item, place?}
   function recordDropoff(day, info) {
-    const e = { t: info.nowIso, type: 'dropoff', jobId: null, stopId: null, lat: null, lng: null, accuracy: null, looseId: info.looseId, item: info.item || '', place: info.place || '' };
+    const e = { t: info.nowIso, type: 'dropoff', jobId: null, stopId: null, lat: null, lng: null, accuracy: null, looseId: info.looseId, item: info.item || '', place: String(info.place || '').trim() || 'place not recorded' }; // never a blank place
     day.events.push(e);
     return e;
   }
@@ -664,6 +664,59 @@
     return { key, changed: closeDay(days[key], opts.jobs, opts.places, opts.nowIso) };
   }
 
+  // ---------- Close this day: an open record of a past date that End day can no longer reach ----------
+  // The time of the record's last event (any type), ISO, or null when it has none.
+  function lastEventIso(day) {
+    const t = ((day && day.events) || []).reduce((acc, e) => { const v = ms(e && e.t); return v != null && isFinite(v) && v > acc ? v : acc; }, -Infinity);
+    return isFinite(t) ? new Date(t).toISOString() : null;
+  }
+  // Only on his tap on "Close this day" (the summary of an open day that is not today). The end time is that day's last event
+  // (a Finished time edited by hand wins), never now; then the totals and the carry-forward exactly as End day (closeDay).
+  // -> {key|null, changed jobs[], endedAt}
+  function closePastDay(days, key, opts) {
+    const o = opts || {}, day = days && days[key];
+    if (!day || day.closed || key === o.todayKey) return { key: null, changed: [], endedAt: null };
+    const edited = day.edits && ms(day.edits.finishedAt) != null ? day.edits.finishedAt : null;
+    const end = edited || lastEventIso(day);
+    if (!end) return { key: null, changed: [], endedAt: null };
+    return { key, changed: closeDay(day, o.jobs, o.places, end), endedAt: end };
+  }
+  const isPastOpen = (day, todayKey) => !!(day && !day.closed && day.date && day.date !== todayKey);
+
+  // ---------- one-time clean-up of the 29 Nov 2026 test (run once at launch; each step only when its id is present) ----------
+  const C29 = { flag: 'cleanup29Nov2026', proofId: 'pf_mx1gywo7y6j3', looseId: 'signeddo_pf_mx1gywo7y6j3', jobId: 'j_mx1gxj6o9zi2', day: '2026-11-29' };
+  // st: {jobs, loose, days, planJobIds (every job id of the active plan, or null with no plan), proofExists, baseId?}
+  // -> {voidProof, removeLoose, cancelJob (job id | null), deleteDay, dayKept: [lines] | null, clearPlan, log: [lines]} (pure)
+  function cleanup29Plan(st) {
+    const s = st || {}, out = { voidProof: false, removeLoose: false, cancelJob: null, deleteDay: false, dayKept: null, clearPlan: false, log: [] };
+    const base = typeof s.baseId === 'function' ? s.baseId : (x) => x;
+    if (s.proofExists) { out.voidProof = true; out.log.push('proof ' + C29.proofId + ': voided, its photos deleted'); } else out.log.push('proof ' + C29.proofId + ': absent - skipped');
+    if ((s.loose || []).some((x) => x && x.id === C29.looseId)) { out.removeLoose = true; out.log.push('loose entry ' + C29.looseId + ': removed'); } else out.log.push('loose entry ' + C29.looseId + ': absent - skipped');
+    const j = (s.jobs || []).find((x) => x && x.id === C29.jobId);
+    if (!j) out.log.push('job ' + C29.jobId + ': absent - skipped');
+    else if ((j.status || 'pending') === 'pending') { out.cancelJob = j.id; out.log.push('job ' + C29.jobId + ': pending -> cancelled (its item not moved into With you)'); }
+    else out.log.push('job ' + C29.jobId + ': ' + j.status + ' - left as it is');
+    const day = s.days && s.days[C29.day];
+    if (!day) out.log.push('day ' + C29.day + ': absent - skipped');
+    else {
+      const places = new Set(j ? [j.deliveryPlaceId, j.errandPlaceId].concat((j.pickups || []).map((p) => p.placeId)).filter(Boolean) : []);
+      const jobOnly = (ids) => Array.isArray(ids) && ids.length > 0 && ids.every((x) => x === C29.jobId);
+      const refers = (e) => !!e && (e.jobId === C29.jobId || e.proofId === C29.proofId || (e.proof && e.proof.id === C29.proofId) || e.looseId === C29.looseId
+        || ((e.type === 'plan' || e.type === 'replan') && jobOnly(e.jobIds))
+        || (!e.jobId && e.stopId != null && places.has(base(e.stopId)) && (e.type === 'nav' || e.type === 'skip' || e.type === 'undo'))
+        || (e.type === 'undo' && e.skipStopId != null && places.has(base(e.skipStopId))));
+      const other = (day.events || []).filter((e) => !refers(e));
+      if (!other.length) { out.deleteDay = true; out.log.push('day ' + C29.day + ': every event (' + (day.events || []).length + ') is the test - record deleted'); }
+      else {
+        out.dayKept = other.map((e) => (e.t || '?') + ' ' + (e.type || '?') + (e.of ? ' of ' + e.of : '') + (e.jobId ? ' job ' + e.jobId : '') + (e.stopId ? ' stop ' + e.stopId : '') + (e.via ? ' via ' + e.via : '') + (e.jobIds ? ' jobs ' + e.jobIds.join('+') : ''));
+        out.log.push('day ' + C29.day + ': left alone - ' + other.length + ' other event(s): ' + out.dayKept.join('; '));
+      }
+    }
+    if (Array.isArray(s.planJobIds) && s.planJobIds.length && s.planJobIds.every((x) => x === C29.jobId)) { out.clearPlan = true; out.log.push('active plan: only that job - cleared'); }
+    else out.log.push(Array.isArray(s.planJobIds) && s.planJobIds.length ? 'active plan: holds other jobs - left alone' : 'active plan: none - skipped');
+    return out;
+  }
+
   // ---------- one-time repair of stored history ----------
   // 1) remove empty records (0 jobs, 0 stops, no km, no start time);
   // 2) backfill DONEs that never reached the day log (jobs marked done whose doneAt local date has a non-empty record,
@@ -907,7 +960,7 @@
     dateKey, fmtDate, fmtTime, fmtDur, fmtKm, addDaysKey, dayStartMs, ageDays,
     newDay, appendEvent, recordPlan, recordReplan, recordDone, recordFuel, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
     ptKey, legKey, seqKey, legFromMatrices, captureLeg, holdLeg, legsFrom, missingLegs, routedPairs, plannedFromMatrices,
-    summarise, closeDay, reopenDay, refreshTotals, recordFor, activityKey, hasActivity, isEmptyRecord, openDayKey, endDay,
+    summarise, closeDay, reopenDay, refreshTotals, recordFor, activityKey, hasActivity, isEmptyRecord, openDayKey, endDay, lastEventIso, closePastDay, isPastOpen, C29, cleanup29Plan,
     REPAIR_VERSION, repairHistory, runRepairOnce, exportPayload, importPayload, pruneDates, weekRange, weekTotals, historyKeys, toCSV, csvCell, toWhatsApp,
   };
 });

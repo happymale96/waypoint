@@ -145,5 +145,29 @@ console.log('the bar, the state per day, the settings');
   ok(LB.settingsOf({ lunchBreakFrom: 'x', lunchBreakMin: -5 }).from === '12:15' && LB.settingsOf({ lunchBreakMin: -5 }).lenMin === 60, 'bad values fall back to the defaults');
 }
 
+console.log('a late plan: past 14:00 with no break started, no lunch hour assumed (block 30, Part 6; Settings 12:00, 60 min)');
+{
+  const S12 = { lunchBreakOn: true, lunchBreakFrom: '12:00', lunchBreakMin: 60 }; // the clock is pinned by each case's nowMs
+  const t1130 = timeline(at(11, 30));
+  const b1130 = LB.applyBreak(t1130, fresh, S12, at(11, 30));
+  ok(b1130.lunch && b1130.lunch.kind === 'assumed' && hm(b1130.lunch.startMs) === '12:20', 'plan at 11:30: lunch assumed as today (A departs 12:20, the hour after it)', b1130.lunch);
+  const t1345 = timeline(at(13, 45));
+  const b1345 = LB.applyBreak(t1345, fresh, S12, at(13, 45));
+  ok(b1345.lunch && b1345.lunch.kind === 'assumed' && hm(arr(b1345, 'A')) === '15:15', 'plan at 13:45: lunch assumed as today (at the start: A 15:15)', [b1345.lunch, hm(arr(b1345, 'A'))]);
+  const t1401 = timeline(at(14, 1));
+  const b1401 = LB.applyBreak(t1401, fresh, S12, at(14, 1));
+  ok(b1401 === t1401 && !b1401.lunch && hm(arr(b1401, 'A')) === '14:31', 'plan at 14:01 with no break: none (A 14:31)', b1401.lunch);
+  ok(LB.lateNoLunch(fresh, at(14, 1)) && !LB.lateNoLunch(fresh, at(14, 0)) && !LB.lateNoLunch(fresh, at(13, 59)), 'the rule starts past 14:00');
+  const t1438 = timeline(at(14, 38));
+  const b1438 = LB.applyBreak(t1438, fresh, S12, at(14, 38));
+  ok(!b1438.lunch && hm(arr(b1438, 'A')) === '15:08' && arr(b1438, 'A') - at(14, 38) < 60 * MIN, 'the 14:38 case: no "Lunch break ~14:38-15:38"; the first stop is not delayed by 60 min (15:08, not 16:08)', [b1438.lunch, hm(arr(b1438, 'A'))]);
+  ok(LB.bar(fresh, S12, at(14, 38), true) && LB.bar(fresh, S12, at(14, 38), true).kind === 'start', 'the "Start lunch break" bar stays available');
+  const started = LB.start(fresh, at(14, 40));
+  const bAct = LB.applyBreak(timeline(at(14, 38), null, -1, at(14, 41)), started, S12, at(14, 41));
+  ok(bAct.lunch && bAct.lunch.kind === 'active', 'a break started after 14:00 is still the real break in the timeline', bAct.lunch);
+  const t1338 = LB.applyBreak(timeline(at(13, 38), null, -1, at(14, 5)), fresh, S12, at(14, 5));
+  ok(!t1338.lunch, 'a re-time past 14:00 (planned at 13:38, no break started) drops the assumed hour too');
+}
+
 console.log('\n' + passes + ' passed, ' + failures + ' failed');
 process.exit(failures ? 1 : 0);

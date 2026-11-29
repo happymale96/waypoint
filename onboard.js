@@ -26,6 +26,7 @@
   const STATUS = ['with-me', 'dropped', 'converted'];
   const DROP_RADIUS_M = 150;
   const DROP_ACCURACY_M = 100; // a fix this good or better may name the place an item was dropped at
+  const NO_PLACE = 'place not recorded'; // a drop-off whose place is not known: stored and shown as this, never as a blank
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const BACKFILL_FLAG = 'looseBackfill';
   const pad2 = (n) => (n < 10 ? '0' : '') + n;
@@ -107,7 +108,7 @@
     return mapItem(list, id, (x) => {
       if (x.status === 'dropped') return x;
       x.status = 'dropped'; x.droppedAt = isoOf(atMs);
-      if (placeName) x.droppedPlace = placeName; else delete x.droppedPlace;
+      x.droppedPlace = String(placeName || '').trim() || NO_PLACE; // a place found after the tap replaces it (setDropPlace)
       return x;
     });
   }
@@ -215,7 +216,7 @@
       }
       if (x.status === 'dropped') {
         const d = toMs(x.droppedAt);
-        if (d != null && d >= fromMs && d < toMsEnd) dropped.push({ item: x.item || '', t: d, place: x.droppedPlace || '', looseId: x.id });
+        if (d != null && d >= fromMs && d < toMsEnd) dropped.push({ item: x.item || '', t: d, place: String(x.droppedPlace || '').trim() || NO_PLACE, looseId: x.id });
       }
     });
     dropped.sort((a, b) => a.t - b.t);
@@ -409,7 +410,7 @@
   }
 
   return {
-    STATUS, DROP_RADIUS_M, isCollectOnly, looseFromJob, addForJob, removeForJob, looseForCancel, addForCancel, dropOff, undoDrop, setDropPlace, convert, looseHeldAt,
+    STATUS, DROP_RADIUS_M, NO_PLACE, isCollectOnly, looseFromJob, addForJob, removeForJob, looseForCancel, addForCancel, dropOff, undoDrop, setDropPlace, convert, looseHeldAt,
     signedDoId, addSignedDo, removeSignedDo,
     onBoard, barLabel, whenLabel, distanceM, nearestPlace, summaryExtra, backfillKeys, backfill, runBackfillOnce, exportLoose, importLoose,
     isDayRunning, jobsForPlan, closedRouteCard, cancelFromPlan, jobsOnCard, cancelInfo, cancelJobs, undoCancel, doneSplit, cancelOnDelete,

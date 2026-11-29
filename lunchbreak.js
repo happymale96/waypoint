@@ -86,6 +86,13 @@
     return null;
   }
 
+  // No break started today and the clock is past 14:00 (local): the plan and every re-time assume no lunch hour (the Start lunch
+  // break bar stays). Before 14:00 the assumed break is as it was.
+  const LATE_FROM = '14:00';
+  function lateNoLunch(st, nowMs) {
+    return !(st && st.startedAt != null) && nowMs > atLocal(nowMs, LATE_FROM);
+  }
+
   // ---------- the break in the timeline ----------
   // timeline = a re-timed plan (Solver.retime output: stops with arriveAt / departAt / waitSec, departFromMs, endArrival,
   // model). Returns a NEW plan with the break applied (or the same plan when there is none):
@@ -100,6 +107,7 @@
     if (timeline && timeline.lunch) { timeline = Object.assign({}, timeline); delete timeline.lunch; } // never a stale marker
     const ph = phase(st, settings, nowMs);
     if (!timeline || !timeline.model || !Array.isArray(timeline.stops) || (ph !== 'assumed' && ph !== 'active')) return timeline;
+    if (ph === 'assumed' && lateNoLunch(st, nowMs)) return timeline; // past 14:00 with no break started: no lunch hour assumed
     const m = timeline.model, cfg = settingsOf(settings), lenMs = cfg.lenMin * MIN;
     const stops = timeline.stops.map((s) => Object.assign({}, s));
     const pend = [];
@@ -158,5 +166,5 @@
     return 'Break: ' + min + ' min';
   }
 
-  return { DEFAULTS, settingsOf, atLocal, lenLabel, fresh, forDay, untilMs, phase, autoEnd, start, end, skip, unskip, bar, applyBreak, takenText };
+  return { DEFAULTS, LATE_FROM, lateNoLunch, settingsOf, atLocal, lenLabel, fresh, forDay, untilMs, phase, autoEnd, start, end, skip, unskip, bar, applyBreak, takenText };
 });

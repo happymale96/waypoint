@@ -145,10 +145,25 @@
     if (!resolved) return { step: s, sent: false };
     return sendStep(n, twoStep, s).last ? { step: 0, sent: true } : { step: 1, sent: false };
   }
-  // the button text: "SEND REST (<n - 1>)" while step 1 is due, else SENT ✓ once sent, else SEND TO GROUP
+  // the button text: "SEND THE REST" while step 2 is due (every send control of that stop), else SENT ✓ once sent, else SEND TO GROUP
   function sendLabel(n, twoStep, step, sentAt) {
-    if (step === 1 && !!twoStep && n >= 2) return 'SEND REST (' + (n - 1) + ')';
+    if (restDue(n, twoStep, step, sentAt)) return 'SEND THE REST';
     return sentAt ? 'SENT ✓' : 'SEND TO GROUP';
+  }
+  // step 2 is due: step 1 went (step 1 stored), two steps on, 2+ files
+  function restDue(n, twoStep, step) {
+    return step === 1 && !!twoStep && n >= 2;
+  }
+  // The step-2 sheet shows by itself (never the share: that needs a tap) for a proof of dayKey whose step 2 is due, unless he
+  // tapped "Later" on it (proof.laterAt). proof = the stored record.
+  function step2Auto(proof, twoStep, dayKey) {
+    const p = proof || {};
+    return p.state === 'done' && p.dayKey === dayKey && !p.laterAt && !p.sentAt && restDue((p.photoIds || []).length, twoStep, p.sendStep === 1 ? 1 : 0);
+  }
+  // Delete this proof (the viewer): the record becomes void with no photos (its photos are removed from storage by the caller);
+  // the delivery's own done record is not touched. -> the new record
+  function voided(proof, atIso) {
+    return Object.assign({}, proof, { state: 'void', photoIds: [], counts: { item: 0, do: 0 }, deletedAt: atIso || new Date().toISOString(), sendStep: 0 });
   }
   // {item, do}: how many photos of each kind
   function countKinds(photos) {
@@ -221,6 +236,17 @@
       phs.forEach((ph) => t.objectStore('photos').delete(ph.id));
       t.objectStore('proofs').delete(id);
     }));
+  }
+  // Delete this proof: the record kept as void (Proof.voided: no photos), every photo of it removed, in one transaction -> the record
+  function voidAndPurge(id, atIso) {
+    return Promise.all([getProof(id), photosOf(id)]).then(([p, phs]) => {
+      if (!p) return null;
+      const v = voided(p, atIso);
+      return tx(['proofs', 'photos'], 'readwrite', (t) => {
+        phs.forEach((ph) => t.objectStore('photos').delete(ph.id));
+        t.objectStore('proofs').put(v);
+      }).then(() => v);
+    });
   }
   // replace a proof's raw photos with the stamped ones and save the proof, in one transaction
   function saveStamped(proof, photos) {
@@ -345,8 +371,8 @@
 
   return {
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
-    isProofStop, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, countKinds, csvCell, summaryOf, klDay, klDate,
-    open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, saveStamped, usage, runRetention, persistOnce, persisted,
+    isProofStop, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
+    open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, voidAndPurge, saveStamped, usage, runRetention, persistOnce, persisted,
     compose, composeDo, loadLogo,
   };
 });

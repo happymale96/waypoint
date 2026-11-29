@@ -387,3 +387,12 @@ button.link-undo.send-inline { padding: 0 2px; }
 .pick-row.after-opt.on { border-color: var(--brand); box-shadow: inset 4px 0 0 var(--brand); }
 .after-line { flex-basis: 100%; font-size: 13px; }
 .cancel-row { display: flex; align-items: center; gap: 8px; min-height: var(--tap); }
+/* the send sheet: step 2 of 2 of a two-step send (one large WhatsApp-green button, small links under it) */
+.sheet.send-sheet h3 { font-size: 20px; }
+.send-sheet-sub { margin: 2px 0 12px; }
+button.wa-big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 64px; font-size: 20px; font-weight: 800; letter-spacing: .04em; border-radius: 14px; background: var(--send); color: var(--send-text); border-color: var(--send); }
+button.wa-big .wa-glyph { height: 28px; width: 28px; flex: none; }
+.send-sheet-links { display: flex; justify-content: space-between; margin-top: 12px; }
+.pv-delete { margin: 10px 0 4px; display: flex; flex-direction: column; gap: 6px; }
+.pv-delete .row { display: flex; gap: 8px; }
+.pv-delete .row button { flex: 1; }

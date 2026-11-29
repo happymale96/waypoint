@@ -157,9 +157,9 @@ console.log('SEND TO GROUP in two steps (Settings: Send caption with first photo
   eq(Proof.sendLabel(3, true, 0, null), 'SEND TO GROUP', 'before tap 1: SEND TO GROUP');
   const l1 = a.tap(true);
   eq(a.shares[0], { files: ['f1'], text: 'CAPTION' }, 'tap 1: only the first file, with the caption');
-  ok(l1 === 'SEND REST (2)' && a.sentAt === null && a.copies === 1, 'after tap 1: "SEND REST (2)", sentAt not set, caption copied once', { l1, a });
+  ok(l1 === 'SEND THE REST' && a.sentAt === null && a.copies === 1, 'after tap 1: "SEND THE REST", sentAt not set, caption copied once', { l1, a });
   const lb = a.tap(false);
-  ok(lb === 'SEND REST (2)' && a.sentAt === null && a.step === 1, 'tap 2 backed out: still on step 2 ("SEND REST (2)"), nothing sent', { lb, step: a.step });
+  ok(lb === 'SEND THE REST' && a.sentAt === null && a.step === 1, 'tap 2 backed out: still on step 2 ("SEND THE REST"), nothing sent', { lb, step: a.step });
   const l2 = a.tap(true);
   eq(a.shares[2], { files: ['f2', 'f3'], text: null }, 'tap 2: the remaining files, no text');
   ok(l2 === 'SENT ✓' && a.sentAt === 'now' && a.copies === 1, 'after tap 2: SENT ✓, sentAt set; the caption copied on tap 1 only', { l2, copies: a.copies });
@@ -172,7 +172,23 @@ console.log('SEND TO GROUP in two steps (Settings: Send caption with first photo
   const e = run(3, false);
   ok(e.tap(true) === 'SENT ✓' && e.shares[0].files.length === 3 && e.shares[0].text === 'CAPTION', 'the toggle off (default): every file with the caption in one tap');
   const f = run(3, true); f.tap(true); f.tap(true);
-  ok(f.tap(true) === 'SEND REST (2)' && f.sentAt === 'now' && f.shares[2].files.join() === 'f1', 'SENT ✓ tapped again: two steps again from the first file');
+  ok(f.tap(true) === 'SEND THE REST' && f.sentAt === 'now' && f.shares[2].files.join() === 'f1', 'SENT ✓ tapped again: two steps again from the first file');
+}
+
+console.log('Step 2 of 2: the sheet that opens by itself, SEND THE REST on every send control (block 30, Part 1)');
+{
+  // the 29 Nov record: 1 item + 1 DO, two steps on, step 1 went (sendStep 1), sentAt null
+  const rec = { id: 'pf_x', state: 'done', dayKey: '2026-11-29', photoIds: ['i1', 'd1'], sendStep: 1, sentAt: null };
+  eq(Proof.sendLabel(2, true, 1, null), 'SEND THE REST', 'step 1 went: the control reads SEND THE REST');
+  ok(Proof.restDue(2, true, 1) && !Proof.restDue(2, true, 0) && !Proof.restDue(1, true, 1) && !Proof.restDue(2, false, 1), 'restDue: step 1 stored, two steps on, 2+ files');
+  ok(Proof.step2Auto(rec, true, '2026-11-29'), 'the 29 Nov record: the step-2 sheet opens by itself on return');
+  ok(!Proof.step2Auto(Object.assign({}, rec, { laterAt: 'x' }), true, '2026-11-29'), '... not after Later');
+  ok(!Proof.step2Auto(Object.assign({}, rec, { sentAt: 'x' }), true, '2026-11-29') && !Proof.step2Auto(Object.assign({}, rec, { sendStep: 0 }), true, '2026-11-29'), '... not once sent, not before step 1');
+  ok(!Proof.step2Auto(rec, true, '2026-11-30') && !Proof.step2Auto(rec, false, '2026-11-29') && !Proof.step2Auto(Object.assign({}, rec, { state: 'void' }), true, '2026-11-29'), '... not another day, not with two steps off, not a void proof');
+  const s2 = Proof.sendStep(2, true, 1);
+  ok(s2.from === 1 && s2.to === 2 && s2.text === false && s2.last === true, 'SEND THE REST: the remaining file, no text; the last step');
+  const v = Proof.voided(Object.assign({}, rec, { counts: { item: 1, do: 1 } }), '2026-11-29T08:00:00.000Z');
+  ok(v.state === 'void' && v.photoIds.length === 0 && v.counts.item === 0 && v.counts.do === 0 && v.deletedAt === '2026-11-29T08:00:00.000Z' && rec.state === 'done', 'Delete this proof: void, no photos, counts 0; the input untouched');
 }
 
 console.log('CSV proof text');

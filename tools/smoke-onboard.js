@@ -257,7 +257,7 @@ async function main() {
     await waitFor('!document.querySelector("#onBoardBar")', 'the bar to go');
     const toast = await ev('(() => { const t = document.getElementById("toast"); return { hidden: t.hidden, text: t.textContent, undo: !!t.querySelector(".toast-undo") }; })()');
     check(!toast.hidden && /^Dropped off: printer ribbon/.test(toast.text) && toast.undo, 'toast "Dropped off: printer ribbon · Undo"', toast);
-    await waitFor('WaypointDebug.S.loose[0].droppedPlace', 'the place to be named');
+    await waitFor('WaypointDebug.S.loose[0].droppedPlace === "Home (Bloomsvale)"', 'the place to be named');
     check(await S('loose[0].status') === 'dropped' && await S('loose[0].droppedPlace') === 'Home (Bloomsvale)', 'dropped, and a fix within 150 m of a saved place named it', await S('loose[0]'));
     check(await ev('Object.values(WaypointDebug.S.days)[0].events.some((e) => e.type === "dropoff" && e.looseId === "loose_jc")'), 'logged as a day event');
     await click('#toast .toast-undo');
@@ -266,13 +266,13 @@ async function main() {
     await openBar();
     await click('#onBoardList [data-act="drop"]');
     await waitFor('!document.querySelector("#onBoardBar")', 'the bar to go again');
-    await waitFor('WaypointDebug.S.loose[0].droppedPlace', 'the place to be named again');
+    await waitFor('WaypointDebug.S.loose[0].droppedPlace === "Home (Bloomsvale)"', 'the place to be named again');
     await ev('(() => { window.__perm = "denied"; return true; })()');
 
     console.log('6. End day: "Dropped off" in the summary; the Route tab shows the closed-day card');
     await advanceMs(30 * 60000);
     await tab('route');
-    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
     await waitFor('document.querySelector("#sumWithYou")', 'the summary');
     const wy = await text('#sumWithYou');
     check(/Dropped off: printer ribbon \d\d:\d\d \(Home \(Bloomsvale\)\)/.test(wy || ''), 'the summary lists "Dropped off: printer ribbon HH:MM (Home (Bloomsvale))"', wy);
@@ -303,7 +303,7 @@ async function main() {
     await planNow(4);
     await reachDone('carrier', 'Carrier');
     check(/^With you: 1 item/.test(await barText() || ''), 'the item is with you');
-    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
     await waitFor('document.querySelector("#sumWithYou")', 'the summary');
     const wy2 = await text('#sumWithYou');
     check(/printer ribbon/.test(wy2 || '') && /from Carrier International/.test(wy2 || '') && !/Nothing in the van/.test(wy2 || ''), 'STILL WITH YOU lists the printer ribbon and where it came from', wy2);
@@ -362,7 +362,7 @@ async function main() {
     check(afterCancel.sup && afterCancel.sup.length === 1 && /valve/.test(afterCancel.sup[0]), 'the Supplier One card keeps only the other job (valve), without the cancelled line', afterCancel.sup);
     check(/^Cancelled: sensor \(Delta Works\) · Undo$/.test(afterCancel.toast), 'an Undo toast: "Cancelled: sensor (Delta Works) · Undo"', afterCancel.toast);
     check(await S('jobs.length') === jobsBefore3b, 'no job removed from storage (it is cancelled, not deleted)');
-    await click('#routeEndDay'); await waitFor('document.getElementById("recapSummary")', 'the End day recap'); await click('#recapSummary');
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
     await waitFor('document.querySelector("#sumCancelled")', 'the summary with a Cancelled section');
     const sc = await text('#sumCancelled');
     check(/Cancelled/.test(sc) && /sensor - Delta Works/.test(sc), 'the summary shows the Cancelled line: sensor - Delta Works', sc);

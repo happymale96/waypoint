@@ -170,6 +170,32 @@ console.log('Repair: 2 of 3 on 20 Nov + empty 22 Nov + six done jobs -> one 20 N
     eq(Solver.timesLine({ liveAt: null, lastDoneAt: null, reason: null }), 'Times from plan start - getting location…', 'no reason yet -> getting location…');
   }
 
+  console.log('Close this day: an open past day End day cannot reach (block 30, Part 3)');
+  {
+    const days = {}, jobs = [deliveryJob('a', 'P1'), deliveryJob('b', 'P2')];
+    const k27 = planDay(days, '2026-11-27T00:30:00Z', jobs); // 27 Nov 08:30 local
+    doneAt(days, k27, '2026-11-27T03:10:00Z', 'P1', [{ jobId: 'a', kind: 'deliver' }]);
+    DL.recordArrivedEnd(days[k27], { nowIso: '2026-11-27T08:02:00Z', endPoint: { lat: 3, lng: 101, name: 'Home' } }); // ARRIVED 16:02 local
+    const k28 = planDay(days, '2026-11-28T00:30:00Z', [deliveryJob('c', 'P3')]); // a newer day exists
+    ok(days[k27].closed === false && days[k27].endedAt == null && DL.openDayKey(days, k28) === k28, '27 Nov is open, End day reaches 28 Nov instead');
+    ok(DL.isPastOpen(days[k27], '2026-11-29') && !DL.isPastOpen(days[k28], '2026-11-28'), 'the button: an open day that is not today');
+    eq(DL.lastEventIso(days[k27]), '2026-11-27T08:02:00.000Z', 'the last event is the ARRIVED at 16:02 local');
+    ok(days[k27].closed === false, 'nothing closes without the tap');
+    const res = DL.closePastDay(days, k27, { jobs, places, todayKey: '2026-11-29' });
+    ok(res.key === k27 && days[k27].closed && days[k27].endedAt === '2026-11-27T08:02:00.000Z' && days[k27].closedAt === '2026-11-27T08:02:00.000Z', 'Close this day: ended at 16:02 (its last event), never now', { endedAt: days[k27].endedAt });
+    ok(days[k27].totals && days[k27].totals.jobsDone === 1 && days[k27].totals.jobsTotal === 2 && days[k27].totals.hoursOutMin != null, 'totals stored as End day stores them', days[k27].totals);
+    ok(res.changed.some((j) => j.id === 'b') && days[k27].carried.some((c) => c.jobId === 'b'), 'the carry-forward as End day (job b handled)', days[k27].carried);
+    ok(DL.closePastDay(days, k27, { jobs, places, todayKey: '2026-11-29' }).key === null, 'a closed day is not closed again');
+    ok(DL.closePastDay(days, k28, { jobs, places, todayKey: '2026-11-28' }).key === null, 'today is never closed this way (End day is)');
+    const d2 = {}, j2 = [deliveryJob('x', 'P1')];
+    const kx = planDay(d2, '2026-11-26T00:30:00Z', j2);
+    doneAt(d2, kx, '2026-11-26T05:00:00Z', 'P1', [{ jobId: 'x', kind: 'deliver' }]);
+    d2[kx].edits.finishedAt = '2026-11-26T09:30:00.000Z'; d2[kx].edits.startedAt = '2026-11-26T00:00:00.000Z';
+    const r2 = DL.closePastDay(d2, kx, { jobs: j2, places, todayKey: '2026-11-29' });
+    const s2 = DL.summarise(d2[kx], j2, places);
+    ok(r2.endedAt === '2026-11-26T09:30:00.000Z' && s2.finishedAt === Date.parse('2026-11-26T09:30:00.000Z') && s2.startedAt === Date.parse('2026-11-26T00:00:00.000Z'), 'a Started / Finished edited by hand still wins', { endedAt: r2.endedAt, s: [s2.startedAt, s2.finishedAt] });
+  }
+
   console.log('\n' + passes + ' passed, ' + failures + ' failed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.log('  FAIL crashed: ' + (e && e.stack)); process.exit(1); });

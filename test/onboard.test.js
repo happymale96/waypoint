@@ -73,7 +73,11 @@ console.log('3. "Dropped off" -> off the bar, listed as dropped with its time; U
   const dropMs = at(23, 18, 5);
   loose = OB.dropOff(loose, 'loose_jc', dropMs, '');
   eq(OB.onBoard(state(jobs, loose), dropMs + 1000), [], 'dropped off: onBoard is empty');
-  ok(loose[0].status === 'dropped' && Date.parse(loose[0].droppedAt) === dropMs && loose[0].droppedPlace === undefined, 'status dropped, droppedAt = now, no place yet', loose[0]);
+  ok(loose[0].status === 'dropped' && Date.parse(loose[0].droppedAt) === dropMs && loose[0].droppedPlace === 'place not recorded', 'status dropped, droppedAt = now, no place yet: stored as "place not recorded" (never blank)', loose[0]);
+  {
+    const ex0 = OB.summaryExtra(state(jobs, [Object.assign({}, loose[0], { droppedPlace: '' })]), at(23, 23, 59), at(23, 0, 0), at(24, 0, 0));
+    ok(ex0.dropped.length === 1 && ex0.dropped[0].place === 'place not recorded', 'an older record with place "" is shown as "place not recorded"', ex0.dropped);
+  }
   loose = OB.setDropPlace(loose, 'loose_jc', dropMs, 'Home (Bloomsvale)');
   ok(loose[0].droppedPlace === 'Home (Bloomsvale)', 'the place found afterwards is stored');
   ok(OB.setDropPlace(loose, 'loose_jc', dropMs + 5, 'Elsewhere')[0].droppedPlace === 'Home (Bloomsvale)', 'a stale place update (another drop moment) changes nothing');
