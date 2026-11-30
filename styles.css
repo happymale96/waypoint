@@ -409,3 +409,8 @@ button.wa-big .wa-glyph { height: 28px; width: 28px; flex: none; }
 #takeBackSheet .ob-group { color: var(--muted); }
 #takeBackSheet .takeback-row { display: block; width: 100%; text-align: left; margin: 6px 0; }
 
+/* Block F: Plan for tomorrow (a preview on the Route tab: every control disabled), the day summary lines + SEND TO GROUP */
+.preview-line { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--chip); font-size: 14px; font-weight: 600; }
+.sum-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; }
+button.wa-big.sum-send { margin-top: 10px; }
+

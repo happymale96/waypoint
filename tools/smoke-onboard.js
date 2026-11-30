@@ -272,11 +272,11 @@ async function main() {
     console.log('6. End day: "Dropped off" in the summary; the Route tab shows the closed-day card');
     await advanceMs(30 * 60000);
     await tab('route');
-    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
-    await waitFor('document.querySelector("#sumWithYou")', 'the summary');
-    const wy = await text('#sumWithYou');
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
+    await waitFor('document.querySelector("#sumDropped")', 'the summary');
+    const wy = await text('#sumDropped');
     check(/Dropped off: printer ribbon \d\d:\d\d \(Home \(Bloomsvale\)\)/.test(wy || ''), 'the summary lists "Dropped off: printer ribbon HH:MM (Home (Bloomsvale))"', wy);
-    check(/Nothing in the van/.test(wy || ''), 'and nothing is with you at close');
+    check(!/Still with me|Collected only/.test(await text('#sumText') || ''), 'and nothing is with you at close (no Still with me / Collected only lines)', await text('#sumText'));
     await click('#closeDay');
     await waitFor('Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'the day to close');
     await clickText('.sum-actions button', 'Back');
@@ -288,25 +288,25 @@ async function main() {
     check(!gone.endDay && !gone.fuel && !gone.times && !gone.totals && gone.stops === 0 && card.kids === 1,'nothing else: no End day, fuel button, "Times from", ETA header or stop buttons', gone);
     check(JSON.stringify(gone.btns) === JSON.stringify(['View summary']), 'the only button is "View summary"', gone.btns);
     await click('#viewSummary');
-    await waitFor('document.querySelector("#sumWithYou")', 'the summary again');
-    check(/Dropped off: printer ribbon/.test(await text('#sumWithYou') || ''), 'View summary reopens the closed day');
+    await waitFor('document.querySelector("#sumDropped")', 'the summary again');
+    check(/Dropped off: printer ribbon/.test(await text('#sumDropped') || ''), 'View summary reopens the closed day');
     await clickText('.sum-actions button', 'Back');
     await waitFor('!document.querySelector(".backdrop")', 'the summary to close');
 
-    console.log('7. planned again after closing: the Route tab is normal');
+    console.log('7. planned again after closing: Plan for tomorrow (block F), the closed card after it');
     await tab('plan');
     await planNow(3);
-    check(await ev('!document.querySelector("#dayClosedCard") && !!document.querySelector("#routeEndDay") && !!document.querySelector("#timesFrom")'), 'a new plan: the normal Route tab (stops, Times from…, End day)');
+    check(await ev('!!document.querySelector("#previewLine") && !!document.querySelector("#dayClosedCard") && !document.querySelector("#routeEndDay") && !document.querySelector("#timesFrom") && [...document.querySelectorAll("#previewStops button")].every((b) => b.disabled)'), 'PLAN after End day: the preview (disabled cards), the Day closed card stays; no End day, no Times from');
 
     console.log('RUN 2 (fresh storage): End day with the item still with you');
     await fresh();
     await planNow(4);
     await reachDone('carrier', 'Carrier');
     check(/^With you: 1 item/.test(await barText() || ''), 'the item is with you');
-    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
-    await waitFor('document.querySelector("#sumWithYou")', 'the summary');
-    const wy2 = await text('#sumWithYou');
-    check(/printer ribbon/.test(wy2 || '') && /from Carrier International/.test(wy2 || '') && !/Nothing in the van/.test(wy2 || ''), 'STILL WITH YOU lists the printer ribbon and where it came from', wy2);
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
+    await waitFor('document.querySelector("#sumText")', 'the summary');
+    const wy2 = await text('#sumText');
+    check(/\nCollected only\n• printer ribbon: Carrier International Sdn Bhd → with me(\n|$)/.test(wy2 || ''), 'Collected only lists the printer ribbon and where it came from', wy2);
     await click('#closeDay');
     await waitFor('Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'the day to close');
     await clickText('.sum-actions button', 'Back');
@@ -316,8 +316,8 @@ async function main() {
     await waitFor('window.WaypointDebug && document.querySelector("#dayClosedCard")', 'the reloaded Route tab');
     check(await S('loose.length') === 1 && await S('loose[0].status') === 'with-me' && /^With you: 1 item/.test(await barText() || ''), 'after a reload the item is still stored and still with you');
     await clickText('#view button', 'View summary');
-    await waitFor('document.querySelector("#sumWithYou")', 'the closed day summary');
-    check(/printer ribbon/.test(await text('#sumWithYou') || ''), 'the closed day is re-rendered with the same rule');
+    await waitFor('document.querySelector("#sumText")', 'the closed day summary');
+    check(/printer ribbon: Carrier International Sdn Bhd → with me/.test(await text('#sumText') || ''), 'the closed day is re-rendered with the same rule');
 
     console.log('RUN 3 (fresh storage): PLAN on a running day keeps a skipped stop skipped');
     await fresh();
@@ -362,10 +362,10 @@ async function main() {
     check(afterCancel.sup && afterCancel.sup.length === 1 && /valve/.test(afterCancel.sup[0]), 'the Supplier One card keeps only the other job (valve), without the cancelled line', afterCancel.sup);
     check(/^Cancelled: sensor \(Delta Works\) · Undo$/.test(afterCancel.toast), 'an Undo toast: "Cancelled: sensor (Delta Works) · Undo"', afterCancel.toast);
     check(await S('jobs.length') === jobsBefore3b, 'no job removed from storage (it is cancelled, not deleted)');
-    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
-    await waitFor('document.querySelector("#sumCancelled")', 'the summary with a Cancelled section');
-    const sc = await text('#sumCancelled');
-    check(/Cancelled/.test(sc) && /sensor - Delta Works/.test(sc), 'the summary shows the Cancelled line: sensor - Delta Works', sc);
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
+    await waitFor('/\\nCancelled\\n/.test((document.querySelector("#sumText") || {}).textContent || "")', 'the summary with a Cancelled group');
+    const sc = await text('#sumText');
+    check(/\nCancelled\n• sensor: [^\n]+ → Delta Works(\n|$)/.test(sc), 'the summary shows the Cancelled line: • sensor: … → Delta Works', sc);
     check(!/sensor/.test(await text('.sum-sec.notdone') || ''), 'and not under Not done (never carried to tomorrow)', await text('.sum-sec.notdone'));
     await click('#closeDay');
     await waitFor('Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'the day to close');

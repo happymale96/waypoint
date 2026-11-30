@@ -360,9 +360,9 @@ async function main() {
 
     console.log('Part 7: End day is one tap: the summary, the recap at its top');
     await click('#routeEndDay');
-    await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap")', 'End day: the summary');
-    const sm = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumRecap"), kids = [...s.querySelector("div").children]; return { dayRecap: !!document.getElementById("dayRecap"), idx: kids.indexOf(r), del: (r.querySelector("#recapDelivered") || {}).textContent || "", wy: (r.querySelector("#recapWithYou") || {}).textContent || "", drop: [...document.querySelectorAll(".sum-dropped")].map((x) => x.textContent), all: s.textContent }; })()');
-    check(!sm.dayRecap && sm.idx === 1 && /Delivered \(2\)/.test(sm.del), 'no extra sheet: the recap (done today) is at the top of the summary', sm.idx);
+    await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'End day: the summary');
+    const sm = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumLines"), kids = [...s.querySelector("div").children]; return { dayRecap: !!document.getElementById("dayRecap"), idx: kids.indexOf(r), txt: (document.getElementById("sumText") || {}).textContent || "", drop: [...document.querySelectorAll(".sum-dropped")].map((x) => x.textContent), all: s.textContent }; })()');
+    check(!sm.dayRecap && sm.idx === 1 && /\nDelivered\n• Panel: in hand → Carrier International\n• Fuse: in hand → Delta Works(\n|$)/.test(sm.txt), 'no extra sheet: the summary lines (done today) are at the top of the summary (block F)', sm);
     check(sm.drop.length === 1 && /^Dropped off: Signed DO - Carrier International \d\d:\d\d \(place not recorded\)$/.test(sm.drop[0]) && sm.all.indexOf('()') < 0, 'the drop-off reads "(place not recorded)", never empty brackets', sm.drop);
     await click('#closeDay');
     await waitFor('document.getElementById("reopenDay")', 'Close day from that same summary');

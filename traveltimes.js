@@ -65,12 +65,21 @@
     const sorted = list.slice().sort((x, y) => x.s - y.s);
     return sorted[Math.floor(sorted.length / 2)];
   }
+  // the Malaysia date (YYYY-MM-DD) a departure describes
+  const mytDate = (ms) => (ms == null || !isFinite(ms) ? null : new Date(Number(ms) + MYT_MS).toISOString().slice(0, 10));
+  // At most ONE sample per date for a pair + bucket: a sample whose departure date (sample.d) is already held REPLACES that
+  // sample (same position); another date appends, the last 5 kept, oldest out first. Samples stored before the date existed have
+  // none (unknown date): kept as they are and pushed out oldest-first like any other.
   function addSample(mem, a, b, bucket, sample) {
     if (!mem || a == null || b == null || a === b || !sample || !isFinite(sample.s)) return mem;
     mem.pairs = mem.pairs || {};
     const k = memKey(a, b, bucket);
     const arr = mem.pairs[k] || (mem.pairs[k] = []);
-    arr.push({ s: Math.round(sample.s), m: sample.m != null && isFinite(sample.m) ? Math.round(sample.m) : null, at: sample.at != null ? sample.at : null });
+    const rec = { s: Math.round(sample.s), m: sample.m != null && isFinite(sample.m) ? Math.round(sample.m) : null, at: sample.at != null ? sample.at : null };
+    if (sample.d) rec.d = String(sample.d);
+    const same = rec.d ? arr.findIndex((x) => x && x.d === rec.d) : -1;
+    if (same >= 0) { arr[same] = rec; return mem; }
+    arr.push(rec);
     while (arr.length > MAX_SAMPLES) arr.shift();
     return mem;
   }
@@ -95,7 +104,11 @@
     const P = x && x.pairs && typeof x.pairs === 'object' ? x.pairs : {};
     Object.keys(P).forEach((k) => {
       if (!/^.+>.+@(am|day|pm|night)$/.test(k) || !Array.isArray(P[k])) return;
-      const list = P[k].filter((s) => s && isFinite(s.s)).slice(-MAX_SAMPLES).map((s) => ({ s: Math.round(s.s), m: s.m != null && isFinite(s.m) ? Math.round(s.m) : null, at: s.at != null ? s.at : null }));
+      const list = P[k].filter((s) => s && isFinite(s.s)).slice(-MAX_SAMPLES).map((s) => {
+        const o = { s: Math.round(s.s), m: s.m != null && isFinite(s.m) ? Math.round(s.m) : null, at: s.at != null ? s.at : null };
+        if (s.d && /^\d{4}-\d{2}-\d{2}$/.test(String(s.d))) o.d = String(s.d); // the departure date it describes (none on older samples)
+        return o;
+      });
       if (list.length) out.pairs[k] = list;
     });
     if (x && x.lastTypicalAt != null && isFinite(x.lastTypicalAt)) out.lastTypicalAt = Number(x.lastTypicalAt);
@@ -194,7 +207,9 @@
     if (!typ || !a || !b || a.pid == null || b.pid == null || a.pid === b.pid) return;
     const pk = a.pid + '>' + b.pid;
     if (seen && seen.has(pk)) return;
-    addSample(mem, a.pid, b.pid, bucketOf(departMs), sampleOf(r, nowMs));
+    const smp = sampleOf(r, nowMs);
+    if (smp) smp.d = mytDate(departMs != null ? departMs : nowMs); // one sample per departure date (addSample)
+    addSample(mem, a.pid, b.pid, bucketOf(departMs), smp);
     if (seen) seen.add(pk);
   }
 
@@ -572,7 +587,7 @@
   return {
     BUCKETS, LABEL, MAX_SAMPLES, SNAP_M, CONCURRENCY, CHECK_RATIO, SWITCH_MIN_SEC, FULL_REFRESH_MAX, LIVE_TABLE_MAX, ORIGIN, END,
     bucketOf, bucketDepart, planBucket, minOfDay,
-    emptyMemory, memKey, medianSample, addSample, learned, pairCount, normaliseMemory, sampleOf, remember, learnedLine,
+    emptyMemory, memKey, medianSample, mytDate, addSample, learned, pairCount, normaliseMemory, sampleOf, remember, learnedLine,
     planSession, tally, sessionFetch, bannerText, LEARNED_CLEAR_FLAG, clearSamples, runLearnedClearOnce,
     snap, neededPairs, runFetches, buildTable, checkLegs, twoStep, planRoute, agreement, nextCandidates, lookAhead, decide, reorderText, reorderStops, moveStop, missingOrderLegs, solverAdapter,
   };

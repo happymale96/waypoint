@@ -402,11 +402,12 @@ async function main() {
     await waitFor('WaypointDebug.S.loose.some((x) => x.id === "takeback_J2_0")', 'applied again');
     console.log('  the summary and the CSV');
     await click('#routeEndDay');
-    await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap")', 'the summary (B)');
-    const sm = await ev('(() => ({ del: (document.querySelector("#recapDelivered .eyebrow") || {}).textContent, na: [...document.querySelectorAll(".sum-notaccepted")].map((e) => e.textContent), wy: (document.getElementById("sumWithYou") || {}).textContent || "" }))()');
-    check(sm.del === 'Delivered (1)', 'delivered count one lower: "Delivered (1)"', sm);
-    check(JSON.stringify(sm.na) === JSON.stringify(['Not accepted: (item) (Carrier International)']), 'the line "Not accepted: (item) (Carrier International)"', sm.na);
-    check(/\(item\)/.test(sm.wy), 'the item is listed in STILL WITH YOU', sm.wy);
+    await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'the summary (B)');
+    const smt = await ev('(document.getElementById("sumText") || {}).textContent || ""');
+    const blk = (h) => smt.split('\n\n').find((b) => b.split('\n')[0] === h) || '';
+    check(blk('Delivered') === 'Delivered\n• Hydroseal: Sin Hai Cheong → Carrier International', 'Delivered one line fewer: only Hydroseal (block F summary lines)', smt);
+    check(blk('Not accepted') === 'Not accepted\n• (item): CL Hardware → Carrier International', 'the line "• (item): CL Hardware → Carrier International" under Not accepted', smt);
+    check(blk('Still with me').split('\n').indexOf('• (item)') > 0, 'the item is listed under Still with me as "• (item)"', smt);
     await ev('document.querySelector(".backdrop").click(), true');
     const csv = await ev('(() => { const S = WaypointDebug.S; return DayLog.toCSV(DayLog.summarise(S.days["2026-11-30"], S.jobs, S.places)).trim().split("\\r\\n"); })()');
     const r1 = csv.find((l) => l.indexOf(',Hydroseal,') >= 0), r2 = csv.find((l) => l.indexOf(',(item),') >= 0);

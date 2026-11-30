@@ -251,7 +251,9 @@ function plan(stopIds, mem, tt, at) {
     const total = Object.keys(m.pairs).reduce((a, k) => a + m.pairs[k].length, 0);
     ok(total === 2 && m.pairs['A>B@day'].length === 1 && !m.pairs['A>B@pm'] && m.pairs['B>A@day'][0].s === 550, 'a sample once per pair per PLAN, the historic figure only', m.pairs);
     TT.remember(m, node('A', 'A'), node('B', 'B'), NOW, r, NOW, new Set());
-    ok(m.pairs['A>B@day'].length === 2, 'the next PLAN (a new set) may sample the pair again');
+    ok(m.pairs['A>B@day'].length === 1, 'the next PLAN (a new set) samples the pair again: the same date replaces its sample (block F)');
+    TT.remember(m, node('A', 'A'), node('B', 'B'), NOW + 86400e3, r, NOW + 86400e3, new Set());
+    ok(m.pairs['A>B@day'].length === 2, 'the next PLAN on another date (a new set) adds a sample');
     // the 6-stop PLAN through a session: 48 fetched (the first check leg = the table's O -> first stop "now"), same order and ETAs
     const ttRaw = mockTomTom();
     const raw = await plan(['A', 'B', 'C', 'D', 'Fp', 'F'], TT.emptyMemory(), ttRaw);

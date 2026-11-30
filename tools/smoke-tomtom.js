@@ -471,7 +471,7 @@ async function main() {
     const nEnd = await rt();
     await ev('window.__off += 30 * 60000');
     await tab('route'); await sleep(300);
-    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
     await waitFor('document.getElementById("closeDay")', 'the End day summary');
     await sleep(500);
     const tileKm = await ev('(document.querySelector(".tile.km .tv") || {}).textContent');
@@ -487,9 +487,20 @@ async function main() {
     check(hist.length >= 1 && hist[0] === k2.km.toFixed(1) + ' km', 'the history row shows the km (not "km —")', hist);
     check(!/without km/.test(await ev('document.body.innerText')), 'no "day(s) without km" line');
     await ev('window.__off = Date.UTC(2026, 10, 24, 11, 54, 0) - (Date.now() - window.__off)'); // 19:54 Malaysia time
-    await plan(3); // PLAN again for the 3 stops left, the same date
+    await plan(3); // PLAN again for the 3 stops left, the same date: block F plans TOMORROW (a preview, 3 disabled cards)
+    check(await ev('!!WaypointDebug.S.preview && !!document.getElementById("previewLine")'), 'PLAN again the same date (19:54): Plan for tomorrow (block F)');
     const k4 = await dayKm();
     check(k4.closed && k4.status === 'ok' && Math.abs(k4.km - k2.km) < 1e-9, 'PLAN again the same date (19:54): the closed day keeps its km', k4);
+    // block F: a closed day reopens only by Undo (Reopen day on its summary); then PLAN re-solves today and a DONE merges into it
+    await tab('route'); await waitFor('document.getElementById("viewSummary")', 'the Day closed card');
+    await click('#viewSummary'); await waitFor('document.getElementById("reopenDay")', 'the summary');
+    await click('#reopenDay'); await waitFor('!Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'Reopen day');
+    await ev('document.querySelectorAll(".backdrop").forEach((b) => b.remove())');
+    await tab('plan'); await waitFor('document.querySelector("#planBtn") && !WaypointDebug.S.busy', 'the Plan tab');
+    await click('#planBtn'); // a running day again: the done stops stay on top (in .timeline.finished), 3 open stops re-solved
+    await waitFor('!WaypointDebug.S.busy && WaypointDebug.S.tab === "route" && document.querySelectorAll(".timeline:not(.finished) > .card.stop").length === 3', 'the re-solved route', 45000);
+    await settle();
+    check(await ev('WaypointDebug.S.preview === null && !document.getElementById("previewLine")'), 'reopened: PLAN re-solves today (the preview goes)');
     o5 = await pending();
     await ev('window.__off += 20 * 60000');
     await gpsAt(o5[0]); await reachDone(o5[0]); await settle();

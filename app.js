@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '9f8df86f'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '132c9df1'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -39,6 +39,7 @@
     loose: [], // items collected by a collect-only job, still with the driver (ITEMS WITH YOU below); collection "loose", in Export / Import
     tt: { down: false, lastLiveAt: null, status: null, noRoute: 0, planSess: null }, // status: the last failed answer's HTTP status; noRoute: 400 answers seen // TomTom: out (limit / unavailable) since the last failed call; the last live re-time (TOMTOM below)
     mem: null, // the learned travel times (TravelTimes pair memory), meta:travelMemory, in Export / Import
+    preview: null, // Plan for tomorrow (preview.js): meta/planPreview, never a day record, not in Export JSON
   };
 
   function defaultSettings() {
@@ -99,6 +100,7 @@
     S.loose = (await WPStore.list('loose')).filter((x) => x && x.id);
     await backfillLoose(); // once: today's / the latest closed day's collect-only jobs get their loose item
     await restorePlan(); // the Route tab comes back exactly as it was left
+    try { const pv = await WPStore.get('meta', Preview.STORE_KEY); S.preview = pv && pv.v === 1 && pv.plan ? pv : null; } catch (e) { S.preview = null; } // Plan for tomorrow
     try { await runCleanup29(); } catch (e) { /* retried next launch */ } // once: the 29 Nov 2026 test leaves no trace
     if (dwellRes && dwellRes.changed) { dwellToPlan(); toast(dwellToastText(dwellRes)); }
     try { S.lunch = LunchBreak.forDay(await WPStore.get('meta', 'lunchBreak'), lunchDayKey()); } catch (e) { S.lunch = LunchBreak.fresh(lunchDayKey()); }
@@ -258,7 +260,7 @@
     }
     b.className = 'banner' + (kind ? ' ' + kind : '');
     const text = action ? h('button', { class: 'banner-link', onclick: () => { banner(null); action(); } }, msg) : h('span', null, msg);
-    b.replaceChildren(text, kind === 'busy' ? null : h('button', { onclick: () => banner(null) }, 'OK'));
+    b.replaceChildren(text, kind === 'busy' ? null : h('button', { onclick: () => { banner(null); if (opts && opts.onOk) opts.onOk(); } }, 'OK')); // opts.onOk: the notification line's OK
     b.hidden = false;
   }
 
@@ -1088,6 +1090,11 @@
 
   async function doPlan(opts) {
     if (S.busy) return;
+    // PLAN after End day (today's record has an end time) plans TOMORROW as a preview: the closed record is never touched (only
+    // Undo on the End day summary reopens it). No record today: a normal live plan, and a saved preview (any date) goes.
+    const pa = Preview.planAction(S.days, DL.dateKey(Date.now()));
+    if (pa === 'preview') return doPreview();
+    if (S.preview) await dropPreview();
     // PLAN on a RUNNING day (a stop done / reached / skipped, or a navigation tap) is the old "Replan from here": it re-solves the
     // stops that are not done, keeps the done / reached stops, the fuel stop, the lunch state and the replan count (the code below).
     // The start / time chips are reset to "My location" / "Now" whenever the Plan tab opens on a running day (openPlanTab), so what
@@ -1189,7 +1196,8 @@
   // 5 stops or fewer; ORDER with the existing solver; CHECK the chosen order's legs at their planned departures; >15% off ->
   // one re-solve (+ one check of a changed order). Never mixed: a pair with no real time = the order on estimates for all.
   // Returns {res (solver result, plans timed on the timing table), matrices, estimated, requests, checks, live, firstLegLive}.
-  async function routingPlan(input, departAt, noDetour) {
+  async function routingPlan(input, departAt, noDetour, po) {
+    po = po || {}; // the preview: po.startPid (its start place), po.timed (tomorrow's lunch rule)
     const nowMs = Date.now(), t0 = departAt.getTime();
     // TomTom Routing is paced to one request start every 300 ms (Providers.createLimiter): a batch of more than 4 waits in its queue,
     // so the PLAN notice counts it ("Getting travel times 5 of 42…"); it goes when the PLAN's banner takes its place
@@ -1198,10 +1206,10 @@
     const sess = S.tt.planSess || (S.tt.planSess = TT.planSession());
     const r = await TT.planRoute({
       Solver, input: Object.assign({}, input, { noDetour }), nowMs, mem: S.mem, fetchLeg: planFetch(sess), seen: sess.learned, onProgress: progress,
-      start: nodeOf('__start__', input.start, S.startSel !== 'gps' ? S.startSel : null),
+      start: nodeOf('__start__', input.start, po.startPid !== undefined ? po.startPid : S.startSel !== 'gps' ? S.startSel : null),
       end: nodeOf('__end__', input.end, input.end.id),
       nodeOfStop: (pid) => nodeOf(pid, Solver.placeOf(input.places, pid), baseId(pid)), // a second visit = the same saved place (0 s, no request)
-      timed: (p) => LunchBreak.applyBreak(p, curLunch(), S.settings, Date.now()),
+      timed: po.timed || ((p) => LunchBreak.applyBreak(p, curLunch(), S.settings, Date.now())),
     });
     saveMemory();
     let firstLegLive = null; // the plan's first leg, fetched for "now" from the start (live table, or the check of a plan departing now)
@@ -1211,6 +1219,73 @@
       if (!r.matrices[0].est[0][j]) firstLegLive = { placeId: p0.order[0], sec: r.matrices[0].m[0][j] };
     }
     return Object.assign({}, r, { firstLegLive });
+  }
+
+  // ---------- PLAN FOR TOMORROW (preview.js) ----------
+  // PLAN on a day whose record is closed: the same solver and rules (First stop / After / urgent; parked jobs out; today's skips
+  // not applied) over every pending job, from the chosen start (current position -> home), departing 09:00 tomorrow (Malaysia):
+  // TomTom gets that departAt (typical times), the learned buckets use the same clock, the requests count like any PLAN. Saved
+  // under meta/planPreview (one at a time, replaced by the next); never a day record; the closed record is not touched. The Route
+  // tab shows it with every control disabled until a PLAN on a date without a record makes the live plan (and drops it).
+  const previewShowing = () => Preview.showing(S.preview, S.days, DL.dateKey(Date.now()));
+  async function dropPreview() {
+    S.preview = null;
+    try { await WPStore.remove('meta', Preview.STORE_KEY); } catch (e) { /* the next PLAN replaces it anyway */ }
+  }
+  async function doPreview() {
+    const s = S.settings;
+    banner(null);
+    if (!s.tomtomKey) { banner('TomTom API key missing — add it in Settings. (Travel times come from the TomTom Routing API.)', 'error'); return; }
+    const end = S.places[S.endSel];
+    if (!end) { banner('Pick an end place.', 'error'); return; }
+    const date = Preview.nextDate(DL.dateKey(Date.now())), t0 = Preview.departMs(date);
+    const jobs = JSON.parse(JSON.stringify(Preview.jobsFor(S.jobs)));
+    const stopIds = Solver.buildStops(jobs, S.places).stopIds;
+    if (!stopIds.length) { toast('No pending jobs to plan.'); return; }
+    if (stopIds.length > Solver.MAX_STOPS) { banner('Too many stops: ' + stopIds.length + ' distinct places (max ' + Solver.MAX_STOPS + '). Park some jobs first.', 'error'); return; }
+    const sp = Preview.startPlace(S.startSel, S.places);
+    if (!sp) { banner('Pick a start place.', 'error'); return; }
+    S.busy = true;
+    S.tt.planSess = TT.planSession(); S.planBanner = null;
+    if (S.tab === 'plan') render();
+    const sess = S.tt.planSess;
+    try {
+      const start = { lat: sp.lat, lng: sp.lng };
+      const places = addVisitPlaces(JSON.parse(JSON.stringify(S.places)), stopIds);
+      const input = { start, end, jobs, places, departAtISO: iso(t0), noDetour: false };
+      const lunch = LunchBreak.fresh(date); // tomorrow's break: assumed as on any morning plan (today's state never carries over)
+      const timed = (p) => LunchBreak.applyBreak(p, lunch, S.settings, t0);
+      let res, matrices, estimated = false, routed = null;
+      if (ttService() === 'matrix') {
+        banner('Asking TomTom for travel times (Matrix, 3 time slices)…', 'busy');
+        const got = await Providers.getMatricesOrEstimate(Solver.pointsFor(input), input.departAtISO, s.tomtomKey, { force: false });
+        matrices = got.matrices; estimated = !!got.estimated;
+        res = Solver.solve(Object.assign({}, input, { matrices }));
+      } else {
+        routed = await routingPlan(input, new Date(t0), false, { startPid: sp.id, timed });
+        res = routed.res; matrices = routed.matrices; estimated = !!routed.estimated;
+      }
+      if (res.error || !res.plans || !res.plans.length) throw new Error(res.error || 'No pending jobs to plan.'); // (an existing text: no new words)
+      const p0 = res.plans[0];
+      p0.model.matrices = matrices;
+      if (p0.model && Array.isArray(p0.model.stopIds)) { p0.model.coords = p0.model.coords || {}; p0.model.stopIds.forEach((pid) => { const q = places[pid] || places[baseId(pid)]; if (q && !p0.model.coords[pid]) p0.model.coords[pid] = { lat: q.lat, lng: q.lng }; }); }
+      const plan = timed(Solver.retime(p0, -1, iso(t0)));
+      const used = {};
+      plan.stops.forEach((x) => { const q = places[x.placeId] || places[baseId(x.placeId)]; if (q) used[x.placeId] = q; });
+      S.preview = Preview.make({ date, nowMs: Date.now(), plan, places: used, jobs, end: { id: end.id, name: end.name, lat: end.lat, lng: end.lng }, estimated });
+      await WPStore.set('meta', Preview.STORE_KEY, S.preview); // replaces any earlier preview
+      saveMemory();
+      if (estimated) banner(null);
+      else if (routed) { S.planBanner = { sess, live: !!routed.live, checked: !!routed.checks, text: null }; planBannerShow(); }
+      S.tab = 'route';
+      if (S.plan) await savePlan();
+    } catch (e) {
+      banner(e.message || String(e), 'error');
+    } finally {
+      S.busy = false;
+      if (S.tt.planSess === sess) S.tt.planSess = null;
+      render();
+    }
   }
 
   // ---------- plan state: persistence, live re-timing, re-solving from the cached matrices ----------
@@ -1357,6 +1432,7 @@
   // (always; these also bypass the 300 m "unmoved" rule), 'visible' | 'tick' (automatic: 5-min gap, stopped by the daily
   // guard), 'edit' (fuel added / removed: 5-min gap). A GPS-watch position never comes here. opts.prompt = may ask for permission.
   async function refreshFromLocation(opts) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     opts = opts || {};
     const P = S.plan, L = S.loc;
     if (!P || L.busy) return;
@@ -1665,6 +1741,7 @@
 
   // Undo the most recent DONE: the job actions go back to pending, the day log gets an `undo`, the summary recomputes.
   async function undoDone(stop0, i0) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     const P = S.plan, cur = curPlan();
     if (!cur) return;
     const li = lastDoneIdx(cur);
@@ -1706,6 +1783,7 @@
   // ARRIVED at the end point: a day-log event (+ a never-blocking fix), the final leg for the summary, the Day complete
   // banner. It does NOT close the day (Close day stays its own tap) and works with stops still undone / skipped.
   async function markArrivedEnd() {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     const P = S.plan;
     if (!P) return;
     const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString(), end = P.ctx.end;
@@ -1877,25 +1955,17 @@
         h('div', { class: 'sum-split', id: 'sumSplitLine' }, Reached.splitLine(sp, DL.fmtDur)),
         sp.stops.filter((x) => !(x.skipped && x.arrivalMs == null)).map((x) => tsStop(x.name, Reached.stopLine(x, sp.v, hm))), endLine) : null;
 
-      const urgentChip = h('span', { class: 'chip urgent' }, 'URGENT'), lateChip = h('span', { class: 'chip late' }, 'LATE');
-      const collected = sec('Collected', 'collect', s.collected.map((c) => line(h('span', null, c.item || '(item)', ' - ', c.place), hm(c.t))), 'Nothing collected');
-      // a delivered item collected today lists its source on the same line, with the collected time: "· from Pacific Klang 10:05"
-      const delivered = sec('Delivered', 'deliver', s.delivered.map((d) => line(h('span', null, d.item || '(item)', ' - ', d.place,
-        d.from && d.collectedAt != null ? h('span', { class: 'muted sum-src' }, ' · from ' + d.from + ' ' + hm(d.collectedAt)) : null), hm(d.t),
-        [d.urgent ? urgentChip.cloneNode(true) : null, d.late ? lateChip.cloneNode(true) : null].filter(Boolean))), 'Nothing delivered');
+      // the day as one line per item (summary.js): Delivered / Collected only / Still with me / Not accepted / Cancelled, the same text
+      // SEND TO GROUP shares (navigator.share({text}); nothing is recorded as sent). It replaces the old Collected / Delivered / Still
+      // with you / Cancelled lists (and the recap End day used to put on top).
+      const sumText = Summary.text(day, { jobs: S.jobs, places: S.places, loose: S.loose, sum: s, nowMs: Date.now() });
+      const linesCard = h('div', { class: 'card sum-sec sum-lines', id: 'sumLines' }, h('div', { class: 'sum-text', id: 'sumText' }, sumText),
+        h('button', { class: 'wa-big sum-send', id: 'sumSend', type: 'button', onclick: () => shareSummary(sumText) },
+          h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), 'SEND TO GROUP'));
       const errands = sec('Errands done', 'errand', s.errands.map((e) => line(h('span', null, e.item, ' - ', e.place), hm(e.t))), 'No errands');
       const fuelLine = s.fuel ? h('div', { class: 'card sum-sec fuel', id: 'sumFuel' }, line('Fuel: ' + s.fuel.place + ' ' + hm(s.fuel.t))) : null;
-      const withRows = s.stillWithYou.map((r) => (r.loose
-        ? line(h('span', null, r.item || '(item)', r.to ? ' → ' + r.to : '', r.from ? ' · from ' + dName(r.from) : ''), r.fromAt != null ? hm(r.fromAt) : null)
-        : line(h('span', null, r.item || '(item)', ' → ', r.to), null, r.urgent ? [urgentChip.cloneNode(true)] : null)));
-      // an item the customer did not accept ("Took back an item"): its own line under Delivered; the item is in STILL WITH YOU
-      (s.notAccepted || []).forEach((x) => delivered.append(h('div', { class: 'muted sum-notaccepted' }, 'Not accepted: ' + (x.item || '(item)') + ' (' + x.place + ')')));
       const droppedRows = (s.droppedOff || []).map((d) => h('div', { class: 'muted sum-dropped' }, 'Dropped off: ' + (d.item || '(item)') + ' ' + hm(d.t) + (d.place ? ' (' + dName(d.place) + ')' : '')));
-      const withYou = h('div', { class: 'card sum-sec inhand', id: 'sumWithYou' }, h('div', { class: 'eyebrow' }, 'Still with you'),
-        withRows.length ? withRows : h('div', { class: 'muted' }, 'Nothing in the van'), droppedRows);
-      // jobs cancelled mid-day (SKIP -> Cancel job): item and place; never carried to tomorrow
-      const cancelledSec = (s.cancelled || []).length ? h('div', { class: 'card sum-sec cancelled', id: 'sumCancelled' }, h('div', { class: 'eyebrow' }, 'Cancelled'),
-        s.cancelled.map((c) => line(h('span', { class: 'cancelled-line' }, (c.item || '(item)') + (c.place ? ' - ' + dName(c.place) : ''))))) : null;
+      const droppedCard = droppedRows.length ? h('div', { class: 'card sum-sec inhand', id: 'sumDropped' }, droppedRows) : null;
 
       const notDone = sec('Not done', 'notdone', s.notDone.map((r) => {
         const dec = () => (day.decisions[r.jobId] = day.decisions[r.jobId] || {});
@@ -1941,14 +2011,19 @@
       // replaceChildren() turns a null into the text "null": only real nodes go in
       sh.body.replaceChildren(...[
         h('div', { class: 'muted sum-sub' }, day.driverId + ' · ' + (day.closed ? 'closed ' + (day.endedAt ? DL.fmtDate(DL.dateKey(Date.parse(day.endedAt))) + ' ' + hm(Date.parse(day.endedAt)) : '') : 'open') + (ro() ? ' · read-only' : '')),
-        opts.recap ? h('div', { class: 'sum-recap', id: 'sumRecap' }, recapBlocks(s)) : null, // End day: the recap first, in the same sheet
-        tiles, timeRow, replansLine, splitCard, collected, delivered, errands, fuelLine, withYou, cancelledSec, notDone,
+        linesCard, // End day and View summary: the summary lines (+ SEND TO GROUP) first
+        tiles, timeRow, replansLine, splitCard, errands, fuelLine, droppedCard, notDone,
         h('div', { class: 'sum-actions' }, h('div', { class: 'row' }, copyBtn, csvBtn), h('div', { class: 'row' }, main, h('button', { onclick: sh.close }, 'Back')))].filter(Boolean));
     }
     draw();
     if (!ro() && !day.closed) routeNow(false);
   }
 
+  // SEND TO GROUP on the day summary: the summary lines exactly, as text (no files); he reads it in the share sheet first
+  function shareSummary(text) {
+    if (navigator.share) { navigator.share({ text }).then(() => quietTaps(), () => { /* backed out: nothing changes */ }); return; }
+    copyText(text).then((ok) => toast(ok ? 'Summary copied — paste into WhatsApp' : 'Could not copy'));
+  }
   function downloadCsv(s) {
     const a = h('a', { href: URL.createObjectURL(new Blob([DL.toCSV(s)], { type: 'text/csv;charset=utf-8' })), download: 'waypoint-' + s.date + '.csv' });
     document.body.append(a); a.click(); a.remove();
@@ -2016,14 +2091,10 @@
     if (bar) v.append(bar);
     const ttn = ttNotice();
     if (ttn) v.append(ttn);
+    if (previewShowing()) { renderPreview(v); return; } // Plan for tomorrow: disabled cards, then the closed day's card
     if (!P) { v.append(h('div', { class: 'empty card' }, 'No plan yet. Add jobs on the Plan tab and tap PLAN.')); return; }
     const closed = routeClosed();
-    if (closed) { // the day was closed and nothing has been planned since: one card, no live route
-      const when = DL.dateKey(closed.closedAtMs) === DL.dateKey(Date.now()) ? DL.fmtTime(closed.closedAtMs) : DL.fmtDate(DL.dateKey(closed.closedAtMs)) + ' ' + DL.fmtTime(closed.closedAtMs);
-      v.append(h('div', { class: 'card day-closed', id: 'dayClosedCard' }, h('div', { class: 'title' }, 'Day closed ' + when),
-        h('button', { class: 'primary', id: 'viewSummary', style: 'margin-top:10px', onclick: () => openSummary(closed.dayKey) }, 'View summary')));
-      return;
-    }
+    if (closed) { v.append(closedDayCard(closed)); return; } // the day was closed and nothing has been planned since: one card, no live route
     const rbox = reorderBox();
     if (rbox) v.append(rbox);
     if (orderChecked) v.append(h('div', { class: 'order-checked', id: 'reorderChecked', role: 'status' }, 'Order checked. Kept as it is.'));
@@ -2135,6 +2206,66 @@
     }
   }
 
+  function closedDayCard(closed) { // "Day closed HH:MM" + View summary
+    const when = DL.dateKey(closed.closedAtMs) === DL.dateKey(Date.now()) ? DL.fmtTime(closed.closedAtMs) : DL.fmtDate(DL.dateKey(closed.closedAtMs)) + ' ' + DL.fmtTime(closed.closedAtMs);
+    return h('div', { class: 'card day-closed', id: 'dayClosedCard' }, h('div', { class: 'title' }, 'Day closed ' + when),
+      h('button', { class: 'primary', id: 'viewSummary', style: 'margin-top:10px', onclick: () => openSummary(closed.dayKey) }, 'View summary'));
+  }
+  // Plan for tomorrow on the Route tab: the pinned strip with the preview's figures, directly under it "Plan for tomorrow · Tue 1 Dec ·
+  // leaving 09:00", the stop cards in plan order (data-i = plan index), the end-point card, then the closed day's card. Every control
+  // on them is disabled and has no handler (WAZE, MSG, REACHED, SKIP, ▲ / ▼, ARRIVED); nothing is watched, reached or kept awake.
+  function renderPreview(v) {
+    const pv = S.preview, plan = pv.plan;
+    const hd = document.querySelector('.topbar');
+    if (hd) document.documentElement.style.setProperty('--topbar-h', Math.round(hd.getBoundingClientRect().height) + 'px');
+    v.prepend(h('div', { class: 'route-strip', id: 'routeStrip' }, Preview.stripText(plan, pv.departMs, Solver.formatDuration, fmt)),
+      h('div', { class: 'preview-line', id: 'previewLine' }, Preview.lineText(pv.date)));
+    const tl = h('div', { class: 'timeline', id: 'previewStops' });
+    (plan.stops || []).forEach((stop, i) => { const c = previewCard(stop, i, pv); c.dataset.i = String(i); tl.append(c); });
+    v.append(tl, previewEndCard(pv));
+    const closed = routeClosed();
+    if (closed) v.append(closedDayCard(closed));
+  }
+  const offBtn = (cls, label, extra) => h('button', Object.assign({ class: cls, type: 'button', disabled: true }, extra || {}), label);
+  function previewNav() {
+    const nav = S.settings.nav || 'waze', btns = [];
+    if (nav === 'waze' || nav === 'both') btns.push(offBtn('small nav-btn', 'WAZE'));
+    if (nav === 'google' || nav === 'both') btns.push(offBtn('small nav-btn', 'MAPS'));
+    return btns;
+  }
+  function previewCard(stop, i, pv) { // the stop card's own layout (same lines), every control disabled
+    const place = pv.places[stop.placeId] || S.places[baseId(stop.placeId)] || { name: '' };
+    const jobOf = (id) => (pv.jobs || []).find((x) => x.id === id) || S.jobs.find((x) => x.id === id);
+    const customerOf = (a) => { const j = jobOf(a.jobId), pid = j && j.deliveryPlaceId; return pid ? ((pv.places[pid] || S.places[pid] || {}).name || '(unknown)') : '(no delivery)'; };
+    const ofKind = (k) => (stop.actions || []).filter((a) => a.kind === k);
+    const line = (cls, t) => h('div', { class: 'act ' + cls }, t);
+    const lines = [].concat(
+      ofKind('pickup').map((a) => line('collect', (a.item || 'items') + ' → ' + dName(customerOf(a)))),
+      ofKind('deliver').map((a) => line('deliver', a.item || ((jobOf(a.jobId) || {}).inHandItem) || '—')),
+      ofKind('errand').map((a) => line('errand', a.item || 'Errand')));
+    const contactName = String(((S.places[baseId(stop.placeId)] || place || {}).contactName) || '').trim();
+    if (contactName && lines.length) { const l0 = lines[0]; lines[0] = h('div', { class: l0.className + ' has-contact' }, h('span', { class: 'act-t' }, l0.textContent), h('span', { class: 'muted contact-tail' }, ' · ' + contactName)); }
+    const pills = [];
+    if (stop.detour) pills.push(h('span', { class: 'pill detour' }, 'DETOUR'));
+    if (stop.closedWarning) pills.push(h('span', { class: 'pill closed' }, 'CLOSED'));
+    if (stop.late) pills.push(h('span', { class: 'pill closed' }, 'LATE'));
+    if (stop.first) pills.push(h('span', { class: 'pill first' }, 'FIRST'));
+    const head = h('div', { class: 'stop-head' }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'nm' }, dName(place.name)), pills,
+      h('span', { class: 'times' }, fmt(stop.arriveAt)),
+      h('span', { class: 'move-btns' }, offBtn('move-btn', '▲', { 'data-move': 'up', 'aria-label': 'Move up' }), offBtn('move-btn', '▼', { 'data-move': 'down', 'aria-label': 'Move down' })));
+    const btns = previewNav();
+    if (ofKind('deliver').length && (S.places[baseId(stop.placeId)] || place).type !== 'supplier') btns.push(offBtn('small', 'MSG'));
+    btns.push(offBtn('small ok', 'REACHED', { 'data-act': 'reached' }), offBtn('small', 'SKIP'));
+    return h('div', { class: 'card stop preview' }, head, lines.length ? h('div', { class: 'stop-acts' }, lines) : null, h('div', { class: 'stop-btns' }, btns));
+  }
+  function previewEndCard(pv) {
+    const end = pv.end || {};
+    return h('div', { class: 'card stop endcard preview', id: 'endCard' },
+      h('div', { class: 'stop-head' }, h('span', { class: 'nm' }, dName(end.name || 'End')), h('span', { class: 'times', id: 'endCardTime' }, fmt(pv.plan.endArrival))),
+      h('div', { class: 'muted end-label' }, 'End of route'),
+      h('div', { class: 'stop-btns' }, previewNav().concat([offBtn('small ok', 'ARRIVED', { id: 'arrivedBtn' })])));
+  }
+
   function altCard(P) { // the "Avoid lunch" alternative, next to the current plan
     const A = P.alt, dismiss = () => { P.alt = null; render(); };
     if (!A.ok) {
@@ -2187,6 +2318,7 @@
     } catch (e) { /* never block the navigation link */ }
   }
   function navTap(stop0, i0) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     try {
       const ls = liveStop(stop0, i0);
@@ -2200,6 +2332,7 @@
     } catch (e) { /* never block the navigation link */ }
   }
   function navTapEnd() {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     try {
       const cur = curPlan(), day = dayFor(Date.now(), false);
       if (!cur || (day && DL.arrivedEnd(day))) return; // after ARRIVED: ignored
@@ -2330,6 +2463,7 @@
   const MANUAL_ORDER_TEXT = 'Manual order — tap PLAN to let the app reorder';
   const manualOrderNote = () => (S.plan && S.plan.manualOrder ? h('div', { class: 'muted manual-order', id: 'manualOrderNote', role: 'status' }, MANUAL_ORDER_TEXT) : null);
   async function moveTap(stop0, i0, dir) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     const P = S.plan, cur = curPlan();
     const ls = liveStop(stop0, i0);
@@ -2422,11 +2556,13 @@
     return true;
   }
   async function markReached(stop0, i0) { // REACHED: nothing but the stamp, the re-time and the repaint (no message, no day-log entry)
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     const ls = liveStop(stop0, i0);
     if (!ls || !reachStop(ls.stop, 'tap')) return;
     await afterReachChange();
   }
   async function undoReachedTap(stop0, i0) { // back to REACHED; no auto-Reached here until he has been more than the distance away (or taps REACHED)
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     const ls = liveStop(stop0, i0);
     if (!ls || ls.stop.status || !Reached.isReached(ls.stop)) return;
     Object.assign(ls.stop, Reached.undoReached(ls.stop));
@@ -2435,6 +2571,7 @@
   }
   // The one primary button: REACHED first, then DONE. For 500 ms after the stop became reached it ignores taps.
   function primaryTap(stop0, i0) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     const ls = liveStop(stop0, i0);
     if (!ls) return;
@@ -2452,6 +2589,7 @@
   }
   // Auto-reach (setting on, app open): called with every fresh GPS fix. Reached.autoReachTarget holds the rules.
   function autoReachCheck(fix) {
+    if (previewShowing()) return false; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     try {
       const P = S.plan, plan = curPlan();
       if (!P || !plan || !fix || !fix.ok) return false;
@@ -2493,6 +2631,7 @@
   // lock whenever the page is hidden: it is asked again on visible, after PLAN, and kept in step on every render (End day releases).
   function lockWanted() {
     if (!S.settings || S.settings.keepScreenOn === false || !S.plan || !curPlan()) return false;
+    if (previewShowing()) return false; // no wake lock while Plan for tomorrow is showing
     const k = planDayKey();
     if (k !== DL.dateKey(Date.now())) return false;
     const d = S.days[k];
@@ -2502,6 +2641,7 @@
   const wakeText = () => (S.settings.keepScreenOn === false ? '' : WakeKeep.STATUS_TEXT[wake.state()] || '');
   function paintWake() { const el = document.getElementById('wakeState'); if (el) el.textContent = wakeText(); }
   function watchWanted() {
+    if (previewShowing()) return false; // no GPS watch while Plan for tomorrow is showing
     const day = S.plan ? S.days[planDayKey()] : null;
     return Reached.shouldWatch({ visible: document.visibilityState === 'visible', hasPendingStop: hasPendingStop(curPlan()), dayClosed: !!(day && day.closed) });
   }
@@ -2643,6 +2783,7 @@
   // opts.proof: the saved proof of delivery (the proof sheet's Save & done / No photo). A proof stop is never completed without one:
   // without it the tap opens the proof sheet instead.
   async function markDone(stop0, i0, opts) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     const P = S.plan;
     const ls = liveStop(stop0, i0);
     if (!ls) return;
@@ -2731,7 +2872,10 @@
     closeSendSheet();
     const n = (m.photoIds || []).length, two = !!S.settings.proofCaptionFirst;
     const rest = Proof.restDue(n, two, m.sendStep === 1 ? 1 : 0, m.sentAt);
-    const sh = openSheet(rest ? 'Step 2 of 2 - send the DO photos' : (m.placeName || 'Send to group'), () => { if (PF.sendSheet && PF.sendSheet.sh === sh) PF.sendSheet = null; }, { stay: true });
+    const sh = openSheet(rest ? 'Step 2 of 2 - send the DO photos' : (m.placeName || 'Send to group'), () => {
+      if (PF.sendSheet && PF.sendSheet.sh === sh) PF.sendSheet = null;
+      if (rest) clearStep2(m); // the Step 2 sheet closed: its "Send the rest" notification goes
+    }, { stay: true });
     sh.sheet.id = 'sendSheet'; sh.sheet.classList.add('send-sheet'); sh.sheet.dataset.step = rest ? '2' : '1';
     PF.sendSheet = { sh, id };
     const go = h('button', { class: 'wa-big', id: 'sendSheetGo', type: 'button', onclick: () => sendTap(id) },
@@ -2790,11 +2934,19 @@
       const part = files.slice(st.from, st.to);
       const data = part.length ? (st.text ? { files: part, text } : { files: part }) : { text };
       if (!navigator.share || (navigator.canShare && !navigator.canShare(data)) || (part.length && !navigator.canShare)) { banner('This browser cannot share photos', 'info'); return; }
+      // a two-step send (item AND DO photos, 2 steps on, step 1 now): the "Send the rest" notification (notify.js) is posted just
+      // before step 1's share when notifications are allowed; still undecided: the app's own line first (OK asks the phone)
+      const nf = files.length >= 2 && Notify.isTwoStep(m, two) ? Notify.flow(Notify.state()) : 'none';
+      if (nf === 'post') postStep2(m);
+      if (nf === 'line') { askNotify(m, () => share(data, files)); return; }
+      share(data, files);
+    };
+    const share = (data, files) => {
       navigator.share(data).then(async () => {
         const nx = Proof.afterShare(files.length, two, step, true);
         const p = (await Proof.getProof(id).catch(() => null)) || m;
         p.sendStep = nx.step; m.sendStep = nx.step;
-        if (nx.sent) { p.sentAt = new Date().toISOString(); m.sentAt = p.sentAt; PF.files.delete(id); }
+        if (nx.sent) { p.sentAt = new Date().toISOString(); m.sentAt = p.sentAt; PF.files.delete(id); clearStep2(m); } // the rest went: its notification goes
         else { PF.files.set(id, files); delete p.laterAt; delete m.laterAt; } // tap 2 shares from memory, inside the tap; step 1 again: the sheet comes back
         await Proof.putProof(p).catch(() => {});
         quietTaps();
@@ -2806,6 +2958,52 @@
     };
     if (cached || !(m.photoIds || []).length) { go(cached || []); return; } // inside the tap: share() runs before any await
     proofFiles(m).then(go).catch(() => banner('Could not read the photos on this phone', 'error'));
+  }
+  // ---------- "Send the rest" notification (notify.js) ----------
+  // Posted just before step 1 of a two-step send (notifications allowed): a tap on it brings the app back with the Step 2 of 2 sheet
+  // for that stop (sw.js: focus + {type: 'open-step2', stopId}, or a new window at #step2=<stopId>). Closed when SEND THE REST
+  // completes, when the Step 2 sheet closes, and on load for a stop whose rest is already sent.
+  const postStep2 = (m) => Notify.post(Notify.registration(), { stopId: m.stopKey, body: m.placeName || '' });
+  const clearStep2 = (m) => { if (m && m.stopKey != null) Notify.clearStep2(Notify.registration(), m.stopKey).catch(() => {}); };
+  // the proof of that stop whose rest is still unsent (step 1 went), else null
+  function restPending(stopId) {
+    const two = !!S.settings.proofCaptionFirst;
+    return [...PF.meta.values()].filter((p) => p.stopKey === stopId && p.state === 'done' && !p.sentAt && Proof.restDue((p.photoIds || []).length, two, p.sendStep === 1 ? 1 : 0))
+      .sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)))[0] || null;
+  }
+  function openStep2(stopId) { // the notification's tap (message or #step2=): the existing Step 2 of 2 sheet, only while that rest is unsent
+    const p = restPending(stopId);
+    if (!p) return false;
+    if (PF.sendSheet && PF.sendSheet.id === p.id) return true;
+    if (S.tab !== 'route') { S.tab = 'route'; render(); }
+    openSendSheet(p.id);
+    return true;
+  }
+  // notifications still undecided: the app's own line in the banner with the existing OK. OK asks the phone (from that tap), then the
+  // share goes on whatever the answer (granted: the notification first). A tap outside the banner closes it and the share goes on
+  // without one; the line comes back on the next two-step send while the answer is still undecided.
+  function askNotify(m, cont) {
+    let settled = false;
+    const off = () => document.removeEventListener('click', outside, true);
+    const shown = () => { const b = document.getElementById('banner'); return !!(b && !b.hidden && b.firstChild && b.firstChild.textContent === Notify.LINE); };
+    function outside(e) {
+      const b = document.getElementById('banner');
+      if (b && b.contains(e.target)) return;
+      off();
+      if (settled || !shown()) { settled = true; return; } // the line was replaced meanwhile: nothing goes by itself
+      settled = true;
+      banner(null);
+      cont();
+    }
+    banner(Notify.LINE, 'info', null, { onOk: () => {
+      off();
+      if (settled) return;
+      settled = true;
+      let asked;
+      try { asked = Promise.resolve(window.Notification.requestPermission()); } catch (e) { asked = Promise.resolve('default'); }
+      asked.catch(() => 'default').then((ans) => { if (ans === 'granted') postStep2(m); cont(); });
+    } });
+    setTimeout(() => { if (!settled) document.addEventListener('click', outside, true); }, 0);
   }
   // the fix for a photo: the last GPS fix when it is at most 2 minutes old at capture, else null ("GPS not available")
   function proofFix(at) {
@@ -2823,6 +3021,7 @@
     return all.filter((p) => p.state === 'draft' && p.stopKey === stopKey && p.dayKey === proofDayKey()).sort((a, b) => (b.photoIds || []).length - (a.photoIds || []).length)[0] || null;
   }
   async function openProofSheet(stop0, i0, draft0) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     const ls = liveStop(stop0, i0);
     if (!ls || PF.sheet) return;
@@ -3156,6 +3355,7 @@
     return 'Errand: ' + (a.item || 'Errand');
   }
   function openSkipSheet(stop0, i0) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     const ls = liveStop(stop0, i0);
     if (!ls) return;
@@ -3183,6 +3383,7 @@
     draw(false);
   }
   async function cancelOnRoute(ids) {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     const P = S.plan, cur = curPlan();
     if (!P || !cur || !ids.length) return;
     const now = Date.now(), nowIso = iso(now);
@@ -3216,6 +3417,7 @@
 
   // A stop becomes skipped ONLY by this explicit tap (nothing else - DONE order, timing, replan - ever sets it).
   async function skipStop(stop0, i0) { // actions stay pending; skipped stops leave the re-time chain and the header counts
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     const P = S.plan;
     const ls = liveStop(stop0, i0);
@@ -3245,6 +3447,7 @@
     render();
   }
   async function undoSkip(stop0, i0) { // puts the stop back in the chain and re-times
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     const P = S.plan, cur = curPlan();
     const stop = cur && cur.stops[i0] && cur.stops[i0].placeId === stop0.placeId ? cur.stops[i0] : null;
@@ -3561,6 +3764,7 @@
   }
 
   async function fuelTap() {
+    if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     if (fuelBusy) return;
     const P = S.plan, plan0 = curPlan();
     banner(null);
@@ -4083,7 +4287,11 @@
       location.reload();
     }
     sw.addEventListener('controllerchange', () => { if (hadController) reloadOnce(); });
+    // a tap on the "Send the rest" notification with the app open: sw.js focuses it and names the stop
+    sw.addEventListener('message', (e) => { if (e.data && e.data.type === Notify.MSG_TYPE) openStep2(e.data.stopId); });
     sw.register('sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => {
+      Notify.setRegistration(reg);
+      proofsLoaded.then(() => Notify.clearSent(reg, (stopId) => !restPending(stopId))).catch(() => {}); // on load: a rest already sent -> its notification goes
       const check = () => reg.update().catch(() => {});
       check(); // every launch
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
@@ -4099,6 +4307,10 @@
   }
   setInterval(minuteTick, 60000);
 
+  let proofsLoaded = Promise.resolve();
+  // the app opened from the "Send the rest" notification: <scope>#step2=<stopId>; read once, then the hash is cleared
+  const step2Hash = Notify.fromHash(location.hash);
+  if (step2Hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ } }
   load().then(() => {
     if (S.plan) lunchTick();
     if (S.plan && retimeNow()) savePlan(); // restored plan: re-time from the last done stop (or start) at the current time
@@ -4106,10 +4318,11 @@
     render();
     if (S.tab === 'route' && S.plan) refreshFromLocation({ trigger: 'visible' }); // launch = the page becoming visible
     watchLocationPermission();
+    proofsLoaded = proofsOnLoad(); // SEND buttons, a draft proof's sheet, retention (once per load); never blocks
     setupServiceWorker();
-    proofsOnLoad(); // SEND buttons, a draft proof's sheet, retention (once per load); never blocks
+    proofsLoaded.then(() => { if (step2Hash) openStep2(step2Hash); }).catch(() => {}); // opened from the notification (#step2=<stopId>)
     scheduleScanModel(); // the scanner's page finder: one download per phone, 5 s after load, when idle and online
   }).catch((e) => banner('Startup failed: ' + e.message, 'error'));
 
-  window.WaypointDebug = { S, doPlan, render, minuteTick, wake, banner, planBannerShow };
+  window.WaypointDebug = { S, doPlan, render, minuteTick, wake, banner, planBannerShow, markDone, markReached, skipStop, previewShowing, watchWanted, lockWanted };
 })();

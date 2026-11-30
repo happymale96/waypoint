@@ -738,9 +738,10 @@ async function main() {
     check(/Signed DO - Beta Customer/.test(rc.wy) && rc.btns.join('|') === 'Close|Day summary', 'Part 11: ... and what is still with him (the Signed DO); Close / Day summary', rc);
     await click('#recapClose');
     await click('#routeEndDay');
-    await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap")', 'End day: the summary in one tap');
-    const er = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumRecap"), kids = [...s.querySelector("div").children]; return { recap: !document.getElementById("dayRecap"), top: kids.indexOf(r) <= 1, wy: (r.querySelector("#recapWithYou") || {}).textContent || "", del: (r.querySelector("#recapDelivered") || {}).textContent || "" }; })()');
-    check(er.recap && er.top && /Signed DO - Beta Customer/.test(er.wy) && /Delivered \(2\)/.test(er.del), 'block 30 Part 7: End day is one tap - the summary opens with the recap (done today, still with you) at its top; Close day in it', er);
+    await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'End day: the summary in one tap');
+    const er = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumLines"), kids = [...s.querySelector("div").children]; return { recap: !document.getElementById("dayRecap"), top: kids.indexOf(r) <= 1, txt: (document.getElementById("sumText") || {}).textContent || "" }; })()');
+    const erBlk = (h) => er.txt.split('\n\n').find((b) => b.split('\n')[0] === h) || '';
+    check(er.recap && er.top && /\n• Signed DO: Beta Customer$/.test(erBlk('Still with me')) && erBlk('Delivered').split('\n').length === 3, 'block 30 Part 7: End day is one tap - the summary opens with its lines (done today, still with you) at its top; Close day in it', er);
     check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'no page exceptions (2nd world)', page.logs);
   } catch (e) {
     fails++;

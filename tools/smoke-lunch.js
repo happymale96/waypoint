@@ -259,7 +259,7 @@ async function main() {
     await advanceMin(20);
     if ((await ev('(() => { const b = ' + first + '; b.click(); return b.textContent; })()')) === '📷 PROOF') await viaProof();
     await waitFor('WaypointDebug.S.plan.result.plans[0].stops[0].status === "done"', 'stop 1 done');
-    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumRecap") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
+    await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, the recap at its top');
     await waitFor('document.querySelector("#sumSplitLine")', 'the summary split line');
     const sl = await text('#sumSplitLine');
     check(/^Driving .+ · On site .+ · Between stops .+ · Lunch 40 min( \(part estimated\))?$/.test(sl), 'End day summary: "… · Lunch 40 min"', sl);
