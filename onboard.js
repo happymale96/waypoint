@@ -9,7 +9,9 @@
  *
  * LOOSE ITEM (persisted in collection "loose", one doc per item; in Export / Import as `looseItems`):
  *   {id, item, notes, collectedFrom, collectedAt (ISO), sourceJobId, status: 'with-me' | 'dropped' | 'converted',
- *    droppedAt?, droppedPlace?, convertedJobId?, convertedAt?}
+ *    droppedAt?, droppedPlace?, convertedJobId?, convertedAt?, signedDo?, proofId?, takenBack?: {jobId, place, at}}
+ *   takenBack = "Took back an item" (id takeback_<jobId>_<pickup index | 'inhand'>): the customer did not accept it at a delivery
+ *   marked done; Undo of that DONE removes it.
  *   Created when a collect-only job is marked DONE (id loose_<jobId>; undo of that DONE removes it). Not cleared by End day.
  *   "Dropped off" -> dropped; "Deliver to…" -> converted (the new in-hand job carries looseId and tracks the item from then on;
  *   if that job is deleted or dropped at End day the item is with the driver again).
@@ -162,10 +164,76 @@
     });
     loose.forEach((x) => {
       if (!looseHeldAt(x, jobs, now)) return;
-      out.push({ key: 'loose:' + x.id, kind: 'loose', jobId: null, looseId: x.id, item: x.item || '', notes: x.notes || '', from: x.collectedFrom || '', fromAt: x.collectedAt || null, to: '', urgent: false });
+      const row = { key: 'loose:' + x.id, kind: 'loose', jobId: null, looseId: x.id, item: x.item || '', notes: x.notes || '', from: x.collectedFrom || '', fromAt: x.collectedAt || null, to: '', urgent: false };
+      if (x.signedDo) row.signedDo = true;
+      if (x.takenBack) row.takenBack = Object.assign({}, x.takenBack);
+      out.push(row);
     });
     return out.map((r, i) => ({ r, i })).sort((a, b) => ((toMs(a.r.fromAt) == null ? Infinity : toMs(a.r.fromAt)) - (toMs(b.r.fromAt) == null ? Infinity : toMs(b.r.fromAt))) || a.i - b.i).map((x) => x.r);
   }
+
+  // ---------- "With you" in groups ----------
+  // groupBoard(onBoard items, ctx) -> [{title, items}] (non-empty groups only, in GROUPS order; inside a group the onBoard order).
+  // ctx = {mode, plan, jobs}: mode 'closed' = today's day closed (End day, nothing planned since); 'plan' = today has a plan (the day
+  // runs); 'none' = no plan yet today. A loose item: Signed DOs (signedDo) or Just with me. A job / in-hand item: closed -> For
+  // tomorrow; plan -> Deliver today while its delivery stop is on the plan with no status, else (skipped, not on the plan) For
+  // tomorrow; none -> Deliver today when its job is pending, For tomorrow when parked.
+  const GROUPS = ['Deliver today', 'For tomorrow', 'Just with me', 'Signed DOs'];
+  function groupOf(it, ctx) {
+    if (it.kind === 'loose') return it.signedDo ? GROUPS[3] : GROUPS[2];
+    const c = ctx || {};
+    if (c.mode === 'closed') return GROUPS[1];
+    if (c.mode === 'plan') {
+      const stop = ((c.plan && c.plan.stops) || []).find((s) => s && !s.fuel && (s.actions || []).some((a) => a.jobId === it.jobId && a.kind === 'deliver'));
+      return stop && !stop.status ? GROUPS[0] : GROUPS[1];
+    }
+    const j = findJob(c.jobs, it.jobId);
+    return j && j.status === 'parked' ? GROUPS[1] : GROUPS[0];
+  }
+  function groupBoard(items, ctx) {
+    const by = {};
+    (items || []).forEach((it) => { const g = groupOf(it, ctx); (by[g] = by[g] || []).push(it); });
+    return GROUPS.filter((g) => by[g]).map((g) => ({ title: g, items: by[g] }));
+  }
+
+  // ---------- "Took back an item" (the customer did not accept an item at a delivery marked DONE) ----------
+  // Candidates: every item of a collect -> deliver job (one per pickup, idx = pickup index) or an in-hand job (idx 'inhand') whose
+  // delivery was marked done on today's open day (ctx.day, not closed; ctx.dateKey(ms) = its local date) and not taken back yet.
+  // Errands and collect-only jobs give none. Newest delivery first. -> [{id, jobId, idx, item, notes, from, place, placeId, at (ISO)}]
+  const takeBackId = (jobId, idx) => 'takeback_' + jobId + '_' + idx;
+  function takeBackCandidates(state, ctx) {
+    const day = ctx && ctx.day;
+    if (!day || day.closed) return [];
+    const nameOf = (ctx && ctx.nameOf) || ((id) => id);
+    const dk = (ctx && ctx.dateKey) || ((ms) => isoOf(ms).slice(0, 10));
+    const taken = new Set(((state && state.loose) || []).filter((x) => x && x.takenBack).map((x) => x.id));
+    const out = [];
+    ((state && state.jobs) || []).forEach((j) => {
+      if (!j || j.errandPlaceId || !j.deliveryPlaceId || j.status !== 'done' || !j.doneAt) return;
+      const t = toMs(j.doneAt);
+      if (t == null || isNaN(t) || dk(t) !== day.date) return;
+      const base = { jobId: j.id, notes: j.notes || '', place: nameOf(j.deliveryPlaceId), placeId: j.deliveryPlaceId, at: isoOf(t) };
+      const pk = j.pickups || [];
+      const add = (idx, item, from, colAt) => { const id = takeBackId(j.id, idx); if (!taken.has(id)) out.push(Object.assign({ id, idx, item: item || '', from: from || '' }, base, { colMs: toMs(colAt) })); };
+      if (!pk.length) add('inhand', j.inHandItem || '', '', null);
+      else pk.forEach((p, i) => add(i, p.item || '', nameOf(p.placeId), p.doneAt));
+    });
+    // equal DONE times (one stop, several jobs): oldest collection first (as the With you list), then the jobs' order
+    const col = (c) => (c.colMs == null || isNaN(c.colMs) ? Infinity : c.colMs);
+    return out.map((c, i) => ({ c, i })).sort((a, b) => (toMs(b.c.at) - toMs(a.c.at)) || (col(a.c) === col(b.c) ? 0 : col(a.c) < col(b.c) ? -1 : 1) || a.i - b.i)
+      .map((x) => { const c = Object.assign({}, x.c); delete c.colMs; return c; });
+  }
+  // Apply one: a loose item with the driver again (additive fields only: takenBack). The stop, the plan, the proof are not touched.
+  function takeBack(list, cand, atMs) {
+    if (!cand || (list || []).some((x) => x.id === cand.id)) return list || [];
+    return (list || []).concat([{ id: cand.id, item: cand.item || '', notes: cand.notes || '', collectedFrom: cand.from || '', collectedAt: isoOf(atMs != null ? atMs : Date.now()),
+      status: 'with-me', takenBack: { jobId: cand.jobId, place: cand.place, at: cand.at } }]);
+  }
+  const undoTakeBack = (list, id) => (list || []).filter((x) => !(x.id === id && x.takenBack));
+  // Undo of a delivery's DONE: its take-back items go (the job tracks the item again)
+  const removeTakeBacks = (list, jobIds) => { const ids = new Set(jobIds || []); return (list || []).filter((x) => !(x.takenBack && ids.has(x.takenBack.jobId))); };
+  // the second line of a taken-back item in With you: "not accepted at Carrier International · today 16:43"
+  const takenBackLine = (tb, nowMs) => 'not accepted at ' + (tb.place || '') + (tb.at ? ' · ' + whenLabel(tb.at, nowMs) : '');
 
   const barLabel = (n) => 'With you: ' + n + (n === 1 ? ' item' : ' items');
   function whenLabel(v, nowMs) { // "today 14:05" / "yesterday 14:05" / "22 Nov 14:05"
@@ -299,6 +367,14 @@
     });
     return out;
   }
+  // The skip notice (Route #skipPrompt): OK acknowledges every stop skipped at that moment, by the stop's key (placeId: the identity
+  // PLAN keeps a skipped stop by); the notice shows only while some skipped non-fuel stop is not acknowledged. Undo skip takes the
+  // stop out of the set, so skipping it again shows the notice again. ack = [placeId] (kept on the plan, ctx.skipAck).
+  const skippedIds = (plan) => ((plan && plan.stops) || []).filter((s) => s && s.status === 'skipped' && !s.fuel).map((s) => s.placeId);
+  const skipNoticeDue = (plan, ack) => skippedIds(plan).some((id) => (ack || []).indexOf(id) < 0);
+  const ackSkips = (plan, ack) => uniq((ack || []).concat(skippedIds(plan)));
+  const unackSkip = (ack, placeId) => (ack || []).filter((id) => id !== placeId);
+
   // Cancel jobs on today's route: every pending stop loses those jobs' lines (pickups, delivery, errand); a pending stop left with
   // nothing is removed; done / skipped stops stay as they were. Returns a new plan (order follows the stops); the input is untouched.
   function cancelFromPlan(plan, jobIds) {
@@ -412,7 +488,8 @@
   return {
     STATUS, DROP_RADIUS_M, NO_PLACE, isCollectOnly, looseFromJob, addForJob, removeForJob, looseForCancel, addForCancel, dropOff, undoDrop, setDropPlace, convert, looseHeldAt,
     signedDoId, addSignedDo, removeSignedDo,
-    onBoard, barLabel, whenLabel, distanceM, nearestPlace, summaryExtra, backfillKeys, backfill, runBackfillOnce, exportLoose, importLoose,
+    onBoard, barLabel, whenLabel, GROUPS, groupOf, groupBoard, takeBackId, takeBackCandidates, takeBack, undoTakeBack, removeTakeBacks, takenBackLine, distanceM, nearestPlace, summaryExtra, backfillKeys, backfill, runBackfillOnce, exportLoose, importLoose,
+    skipNoticeDue, ackSkips, unackSkip,
     isDayRunning, jobsForPlan, closedRouteCard, cancelFromPlan, jobsOnCard, cancelInfo, cancelJobs, undoCancel, doneSplit, cancelOnDelete,
   };
 });

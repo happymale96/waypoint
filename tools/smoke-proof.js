@@ -532,7 +532,7 @@ async function main() {
     console.log('7. CSV columns, Settings line, Export');
     const csv = await ev('(() => { const S = WaypointDebug.S, d = S.days[Object.keys(S.days).sort().pop()]; return DayLog.toCSV(DayLog.summarise(d, S.jobs, S.places)).trim().split("\\r\\n"); })()');
     check(csv[0].endsWith(',late,receiver,proof'), 'CSV header ends with receiver, proof', csv[0]);
-    check(csv.some((l) => /,delivery,Gasket,.*,Encik Ali,"1 item, 0 DO photos"$/.test(l)) && csv.some((l) => /,in-hand,Fuse,.*,,no photo: Left at guard house$/.test(l)) && csv.some((l) => /,errand,.*,,$/.test(l)), 'CSV rows: "1 item, 0 DO photos" + receiver, "no photo: <reason>", empty for the errand', csv);
+    check(csv.some((l) => /,delivery,Gasket,.*,Encik Ali,"1 item photo, 0 DO photos"$/.test(l)) && csv.some((l) => /,in-hand,Fuse,.*,,no photo: Left at guard house$/.test(l)) && csv.some((l) => /,errand,.*,,$/.test(l)), 'CSV rows: "1 item photo, 0 DO photos" + receiver, "no photo: <reason>", empty for the errand', csv);
     await click('#tabs button[data-tab="settings"]');
     await waitFor('/deliveries/.test((document.getElementById("proofLine") || {}).textContent || "")', 'the Settings line');
     const line = await ev('document.getElementById("proofLine").textContent');

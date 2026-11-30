@@ -256,6 +256,16 @@
     });
     return out;
   }
+  // "Took back an item" (the customer did not accept it at a delivery marked done): one event per item, {t, jobId, item, place}
+  // (+ looseId, the take-back item it made). Its Undo, and the Undo of that delivery's DONE, remove the event itself.
+  function recordTakeBack(day, info) {
+    const e = { t: info.nowIso, type: 'takeback', jobId: info.jobId, stopId: null, lat: null, lng: null, accuracy: null, item: info.item || '', place: info.place || '', looseId: info.looseId || null };
+    day.events.push(e);
+    return e;
+  }
+  function removeTakeBack(day, looseId) { day.events = (day.events || []).filter((e) => !(e.type === 'takeback' && e.looseId === looseId)); }
+  function removeTakeBacksOf(day, jobIds) { const ids = new Set(jobIds || []); day.events = (day.events || []).filter((e) => !(e.type === 'takeback' && ids.has(e.jobId))); }
+  const takeBacksOf = (day) => (day.events || []).filter((e) => e.type === 'takeback').map((e) => ({ jobId: e.jobId, item: e.item || '', place: e.place || '', t: ms(e.t), looseId: e.looseId || null }));
   function recordUndoDropoff(day, info) {
     const e = { t: info.nowIso, type: 'undo', of: 'dropoff', jobId: null, stopId: null, lat: null, lng: null, accuracy: null, looseId: info.looseId };
     day.events.push(e);
@@ -274,13 +284,15 @@
     return info.actions.map((a) => appendEvent(day, Object.assign({ t: info.nowIso, type: 'done', jobId: a.jobId || null, stopId: info.stopId, kind: a.kind, item: a.item || '' },
       a.kind === 'pickup' ? { collectedAt: info.nowIso } : {}, proofOf(a), reachedFields(info))));
   }
-  // the CSV "proof" cell: "<a> item, <b> DO photos" / "no photo: <reason>" ('' without a proof). A summary from before the two
-  // photo kinds ({photos} only) counts every photo as item. Same text as Proof.csvCell.
+  // the CSV "proof" cell: "<a> item photo(s), <b> DO photo(s)" (singular "photo" exactly when the number is 1: "1 item photo,
+  // 2 DO photos") / "no photo: <reason>" ('' without a proof). A summary from before the two photo kinds ({photos} only) counts
+  // every photo as item.
+  const photosText = (n, kind) => n + ' ' + kind + (n === 1 ? ' photo' : ' photos');
   function proofCell(p) {
     if (!p) return '';
     if (p.photos > 0) {
       const dos = p.doPhotos > 0 ? p.doPhotos : 0;
-      return (p.itemPhotos != null ? p.itemPhotos : p.photos - dos) + ' item, ' + dos + ' DO photos';
+      return photosText(p.itemPhotos != null ? p.itemPhotos : p.photos - dos, 'item') + ', ' + photosText(dos, 'DO');
     }
     return 'no photo: ' + String(p.noPhotoReason || '').trim();
   }
@@ -476,7 +488,18 @@
         proof: dl.length && dl[dl.length - 1].proof ? dl[dl.length - 1].proof : null, // the last active delivery's proof summary
       };
     };
-    const rows = ids.map(rowOf);
+    // "Took back an item": a delivered job whose every item came back is not delivered (takenBack 'all'); some of them -> 'some'.
+    // The row stays complete (done time, receiver, proof kept; never carried); the item is a loose item (STILL WITH YOU).
+    const tbs = takeBacksOf(day);
+    const rows = ids.map(rowOf).map((r) => {
+      if (!r.complete || (r.type !== 'delivery' && r.type !== 'in-hand')) return r;
+      const mine = tbs.filter((x) => x.jobId === r.jobId);
+      if (!mine.length) return r;
+      const sn = day.jobsSnap[r.jobId] || (jobMap[r.jobId] ? snapJob(jobMap[r.jobId]) : null);
+      const total = Math.max(1, sn && sn.pickups ? sn.pickups.length : 0);
+      const n = new Set(mine.map((x) => x.looseId || x.item)).size;
+      return Object.assign(r, { takenBack: n >= total ? 'all' : 'some' });
+    });
     // the cancelled jobs as rows too (the CSV lists them with status "cancelled"; they are never done, never carried)
     const cancelledRows = cancelled.filter((c, i, a) => cancelledIds.has(c.jobId) && a.findIndex((x) => x.jobId === c.jobId) === i).map((c) => {
       const r = Object.assign(rowOf(c.jobId), { complete: false, withYou: false, doneMs: null, carry: false, status: CANCELLED, cancelled: true });
@@ -489,6 +512,7 @@
       const row = rows.find((r) => r.jobId === e.jobId);
       const t = ms(e.t);
       if (e.kind === 'pickup') collected.push({ jobId: e.jobId, item: e.item || (row && row.item) || '', place: nameOf(e.stopId), t });
+      else if (e.kind === 'deliver' && row && row.takenBack === 'all') { /* every item came back: not delivered */ }
       else if (e.kind === 'deliver') delivered.push({ jobId: e.jobId, item: (row && row.item) || e.item || '', place: nameOf(e.stopId), t, urgent: !!(row && row.urgent), late: !!(row && row.late),
         from: row && row.type === 'delivery' ? row.from : '', collectedAt: row ? row.collectedMs : null });
       else if (e.kind === 'errand') errands.push({ jobId: e.jobId, item: (row && row.item) || e.item || 'Errand', place: nameOf(e.stopId), t });
@@ -580,6 +604,7 @@
       startedSource: ms(day.edits.startedAt) != null ? 'edited' : navRule ? (ns.candidate ? 'navigation tap' : ns.lockMs != null ? 'first reached or done' : '—') : snap ? 'first plan' : '—',
       collected, delivered, errands,
       stillWithYou, droppedOff,
+      notAccepted: tbs.map((x) => ({ jobId: x.jobId, item: x.item, place: x.place, t: x.t })),
       cancelled: cancelled.filter((c) => cancelledIds.has(c.jobId)).map((c) => ({ jobId: c.jobId, item: c.item, place: c.place, t: c.t })),
       notDone: rows.filter((r) => !r.complete),
       plan: { plannedKm: snap ? snap.plannedKm : null, plannedDriveMin: snap ? snap.plannedDriveMin : null, replans, outOfOrder, stopsDone: visitSeq.length, stopsPlanned: order.length },
@@ -919,13 +944,21 @@
     const s = String(v == null ? '' : v);
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
+  // CSV row order: rows with a done time first, by done time (equal times keep their order); then rows without one, in their order;
+  // the day's cancelled jobs last
+  function csvRows(sum) {
+    const rows = sum.rows || [];
+    const timed = rows.map((r, i) => ({ r, i })).filter((x) => x.r.doneMs != null && isFinite(x.r.doneMs)).sort((a, b) => a.r.doneMs - b.r.doneMs || a.i - b.i).map((x) => x.r);
+    return timed.concat(rows.filter((r) => !(r.doneMs != null && isFinite(r.doneMs))), sum.cancelledRows || []);
+  }
   function toCSV(sum) { // one row per job; the day's cancelled jobs last, status "cancelled"
     const lines = [CSV_HEADER.join(',')];
     const tm = (v) => (v != null ? fmtTime(v) : '');
-    sum.rows.concat(sum.cancelledRows || []).forEach((r) => {
-      const status = r.cancelled ? CANCELLED : r.complete ? 'done' : r.status + (r.carry ? ' - carried' : ' - dropped');
+    csvRows(sum).forEach((r) => {
+      const status = r.cancelled ? CANCELLED : r.complete ? (r.takenBack === 'all' ? 'not accepted' : r.takenBack === 'some' ? 'done, part not accepted' : 'done') : r.status + (r.carry ? ' - carried' : ' - dropped');
       const pf = !r.cancelled && r.type !== 'errand' && r.type !== 'collect' && r.complete ? r.proof : null; // empty for non-deliveries
-      lines.push([fmtDate(sum.date), sum.driverId, r.type, r.item, r.from, r.to, tm(r.collectedMs), tm(r.doneMs), status, r.reason, r.urgent ? 'yes' : 'no', r.late ? 'yes' : 'no',
+      const item = r.type !== 'errand' && !String(r.item || '').trim() ? '(item)' : r.item; // a blank item reads "(item)"
+      lines.push([fmtDate(sum.date), sum.driverId, r.type, item, r.from, r.to, tm(r.collectedMs), tm(r.doneMs), status, r.reason, r.urgent ? 'yes' : 'no', r.late ? 'yes' : 'no',
         pf ? pf.receiver || '' : '', proofCell(pf)].map(csvCell).join(','));
     });
     return lines.join('\r\n') + '\r\n';
@@ -946,6 +979,7 @@
     const sec = (title, lines) => { if (lines.length) L.push('', '*' + title + '*', ...lines); };
     sec('Collected', sum.collected.map((c) => '- ' + t(c.t) + ' ' + c.item + ' - ' + c.place));
     sec('Delivered', sum.delivered.map((d) => '- ' + t(d.t) + ' ' + d.item + ' - ' + d.place + (d.urgent ? ' [URGENT]' : '') + (d.late ? ' [LATE]' : '')));
+    (sum.notAccepted || []).forEach((x) => L.push('Not accepted: ' + (x.item || '(item)') + ' (' + x.place + ')'));
     sec('Errands done', sum.errands.map((e) => '- ' + t(e.t) + ' ' + e.item + ' - ' + e.place));
     sec('Still with me', sum.stillWithYou.map((r) => '- ' + (r.item || '(item)') + (r.loose && r.from ? ' (from ' + r.from + ')' : '') + (r.loose && !r.to ? '' : ' -> ' + r.to)));
     sec('Dropped off', (sum.droppedOff || []).map((d) => '- ' + t(d.t) + ' ' + (d.item || '(item)') + (d.place ? ' (' + d.place + ')' : '')));
@@ -958,7 +992,7 @@
     SCHEMA, KEEP_DAYS, REASONS, CSV_HEADER, CANCELLED, repair25Nov, repair27Nov, runNov27RepairOnce,
     NAV_RULE_FROM, NAV_SAME_M, navRuleOn, navReplaces, navCandidate, navStart, departState, firstReachOrDone, skipsOf, distM,
     dateKey, fmtDate, fmtTime, fmtDur, fmtKm, addDaysKey, dayStartMs, ageDays,
-    newDay, appendEvent, recordPlan, recordReplan, recordDone, recordFuel, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
+    newDay, appendEvent, recordPlan, recordReplan, recordDone, recordFuel, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
     ptKey, legKey, seqKey, legFromMatrices, captureLeg, holdLeg, legsFrom, missingLegs, routedPairs, plannedFromMatrices,
     summarise, closeDay, reopenDay, refreshTotals, recordFor, activityKey, hasActivity, isEmptyRecord, openDayKey, endDay, lastEventIso, closePastDay, isPastOpen, C29, cleanup29Plan,
     REPAIR_VERSION, repairHistory, runRepairOnce, exportPayload, importPayload, pruneDates, weekRange, weekTotals, historyKeys, toCSV, csvCell, toWhatsApp,

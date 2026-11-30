@@ -239,7 +239,7 @@ async function main() {
     };
     const pending = () => ev('WaypointDebug.S.plan.result.plans[0].stops.filter((s) => !s.status).map((s) => s.placeId)');
     const idxOf = (id) => ev('WaypointDebug.S.plan.result.plans[0].stops.findIndex((s) => s.placeId === ' + JSON.stringify(id) + ')');
-    const card = (n) => 'document.querySelectorAll(".timeline .card.stop")[' + n + ']';
+    const card = (n) => 'document.querySelector(".timeline .card.stop[data-i=\\"' + n + '\\"]")'; // by plan index (open cards first, finished after the end point)
     const clickPrimary = async (id) => { const n = await idxOf(id); return ev('(() => { const x = ' + card(n) + '.querySelector(".stop-btns button.ok"); x.click(); return x.textContent; })()'); };
     const gpsAt = (pid) => ev('(() => { const p = WaypointDebug.S.places[' + JSON.stringify(pid) + ']; window.__gps = { lat: p.lat, lng: p.lng, accuracy: 15 }; return true; })()');
     const reachDone = async (id) => { // REACHED, then DONE 2 s later (past the double-tap guard)
@@ -338,7 +338,7 @@ async function main() {
 
     console.log('6. MSG on a customer stop');
     const msgStop = (await pending())[0];
-    await ev('(() => { const c = document.querySelectorAll(".timeline .card.stop")[WaypointDebug.S.plan.result.plans[0].stops.findIndex((s) => s.placeId === ' + JSON.stringify(msgStop) + ')]; const b = [...c.querySelectorAll("button")].find((x) => x.textContent === "MSG"); b.click(); return true; })()');
+    await ev('(() => { const c = document.querySelector(".timeline .card.stop[data-i=\\"" + WaypointDebug.S.plan.result.plans[0].stops.findIndex((s) => s.placeId === ' + JSON.stringify(msgStop) + ') + "\\"]"); const b = [...c.querySelectorAll("button")].find((x) => x.textContent === "MSG"); b.click(); return true; })()');
     await waitFor('window.__copiedText', 'the copied message');
     const copied = await ev('window.__copiedText');
     check(/^Salam (pagi|tengah hari|petang|malam) encik, barang encik nanti saya sebelum pukul \d{1,2}\.\d\d(am|pm) hantar ke kilang encik ye\. Tq👍$/.test(copied) && copied.startsWith('Salam ') && copied.includes('sebelum pukul') && copied.endsWith('Tq👍'), 'the copied text is the owner\'s wording (Salam …, sebelum pukul …, Tq👍)', copied);

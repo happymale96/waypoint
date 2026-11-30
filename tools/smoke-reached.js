@@ -178,7 +178,7 @@ async function main() {
     const advanceMin = (min) => ev('window.__off += ' + (min * 60000));
     const advanceMs = (ms) => ev('window.__off += ' + ms);
     // the n-th (0-based) stop card on the Route tab, its primary button, and the plan stop behind it
-    const card = (n) => 'document.querySelectorAll(".timeline .card.stop")[' + n + ']';
+    const card = (n) => 'document.querySelector(".timeline .card.stop[data-i=\\"' + n + '\\"]")'; // by plan index (open cards first, finished after the end point)
     const primaries = (n) => ev('[...' + card(n) + '.querySelectorAll(".stop-btns button.ok")].map((b) => b.textContent)');
     const clickPrimary = async (n) => { const t = await ev('(() => { const b = ' + card(n) + '.querySelector(".stop-btns button.ok"); b.click(); return b.textContent; })()'); if (t === '📷 PROOF') await viaProof(); return t; };
     const planStop = (id) => 'WaypointDebug.S.plan.result.plans[0].stops.find((s) => s.placeId === ' + JSON.stringify(id) + ')';
@@ -297,7 +297,7 @@ async function main() {
     console.log('5. stop 2: tap its navigation button, 20 min, REACHED, 15 min, DONE');
     const stopName2 = await ev('WaypointDebug.S.places[' + JSON.stringify(ids[1]) + '].name');
     await advanceMin(5); // loading up after stop 1
-    const stopCardIdx = await ev('[...document.querySelectorAll(".timeline .card.stop")].findIndex((c) => !c.classList.contains("done") && !c.classList.contains("skipped"))');
+    const stopCardIdx = await ev('Number([...document.querySelectorAll(".timeline .card.stop")].find((c) => !c.classList.contains("done") && !c.classList.contains("skipped")).dataset.i)'); // its plan index
     check((await primaries(stopCardIdx)).join() === 'REACHED', 'stop 2 (first pending) reads REACHED', await primaries(stopCardIdx));
     const navBtn = (n) => card(n) + '.querySelector(".stop-btns a.nav-btn")';
     check(await ev(navBtn(stopCardIdx) + '.textContent') === 'WAZE', 'stop 2 has its WAZE button (Navigation setting: Waze)');
@@ -343,7 +343,7 @@ async function main() {
     await visible();
     await click('#timesFrom');
     await sleep(800);
-    check(await ev(planStop(ids[2]) + '.reachedAt == null') && (await primaries(await ev('[...document.querySelectorAll(".timeline .card.stop")].findIndex((c) => !c.classList.contains("done"))'))).join() === 'REACHED', 'setting off: no auto-stamp on stop 3');
+    check(await ev(planStop(ids[2]) + '.reachedAt == null') && (await primaries(await ev('Number([...document.querySelectorAll(".timeline .card.stop")].find((c) => !c.classList.contains("done")).dataset.i)'))).join() === 'REACHED', 'setting off: no auto-stamp on stop 3');
     await click('#tabs button[data-tab="settings"]');
     await waitFor('document.querySelector("#autoReach")', 'Settings');
     await click('#autoReach'); // control: switched back on, the same GPS position stamps it
@@ -354,7 +354,7 @@ async function main() {
     check(await ev(planStop(ids[2]) + '.reachedSource === "auto"'), 'control: with the setting back on, the same position does stamp stop 3');
     console.log('6b. stop 3: DONE 2 s after Reached (double-tap on leaving)');
     await advanceMs(2000);
-    const idx3 = await ev('[...document.querySelectorAll(".timeline .card.stop")].findIndex((c) => !c.classList.contains("done"))');
+    const idx3 = await ev('Number([...document.querySelectorAll(".timeline .card.stop")].find((c) => !c.classList.contains("done")).dataset.i)');
     await clickPrimary(idx3);
     await waitFor(planStop(ids[2]) + '.status === "done"', 'stop 3 to be done');
     const split = await ev(`(() => { const S = WaypointDebug.S, d = Object.values(S.days)[0], sum = DayLog.summarise(d, S.jobs, S.places), sp = Reached.splitOfSummary(sum, Date.now());

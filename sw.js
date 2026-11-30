@@ -9,7 +9,7 @@
  * - The scanner's page finder (any path containing /vendor/scan/, about 3.5 MB): CACHE-FIRST from its own cache MODEL_CACHE, which
  *   activate never deletes (downloaded once per phone, not part of SHELL, so a release does not fetch it again).
  */
-const BUILD = '459f4ad9';
+const BUILD = '9f8df86f';
 const CACHE = 'waypoint-' + BUILD;
 const MODEL_CACHE = 'waypoint-scanmodel-1'; // the page finder's five files: kept across releases
 const MODEL_PATH = '/vendor/scan/';

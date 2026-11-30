@@ -396,3 +396,16 @@ button.wa-big .wa-glyph { height: 28px; width: 28px; flex: none; }
 .pv-delete { margin: 10px 0 4px; display: flex; flex-direction: column; gap: 6px; }
 .pv-delete .row { display: flex; gap: 8px; }
 .pv-delete .row button { flex: 1; }
+
+/* block 31: the Route strip pinned under the header, the finished cards, the order-checked line, Skipped today, With you groups */
+.route-strip { position: sticky; top: var(--topbar-h, 32px); z-index: 4; margin: -12px -12px 10px; padding: 6px 12px; background: var(--brand); color: var(--brand-text);
+  font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timeline.finished { margin-top: 4px; }
+.order-checked { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--chip); font-size: 14px; font-weight: 600; }
+.job-actions { min-width: 0; max-width: 100%; }
+.pill.skipped-today { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--warn); color: #fff; }
+.ob-group { font-size: 12px; font-weight: 800; letter-spacing: .04em; color: var(--inhand-ink); padding: 8px 0 0; }
+.ob-takeback { width: 100%; margin: 8px 0 2px; }
+#takeBackSheet .ob-group { color: var(--muted); }
+#takeBackSheet .takeback-row { display: block; width: 100%; text-align: left; margin: 6px 0; }
+

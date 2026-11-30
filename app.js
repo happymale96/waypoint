@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '459f4ad9'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '9f8df86f'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -243,9 +243,19 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
   }
-  function banner(msg, kind, action) {
+  // opts.autoCloseMs (only the PLAN's "Travel times: …" info banners use it): the banner closes itself that long after its latest
+  // text change (a repaint with the same text keeps the timer). Any other banner, OK, or banner(null) cancels the timer.
+  let bannerAuto = null; // {timer, text}
+  function banner(msg, kind, action, opts) {
     const b = document.getElementById('banner');
+    const auto = opts && opts.autoCloseMs > 0 ? opts.autoCloseMs : 0;
+    const same = !!(auto && msg && bannerAuto && !b.hidden && bannerAuto.text === msg);
+    if (!same && bannerAuto) { clearTimeout(bannerAuto.timer); bannerAuto = null; }
     if (!msg) { b.hidden = true; b.textContent = ''; return; }
+    if (auto && !same) {
+      const timer = setTimeout(() => { if (bannerAuto && bannerAuto.timer === timer) banner(null); }, auto);
+      bannerAuto = { timer, text: msg };
+    }
     b.className = 'banner' + (kind ? ' ' + kind : '');
     const text = action ? h('button', { class: 'banner-link', onclick: () => { banner(null); action(); } }, msg) : h('span', null, msg);
     b.replaceChildren(text, kind === 'busy' ? null : h('button', { onclick: () => banner(null) }, 'OK'));
@@ -326,13 +336,14 @@
   // number is every request it sent (a 429's retry included, as the Usage counter counts it), an identical request is
   // answered from memory, a learned sample is kept once per pair.
   const planFetch = (sess) => TT.sessionFetch(sess, ttLeg, Providers.legKey);
+  const TT_BANNER_MS = 5000; // the PLAN's "Travel times: …" banner closes itself 5 s after its latest text change
   function planBannerShow() { // (re)paint the PLAN banner with the session's count, only while it is still the one shown
     const pb = S.planBanner;
     if (!pb) return;
     const b = document.getElementById('banner'), text = TT.bannerText(pb.sess.requests, pb.live, pb.checked);
     if (pb.text != null && (!b || b.hidden || (b.firstChild && b.firstChild.textContent) !== pb.text)) return; // replaced or closed
     pb.text = text;
-    banner(text, 'info');
+    banner(text, 'info', null, { autoCloseMs: TT_BANNER_MS });
   }
   // The learned travel times (meta:travelMemory, in Export / Import). A point within 150 m of a saved place IS that place.
   const saveMemory = () => WPStore.set('meta', 'travelMemory', S.mem).catch(() => {});
@@ -627,17 +638,58 @@
   const afterBanner = () => (S.plan && (S.plan.afterConflicts || []).length && !routeClosed()
     ? h('div', { class: 'violations after-banner', id: 'afterBanner', role: 'alert' }, S.plan.afterConflicts.map((t) => h('div', null, t))) : null);
   const jobsChangedNote = () => (S.plan && S.plan.jobsChanged ? h('div', { class: 'jobs-changed', id: 'jobsChangedNote', role: 'status' }, JOBS_CHANGED_TEXT) : null);
+  // the groups of the list (OnBoard.groupBoard): closed = today's day closed with nothing planned since; plan = today's plan
+  function boardCtx() {
+    const now = Date.now(), today = DL.dateKey(now);
+    if (OnBoard.closedRouteCard(S.days[today])) return { mode: 'closed', jobs: S.jobs };
+    const cur = curPlan();
+    if (cur && planDayKey() === today) return { mode: 'plan', plan: cur, jobs: S.jobs };
+    return { mode: 'none', jobs: S.jobs };
+  }
+  // "Took back an item": the items of deliveries marked done on today's open day (OnBoard.takeBackCandidates)
+  const todayRec = () => S.days[DL.dateKey(Date.now())] || null;
+  const takeBackCands = () => OnBoard.takeBackCandidates({ jobs: S.jobs, loose: S.loose }, { day: todayRec(), nameOf: placeNameOf, dateKey: DL.dateKey });
   function onBoardBar() {
     const items = onBoardNow();
-    if (!items.length) return null;
+    const cands = takeBackCands();
+    if (!items.length && !cands.length) return null;
+    const list = () => [].concat(...OnBoard.groupBoard(items, boardCtx()).map((g) => [h('div', { class: 'ob-group' }, g.title)].concat(g.items.map(boardRow))),
+      cands.length ? [h('button', { class: 'ob-takeback', id: 'takeBackBtn', type: 'button', onclick: () => openTakeBackSheet() }, 'Took back an item')] : []);
     return h('div', { class: 'onboard', id: 'onBoardBar' },
       h('button', { class: 'ob-head', id: 'onBoardToggle', type: 'button', 'aria-expanded': String(boardOpen), onclick: () => { boardOpen = !boardOpen; render(); } },
         h('span', null, OnBoard.barLabel(items.length)), h('span', { class: 'ob-chev', 'aria-hidden': 'true' }, boardOpen ? '▴' : '▾')),
-      boardOpen ? h('div', { class: 'ob-list', id: 'onBoardList' }, items.map(boardRow)) : null);
+      boardOpen ? h('div', { class: 'ob-list', id: 'onBoardList' }, list()) : null);
+  }
+  // one tap on a row applies it: the item is with him again (a loose item, Just with me), a day event; the stop, plan, proof and
+  // Signed DO are untouched, nothing is shared. Undo reverses it completely.
+  function openTakeBackSheet() {
+    const cands = takeBackCands();
+    if (!cands.length) return;
+    const sh = openSheet('Took back an item');
+    sh.sheet.id = 'takeBackSheet';
+    const places = [];
+    cands.forEach((c) => { let g = places.find((x) => x.place === c.place); if (!g) { g = { place: c.place, list: [] }; places.push(g); } g.list.push(c); });
+    sh.body.append(...[].concat(...places.map((g) => [h('div', { class: 'ob-group' }, g.place)].concat(g.list.map((c) =>
+      h('button', { class: 'pick-row takeback-row', type: 'button', 'data-id': c.id, onclick: () => { sh.close(); applyTakeBack(c); } }, (c.item || '(item)') + ' — ' + c.place + ' ' + DL.fmtTime(Date.parse(c.at))))))),
+    h('button', { type: 'button', onclick: sh.close }, 'Back'));
+  }
+  async function applyTakeBack(c) {
+    const now = Date.now();
+    if (S.loose.some((x) => x.id === c.id)) return;
+    await setLoose(OnBoard.takeBack(S.loose, c, now));
+    try { const d = todayRec(); if (d) { DL.recordTakeBack(d, { nowIso: iso(now), jobId: c.jobId, item: c.item, place: c.place, looseId: c.id }); bgSaveDay(d); } } catch (e) { /* the item is with him either way */ }
+    render();
+    toastUndo('Took back: ' + (c.item || '(item)'), () => undoTakeBackTap(c.id));
+  }
+  async function undoTakeBackTap(id) {
+    await setLoose(OnBoard.undoTakeBack(S.loose, id));
+    try { Object.values(S.days).forEach((d) => { if ((d.events || []).some((e) => e.type === 'takeback' && e.looseId === id)) { DL.removeTakeBack(d, id); bgSaveDay(d); } }); } catch (e) { /* ignore */ }
+    render();
   }
   function boardRow(it) {
     const when = it.fromAt ? OnBoard.whenLabel(it.fromAt) : '';
-    const src = it.from ? 'from ' + dName(it.from) + (when ? ' · ' + when : '') : (it.kind === 'inhand' ? 'in hand' : '');
+    const src = it.takenBack ? OnBoard.takenBackLine(it.takenBack) // "not accepted at Carrier International · today 16:43"
+      : it.from ? 'from ' + dName(it.from) + (when ? ' · ' + when : '') : (it.kind === 'inhand' ? 'in hand' : '');
     const sub = [src, it.to ? '→ ' + dName(it.to) : ''].filter(Boolean).join(' ');
     return h('div', { class: 'ob-row', 'data-kind': it.kind },
       h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, it.item || '(item)'), sub ? h('div', { class: 'muted ob-sub' }, sub) : null),
@@ -785,6 +837,18 @@
   const ICON_EDIT = 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z';
   const ICON_TRASH = 'M9 3h6l1 2h4v2H4V5h4l1-2zM6 9h12l-1 12H7L6 9z';
 
+  // A job's stops on today's RUNNING plan (none otherwise; the fuel stop never): {open: [{stop, i}], skipped: [{stop, i}]}
+  function jobStopsToday(j) {
+    const out = { open: [], skipped: [] };
+    const cur = curPlan();
+    if (!j || !cur || !dayRunning()) return out;
+    cur.stops.forEach((s, i) => {
+      if (s.fuel || !(s.actions || []).some((a) => a.jobId === j.id)) return;
+      if (!s.status) out.open.push({ stop: s, i });
+      else if (s.status === 'skipped') out.skipped.push({ stop: s, i });
+    });
+    return out;
+  }
   // Two-column card: COLLECT (amber) -> DELIVER (teal); errands get one full-width ERRAND box.
   function jobCard(j, urgentList) {
     const parked = j.status === 'parked';
@@ -829,6 +893,7 @@
       parked ? null : h('button', { 'aria-label': 'Lower urgent rank', onclick: (e) => { e.stopPropagation(); moveUrgent(j, 1); } }, '▼'))) : null;
 
     const foot = h('div', { class: 'job-foot' });
+    const skippedToday = !parked && (!j.status || j.status === 'pending') && jobStopsToday(j).skipped.length > 0; // running day only
     function drawFoot(confirming) {
       const park = h('button', { class: 'icon-btn', 'aria-label': parked ? 'Unpark job' : 'Park job', title: parked ? 'Unpark' : 'Park',
         onclick: async () => { j.status = parked ? 'pending' : 'parked'; await saveJob(j); render(); } }, svgIcon(parked ? ICON_UNPARK : ICON_PARK));
@@ -849,6 +914,7 @@
             render();
           } }, 'Delete'))
         : h('div', { class: 'job-actions' },
+          skippedToday ? h('span', { class: 'pill skipped-today', title: 'Skipped today' }, 'Skipped today') : null, // on the actions line: no new row
           j.errandPlaceId ? null : h('button', { class: 'small urgent-toggle', 'aria-pressed': j.urgent ? 'true' : 'false', title: j.urgent ? 'Clear urgent' : 'Mark urgent', onclick: () => setUrgent(j, !j.urgent) }, 'Urgent'),
           h('button', { class: 'icon-btn edit-btn', 'aria-label': 'Edit job', title: 'Edit', onclick: editIt }, svgIcon(ICON_EDIT)), park, del);
       const aft = JobEdit.afterLine(j, (id) => dName(pName(id))); // the After rule: "after Asian Automotive, Carrier"
@@ -937,7 +1003,25 @@
         h('div', { class: 'row' },
           h('div', { class: 'grow' }, h('label', { class: 'field' }, 'Arrive after'), h('input', { type: 'time', value: st.after, oninput: (e) => { st.after = e.target.value; } })),
           h('div', { class: 'grow' }, h('label', { class: 'field' }, 'Arrive before'), h('input', { type: 'time', value: st.before, oninput: (e) => { st.before = e.target.value; } }))),
+        skipRow(),
         h('div', { class: 'sticky-actions' }, h('button', { onclick: sh.close }, 'Cancel'), h('button', { class: 'primary', id: 'saveJobBtn', onclick: save }, edit ? 'Save changes' : 'Save job'))].filter(Boolean));
+    }
+    // EDIT on a running day, the job on today's plan: "Skip for today" = Route's SKIP -> Skip for today (skipStop) on each of its open
+    // stops; with a stop skipped today, "Undo skip" = the Route card's Undo skip (undoSkip) on each skipped one. Parked jobs: none.
+    function skipRow() {
+      if (!edit || edit.status === 'parked') return null;
+      const js = jobStopsToday(edit);
+      const run = (list, want, fn) => async () => {
+        sh.close();
+        for (const x of list) {
+          const cur = curPlan();
+          const i = cur ? cur.stops.findIndex((s) => s.placeId === x.stop.placeId && (want ? s.status === want : !s.status)) : -1;
+          if (i >= 0) await fn(cur.stops[i], i);
+        }
+      };
+      if (js.skipped.length) return h('button', { id: 'jobSkipToday', type: 'button', 'data-act': 'undo-skip', onclick: run(js.skipped, 'skipped', undoSkip) }, 'Undo skip');
+      if (js.open.length) return h('button', { id: 'jobSkipToday', type: 'button', 'data-act': 'skip', onclick: run(js.open, null, skipStop) }, 'Skip for today');
+      return null;
     }
     async function saveEdit() {
       const res = JobEdit.updateJob(S.jobs, edit.id, formNow(), { placeDwell: (id) => (S.places[id] && S.places[id].dwellMin != null ? S.places[id].dwellMin : 10) });
@@ -1061,7 +1145,8 @@
       const fetchedAt = new Date().toISOString();
       got.matrices.forEach((x) => { if (!x.fetchedAt) x.fetchedAt = fetchedAt; });
       const msgAt = S.plan && S.plan.ctx && S.plan.ctx.msgAt && replan ? S.plan.ctx.msgAt : {}; // MSG taps of the day (look-ahead rule)
-      S.plan = { ctx: { start, end, jobs, places, departAtISO: input.departAtISO, matrices: got.matrices, dayKey, msgAt }, noDetour: replan ? prevNoDetour : false, idx: 0, prompt: null, shiftMs: 0, alt: null, provider: { calls: got.calls, fromCache: got.fromCache, partial: !!got.partial, estimated: !!got.estimated, estimatedOrder: !!got.orderEstimated, refused: !!(routed ? routed.down : got.estimated), downStatus: routed ? (routed.down ? routed.down.status : null) : (got.error ? got.error.status : null), noRoute: S.tt.noRoute > noRoute0, service: ttService() } };
+      const skipAck = S.plan && S.plan.ctx && S.plan.ctx.skipAck && replan ? S.plan.ctx.skipAck : []; // skips OK'd on the notice (kept stops keep their key)
+      S.plan = { ctx: { start, end, jobs, places, departAtISO: input.departAtISO, matrices: got.matrices, dayKey, msgAt, skipAck }, noDetour: replan ? prevNoDetour : false, idx: 0, prompt: null, shiftMs: 0, alt: null, provider: { calls: got.calls, fromCache: got.fromCache, partial: !!got.partial, estimated: !!got.estimated, estimatedOrder: !!got.orderEstimated, refused: !!(routed ? routed.down : got.estimated), downStatus: routed ? (routed.down ? routed.down.status : null) : (got.error ? got.error.status : null), noRoute: S.tt.noRoute > noRoute0, service: ttService() } };
       if (routed) { S.plan.result = routed.res; S.plan.idx = 0; S.plan.alt = null; } else solveFresh();
       S.plan.afterConflicts = (S.plan.result && S.plan.result.afterConflicts) || []; // After rules left out (the red banner)
       if (jobs !== allJobs) S.plan.ctx.jobs = allJobs; // lookups by job id still find the whole job (the solve above used the trimmed copy)
@@ -1072,7 +1157,7 @@
       }
       if (got.estimated) banner(null); // the one TomTom notice / the "Estimated order" header say it; no second banner
       else if (routed) { S.planBanner = { sess: S.tt.planSess, live: !!routed.live, checked: !!routed.checks, text: null }; planBannerShow(); }
-      else banner('Travel times: TomTom Matrix — ' + (got.fromCache ? 'from session cache (0 calls)' : got.calls + ' calls') + (got.partial ? ' · some legs missing, treated as very long' : '') + '.', 'info');
+      else banner('Travel times: TomTom Matrix — ' + (got.fromCache ? 'from session cache (0 calls)' : got.calls + ' calls') + (got.partial ? ' · some legs missing, treated as very long' : '') + '.', 'info', null, { autoCloseMs: TT_BANNER_MS });
       S.loc.origin = null; S.loc.lastAt = null; S.loc.reason = null;
       // the first leg was just fetched live from where you are (depart now): it is the live re-time, no second request
       const firstLive = routed && routed.firstLegLive && S.startSel === 'gps' && departAt.getTime() <= Date.now() + 60000 ? routed.firstLegLive : null;
@@ -1600,6 +1685,10 @@
       if (stop.proofId && j.proofId === stop.proofId) delete j.proofId;
       await saveJob(j);
     }
+    // its take-back items and events go too (the job tracks the item again)
+    const delJobs = stop.actions.filter((a) => a.kind === 'deliver').map((a) => a.jobId);
+    if (delJobs.length && S.loose.some((x) => x.takenBack && delJobs.indexOf(x.takenBack.jobId) >= 0)) await setLoose(OnBoard.removeTakeBacks(S.loose, delJobs));
+    if (day && delJobs.length) DL.removeTakeBacksOf(day, delJobs);
     if (day) { DL.recordUndo(day, { nowIso: new Date().toISOString(), stopId: stop.placeId }); bgSaveDay(day); }
     if (stop.proofId) { voidProof(stop.proofId); await setLoose(OnBoard.removeSignedDo(S.loose, stop.proofId)); } // its photos stay; no SEND any more; a later PROOF makes a new one (its Signed DO entry goes too, unless dropped off)
     cur.stops[li] = Reached.undoDone(stop); // pending again; reachedAt / reachedSource stay (the stop is back to "reached")
@@ -1799,6 +1888,8 @@
       const withRows = s.stillWithYou.map((r) => (r.loose
         ? line(h('span', null, r.item || '(item)', r.to ? ' → ' + r.to : '', r.from ? ' · from ' + dName(r.from) : ''), r.fromAt != null ? hm(r.fromAt) : null)
         : line(h('span', null, r.item || '(item)', ' → ', r.to), null, r.urgent ? [urgentChip.cloneNode(true)] : null)));
+      // an item the customer did not accept ("Took back an item"): its own line under Delivered; the item is in STILL WITH YOU
+      (s.notAccepted || []).forEach((x) => delivered.append(h('div', { class: 'muted sum-notaccepted' }, 'Not accepted: ' + (x.item || '(item)') + ' (' + x.place + ')')));
       const droppedRows = (s.droppedOff || []).map((d) => h('div', { class: 'muted sum-dropped' }, 'Dropped off: ' + (d.item || '(item)') + ' ' + hm(d.t) + (d.place ? ' (' + dName(d.place) + ')' : '')));
       const withYou = h('div', { class: 'card sum-sec inhand', id: 'sumWithYou' }, h('div', { class: 'eyebrow' }, 'Still with you'),
         withRows.length ? withRows : h('div', { class: 'muted' }, 'Nothing in the van'), droppedRows);
@@ -1935,6 +2026,7 @@
     }
     const rbox = reorderBox();
     if (rbox) v.append(rbox);
+    if (orderChecked) v.append(h('div', { class: 'order-checked', id: 'reorderChecked', role: 'status' }, 'Order checked. Kept as it is.'));
     const note = jobsChangedNote();
     if (note) v.append(note);
     { const ab = afterBanner(); if (ab) v.append(ab); }
@@ -1959,6 +2051,13 @@
     // estimated times (TomTom was out at PLAN): which ETAs depend on an estimated leg carry "est."
     curEst = Budget.estStops(plan, lastDoneIdx(plan), S.timesFrom != null);
     const estimated = curEst.stops.size > 0 || curEst.end || !!(P.provider && P.provider.estimated);
+    // the pinned strip under the app header: the same three totals as the card below (#stopsLeft, #minLeft, #endArrive)
+    if (view.left > 0) {
+      const hd = document.querySelector('.topbar');
+      if (hd) document.documentElement.style.setProperty('--topbar-h', Math.round(hd.getBoundingClientRect().height) + 'px');
+      v.prepend(h('div', { class: 'route-strip', id: 'routeStrip' },
+        view.left + (view.left === 1 ? ' stop' : ' stops') + ' · ' + Solver.formatDuration(view.leftSec) + ' · arrive ' + fmt(view.endArrival) + estMark(curEst.end)));
+    }
 
     // which anchor the times come from (and why not the phone's location); a tap retries at once, bypassing the throttle
     v.append(h('button', { class: 'times-from', id: 'timesFrom', type: 'button', onclick: () => { if (S.loc.busy) toast('Checking your location…'); else refreshFromLocation({ trigger: 'tap', prompt: true }); } },
@@ -1998,18 +2097,30 @@
     v.append(navRow);
     if (P.alt) v.append(altCard(P));
 
-    if (view.left > 0 && plan.stops.some((s) => s.status === 'skipped' && !s.fuel)) v.append(h('div', { class: 'prompt', id: 'skipPrompt' }, 'A stop was skipped. PLAN leaves it skipped; tap Undo skip on it to bring it back. ', h('button', { class: 'small', onclick: () => openTab('plan') }, 'Go to Plan')));
+    // the skip notice: until every skipped stop is OK'd (OnBoard.skipNoticeDue; the OK'd keys ride on the plan, ctx.skipAck)
+    if (view.left > 0 && OnBoard.skipNoticeDue(plan, P.ctx.skipAck)) v.append(h('div', { class: 'prompt', id: 'skipPrompt' }, 'A stop was skipped. PLAN leaves it skipped; tap Undo skip on it to bring it back. ', h('button', { class: 'small', onclick: () => openTab('plan') }, 'Go to Plan'), ' ',
+      h('button', { class: 'small', id: 'skipPromptOk', type: 'button', onclick: () => skipNoticeOk() }, 'OK')));
     // (the "Send ETA to ...?" card after a DONE is gone: the ETA goes only through the stop card's MSG button)
 
     // timeline
     const lbar = lunchBar(plan);
     if (lbar) v.append(lbar); // above the stop list, never over a card
+    // open stops first (plan order, the lunch marker as before), then the end point, then the done / skipped stops (plan order);
+    // a card keeps its plan number
     const tl = h('div', { class: 'timeline' });
+    const fin = h('div', { class: 'timeline finished', id: 'finishedStops' });
     const lm = lunchMarker(plan), lmBefore = plan.lunch ? plan.lunch.beforePlaceId : null;
-    view.stops.forEach((stop, i) => { if (lm && lmBefore != null && !stop.status && stop.placeId === lmBefore) tl.append(lm); tl.append(stopCard(stop, i)); });
+    view.stops.forEach((stop, i) => {
+      const card = stopCard(stop, i);
+      card.dataset.i = String(i); // its plan index (the cards are no longer in plan order)
+      if (stop.status) { fin.append(card); return; }
+      if (lm && lmBefore != null && stop.placeId === lmBefore) tl.append(lm);
+      tl.append(card);
+    });
     if (lm && lmBefore == null) tl.append(lm); // the break is after the last stop (before the end point)
     v.append(tl);
     v.append(endCard(view.endArrival, arrEv));
+    if (fin.childNodes.length) v.append(fin);
     v.append(h('button', { class: 'end-day', id: 'routeEndDay', onclick: endDayTap }, 'End day'));
     v.append(h('button', { class: 'text-btn', id: 'clearPlan', onclick: () => { if (confirm('Clear the current plan? Stops marked done will be forgotten.')) clearPlan(); } }, 'Clear plan'));
 
@@ -3125,6 +3236,14 @@
     render();
     afterStop('skip');
   }
+  // OK on the skip notice: every stop skipped now is acknowledged (saved with the plan; survives PLAN and a reload)
+  async function skipNoticeOk() {
+    const P = S.plan, cur = curPlan();
+    if (!P || !cur) return;
+    P.ctx.skipAck = OnBoard.ackSkips(cur, P.ctx.skipAck);
+    await savePlan();
+    render();
+  }
   async function undoSkip(stop0, i0) { // puts the stop back in the chain and re-times
     stopTapped();
     const P = S.plan, cur = curPlan();
@@ -3132,6 +3251,7 @@
     if (!stop || stop.status !== 'skipped') return;
     if (stop.reachedAt != null) { try { const d = dayFor(Date.now(), false); if (d) { DL.recordUndoSkip(d, { nowIso: new Date().toISOString(), stopId: stop.placeId }); bgSaveDay(d); } } catch (e) { /* ignore */ } }
     delete stop.status;
+    if (P.ctx.skipAck) P.ctx.skipAck = OnBoard.unackSkip(P.ctx.skipAck, stop.placeId); // skipped again later = the notice again
     S.loc.origin = null;
     P.alt = null;
     retimeNow();
@@ -3154,9 +3274,19 @@
     if (P && P.reorder && P.reorder.kind === 'notice') P.reorder = null;
   }
   const pendingStops = (plan) => plan.stops.filter((s) => !s.status && !s.fuel);
+  // "Order checked. Kept as it is." (#reorderChecked, where reorderBox renders): the re-check after a DONE / SKIP ran to the end and
+  // neither switched nor offered a switch. 5 s, then removed; never saved, never in place of another notice.
+  let orderChecked = false, orderCheckedTimer = null;
+  function orderCheckedShow() {
+    clearTimeout(orderCheckedTimer);
+    orderChecked = true;
+    orderCheckedTimer = setTimeout(() => { orderChecked = false; const el = document.getElementById('reorderChecked'); if (el) el.remove(); }, ORDER_CHECKED_MS);
+  }
+  const ORDER_CHECKED_MS = 5000;
   async function afterStop(trigger) {
     const P = S.plan, plan = curPlan();
     if (!P || !plan) return;
+    if (orderChecked) { clearTimeout(orderCheckedTimer); orderChecked = false; const el = document.getElementById('reorderChecked'); if (el) el.remove(); } // that line was about the previous stop
     if (P.reorder && P.reorder.kind === 'card') P.reorder = null; // an unanswered suggestion belongs to the previous stop
     P.noSwitch = false; // an Undo holds switches only until the next DONE / SKIP
     const pend = pendingStops(plan);
@@ -3229,7 +3359,7 @@
     const cur = pend.map((s) => s.placeId);
     const setting = S.settings.afterStop || 'auto';
     const d = TT.decide({ res, setting, current: cur, messagedNext: todayMsg(cur[0]), held: P.noSwitch });
-    if (d.action === 'none') { setOrigin(cur); retimeNow(); await savePlan(); if (S.tab === 'route') render(); return; }
+    if (d.action === 'none') { setOrigin(cur); retimeNow(); orderCheckedShow(); await savePlan(); if (S.tab === 'route') render(); return; }
     const text = TT.reorderText(cur, res.best, res.saveSec, (id) => dName(pName(id)));
     if (d.action === 'switch' && applyOrder(res.best, 'auto', text)) {
       setOrigin(res.best);
@@ -3981,5 +4111,5 @@
     scheduleScanModel(); // the scanner's page finder: one download per phone, 5 s after load, when idle and online
   }).catch((e) => banner('Startup failed: ' + e.message, 'error'));
 
-  window.WaypointDebug = { S, doPlan, render, minuteTick, wake };
+  window.WaypointDebug = { S, doPlan, render, minuteTick, wake, banner, planBannerShow };
 })();
