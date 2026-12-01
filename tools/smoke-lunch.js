@@ -195,7 +195,7 @@ async function main() {
     const on = await etas();
     check(on.length === 4, '4 pending stops', on.length);
     check(await ev('!document.querySelector("#lunchBar")'), '11:00: no lunch bar yet');
-    check(/^Lunch break ~\d\d:\d\d–\d\d:\d\d$/.test(await text('#lunchMarker') || ''), 'the timeline shows where the assumed break sits', await text('#lunchMarker'));
+    check(/^Lunch break ~\d{1,2}:\d\d [ap]m–\d{1,2}:\d\d [ap]m$/.test(await text('#lunchMarker') || ''), 'the timeline shows where the assumed break sits', await text('#lunchMarker'));
     await setLunchOn(false);
     const off = await etas();
     const fromMs = await ev('(() => { const d = new Date(); d.setHours(12, 15, 0, 0); return d.getTime(); })()');
@@ -221,7 +221,7 @@ async function main() {
     await click('#lunchStart');
     await waitFor('document.querySelector("#lunchBar.active")', 'the active bar');
     const now1 = await ev('Date.now()'), until = now1 + 60 * MIN;
-    const untilTxt = await hhmm(until);
+    const untilTxt = await ev('Clock.hm(' + until + ')'); // drawn: 12-hour (block G)
     check(new RegExp('^Lunch until ' + untilTxt + ' · End break$').test(await text('#lunchBar')), 'bar: "Lunch until ' + untilTxt + ' · End break"', await text('#lunchBar'));
     check(await text('#timesFrom') === 'Lunch break until ' + untilTxt, 'status line: "Lunch break until ' + untilTxt + '"', await text('#timesFrom'));
     let cur = await etas(), raw = await rawEtas();

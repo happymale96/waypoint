@@ -165,8 +165,8 @@ console.log('Repair: 2 of 3 on 20 Nov + empty 22 Nov + six done jobs -> one 20 N
   console.log('Status line: never a fallback anchor without a reason');
   {
     const at = Date.parse('2026-11-20T08:40:00Z');
-    eq(Solver.timesLine({ liveAt: null, lastDoneAt: at, reason: 'denied' }), 'Times from last DONE, 16:40 - location off or not allowed', 'denied');
-    eq(Solver.timesLine({ liveAt: null, lastDoneAt: at, reason: 'denied', busy: true }), 'Times from last DONE, 16:40 - getting location…', 'location back, fix pending');
+    eq(Solver.timesLine({ liveAt: null, lastDoneAt: at, reason: 'denied' }), 'Times from last DONE, 4:40 pm - location off or not allowed', 'denied');
+    eq(Solver.timesLine({ liveAt: null, lastDoneAt: at, reason: 'denied', busy: true }), 'Times from last DONE, 4:40 pm - getting location…', 'location back, fix pending');
     eq(Solver.timesLine({ liveAt: null, lastDoneAt: null, reason: null }), 'Times from plan start - getting location…', 'no reason yet -> getting location…');
   }
 

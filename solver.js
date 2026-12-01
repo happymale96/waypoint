@@ -12,9 +12,9 @@
  * Output times (arriveAt / departAt / endArrival) are epoch milliseconds.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.Solver = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./clock.js'));
+  else root.Solver = factory(root.Clock);
+})(typeof self !== 'undefined' ? self : this, function (Clock) {
   'use strict';
 
   const MAX_STOPS = 12;
@@ -551,10 +551,10 @@
   // The text of a missed arrive-before window. Never an internal job id: the item and the place. rule = {place, item} when the
   // collect-before-deliver rule is what made it late.
   function missedText(name, arriveMs, beforeMs, tg, rule) {
-    if (rule) return name + ' arrives ' + formatETA(arriveMs) + ', must be before ' + formatETA(beforeMs) + ' — it has to come after ' + rule.place + ' (' + (rule.item || 'the item') + ' is collected there)';
+    if (rule) return name + ' arrives ' + Clock.hm(arriveMs) + ', must be before ' + Clock.hm(beforeMs) + ' — it has to come after ' + rule.place + ' (' + (rule.item || 'the item') + ' is collected there)';
     const what = String((tg && tg.label) || '').trim() || (tg && tg.kind === 'errand' ? 'Errand' : 'Item');
     const rel = tg && tg.kind === 'deliver' ? ' to ' : tg && tg.kind === 'pickup' ? ' from ' : ' at ';
-    return 'Arrive-before missed at ' + name + ': arrives ' + formatETA(arriveMs) + ', must be before ' + formatETA(beforeMs) + ' (' + what + rel + name + ')';
+    return 'Arrive-before missed at ' + name + ': arrives ' + Clock.hm(arriveMs) + ', must be before ' + Clock.hm(beforeMs) + ' (' + what + rel + name + ')';
   }
 
   // ---------- live re-timing ----------
@@ -711,8 +711,8 @@
   //       busy: a fix is being fetched}. A fallback anchor ALWAYS carries a reason: while a fix is being fetched (e.g. after
   //       location comes back), or before the first attempt has reported, that reason is "getting location…".
   function timesLine(st) {
-    if (st.liveAt != null) return 'Times from your location, ' + formatETA(st.liveAt);
-    const base = st.lastDoneAt != null ? 'Times from last DONE, ' + formatETA(st.lastDoneAt) : 'Times from plan start';
+    if (st.liveAt != null) return 'Times from your location, ' + Clock.hm(st.liveAt);
+    const base = st.lastDoneAt != null ? 'Times from last DONE, ' + Clock.hm(st.lastDoneAt) : 'Times from plan start';
     return base + ' - ' + (st.busy ? GETTING : TIMES_REASON[st.reason] || GETTING);
   }
 

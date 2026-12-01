@@ -12,9 +12,9 @@
  *    tomorrow, or it is for today and today has no record yet. Nothing on it can be done, reached, skipped or moved.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.Preview = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./clock.js'));
+  else root.Preview = factory(root.Clock);
+})(typeof self !== 'undefined' ? self : this, function (Clock) {
   'use strict';
 
   const MYT_MS = 8 * 3600e3;
@@ -55,10 +55,10 @@
     if (startSel && startSel !== 'gps') return P[startSel] || null;
     return P.home || Object.values(P).find((p) => p && p.type === 'home') || null;
   }
-  // "Plan for tomorrow · Tue 1 Dec · leaving 09:00"
+  // "Plan for tomorrow · Tue 1 Dec · leaving 9:00 am"
   function lineText(key) {
     const p = parts(key), wd = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
-    return 'Plan for tomorrow · ' + WD[wd] + ' ' + p.d + ' ' + MON[p.m - 1] + ' · leaving ' + DEPART_HM;
+    return 'Plan for tomorrow · ' + WD[wd] + ' ' + p.d + ' ' + MON[p.m - 1] + ' · leaving ' + Clock.hmText(DEPART_HM);
   }
   // the pinned strip of a preview: "<N> stops · <duration> · arrive <HH:MM>", duration from the 09:00 departure to the end arrival
   // (the same words and formatters as the live strip; fmtDur(sec), fmtTime(ms) are the app's)

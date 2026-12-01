@@ -447,7 +447,10 @@
     // scope = every job planned that day (+ any job with a done event), minus the jobs cancelled that day (listed apart).
     // A cancel counts while its job is cancelled or gone (deleted); a repair's cancel (via 'repair') counts whatever the job says.
     const cancelled = cancelsOf(day);
-    const cancelledIds = new Set(cancelled.filter((c) => c.via === 'repair' || !jobMap[c.jobId] || jobMap[c.jobId].status === 'cancelled').map((c) => c.jobId));
+    // a job with an active deliver event that day was delivered: a cancel standing next to it never counts (it would drop the done row
+    // and list the job as cancelled too)
+    const deliveredIds = new Set(active.filter((e) => e.kind === 'deliver' && e.jobId).map((e) => e.jobId));
+    const cancelledIds = new Set(cancelled.filter((c) => !deliveredIds.has(c.jobId) && (c.via === 'repair' || !jobMap[c.jobId] || jobMap[c.jobId].status === 'cancelled')).map((c) => c.jobId));
     const ids = Object.keys(day.jobsSnap).filter((id) => !cancelledIds.has(id));
     active.forEach((e) => { if (e.jobId && ids.indexOf(e.jobId) < 0 && !cancelledIds.has(e.jobId)) ids.push(e.jobId); });
 

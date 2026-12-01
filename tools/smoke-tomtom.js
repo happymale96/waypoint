@@ -371,7 +371,7 @@ async function main() {
     check(await ev('document.querySelectorAll("#usageCard .usage-bar").length') === 2, 'a thin bar for each');
     check(/^Learned travel times: \d+ pairs?$/.test(await ev('document.getElementById("learnedCount").textContent')), 'Settings: "Learned travel times: N pairs"', await ev('document.getElementById("learnedCount").textContent'));
     const ll = await ev('document.getElementById("learnedLine").textContent');
-    check(/^Learned: [1-9]\d* pairs? · last typical time from TomTom: today \d\d:\d\d$/.test(ll) && ll.indexOf('Learned: ' + await ev('TravelTimes.pairCount(WaypointDebug.S.mem)') + ' pair') === 0, 'Settings -> Travel times: "Learned: N pairs · last typical time from TomTom: today HH:MM"', ll);
+    check(/^Learned: [1-9]\d* pairs? · last typical time from TomTom: today \d{1,2}:\d\d [ap]m$/.test(ll) && ll.indexOf('Learned: ' + await ev('TravelTimes.pairCount(WaypointDebug.S.mem)') + ' pair') === 0, 'Settings -> Travel times: "Learned: N pairs · last typical time from TomTom: today HH:MM"', ll);
     check(await ev('window.__other') === 0, 'no other network calls left the page');
 
     console.log('9a. A fresh world: 3 stops + Home from a GPS origin (no saved place), nothing forced: the paced PLAN');

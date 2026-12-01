@@ -50,7 +50,7 @@ console.log('1. a collect-only job done -> one loose item; the job count is unch
   loose = doneCollect(jobs, loose, 'jc', at(23, 12, 5));
   const b = OB.onBoard(state(jobs, loose), at(23, 12, 6));
   ok(b.length === 1 && b[0].kind === 'loose' && b[0].item === 'printer ribbon', 'onBoard has 1 loose item', b);
-  ok(b[0].from === 'Carrier International Sdn Bhd' && b[0].notes === 'ring the bell' && OB.whenLabel(b[0].fromAt, at(23, 12, 6)) === 'today 12:05', 'it knows where / when it was collected and its notes', b[0]);
+  ok(b[0].from === 'Carrier International Sdn Bhd' && b[0].notes === 'ring the bell' && OB.whenLabel(b[0].fromAt, at(23, 12, 6)) === 'today 12:05 pm', 'it knows where / when it was collected and its notes', b[0]);
   ok(jobs.length === 1 && loose.length === 1 && loose[0].status === 'with-me' && loose[0].sourceJobId === 'jc' && loose[0].id === 'loose_jc', 'the store has the item {id, status with-me, sourceJobId}; the jobs list is untouched', loose[0]);
   ok(OB.addForJob(loose, jobs[0], { nameOf, at: at(23, 12, 7) }).length === 1, 'a second DONE of the same job never doubles it');
   ok(OB.looseFromJob(carryJob('jd'), { nameOf }) === null && OB.looseFromJob({ id: 'e', errandPlaceId: 'acme', pickups: [] }, { nameOf }) === null, 'a collect -> deliver job or an errand makes no loose item');
@@ -288,7 +288,7 @@ console.log('predicate: the Route tab of a closed day');
 console.log('helpers');
 {
   const nowMs = at(23, 18, 0);
-  eq([OB.whenLabel(at(23, 14, 5), nowMs), OB.whenLabel(at(22, 9, 3), nowMs), OB.whenLabel(at(20, 8, 0), nowMs), OB.whenLabel(null, nowMs)], ['today 14:05', 'yesterday 09:03', '20 Nov 08:00', ''], 'when labels: today / yesterday / date');
+  eq([OB.whenLabel(at(23, 14, 5), nowMs), OB.whenLabel(at(22, 9, 3), nowMs), OB.whenLabel(at(20, 8, 0), nowMs), OB.whenLabel(null, nowMs)], ['today 2:05 pm', 'yesterday 9:03 am', '20 Nov 8:00 am', ''], 'when labels: today / yesterday / date');
   const home = { name: 'Home', lat: 3.0757673, lng: 101.6609445 }, office = { name: 'Office', lat: 3.09941, lng: 101.739 };
   const near = (m) => ({ ok: true, lat: home.lat + m / 111320, lng: home.lng, accuracy: 20 });
   ok(OB.nearestPlace(near(80), { home, office }, 150) === home, 'a fix 80 m from a saved place names it');

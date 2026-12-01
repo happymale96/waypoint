@@ -260,7 +260,7 @@ async function main() {
     await ev('window.__gps = { lat: ' + (HOME.lat + 500 / 111190) + ', lng: ' + HOME.lng + ', accuracy: 15 }; document.dispatchEvent(new Event("visibilitychange")); true');
     await waitFor('WaypointDebug.S.loc.lastFix && Math.abs(WaypointDebug.S.loc.lastFix.lat - ' + HOME.lat + ') > 0.004', 'the fix 500 m away');
     await ev('WaypointDebug.render(); true');
-    check(await text('#departedAt') === 'Departed 07:55', 'a fix 500 m from the tap: "Departed 07:55"', await text('#departedAt'));
+    check(await text('#departedAt') === 'Departed 7:55 am', 'a fix 500 m from the tap: "Departed 7:55 am"', await text('#departedAt'));
 
     console.log('World 1. Part 2: no "Send ETA to ...?" card after DONE; MSG stays');
     const order = await ev('WaypointDebug.S.plan.result.plans[0].stops.map((s) => s.placeId)');
@@ -295,7 +295,7 @@ async function main() {
     await click('#recapSummary');
     await waitFor('document.querySelector(".sheet.summary") && document.getElementById("closeDay")', 'the day summary');
     const started = await ev('[...document.querySelectorAll(".time-edit button")].map((b) => b.textContent)');
-    check(/^Started 07:55/.test(started[0]), 'Part 1: the summary\'s Started is the 07:55 tap, not the 07:50 PLAN', started);
+    check(/^Started 7:55 am/.test(started[0]), 'Part 1: the summary\'s Started is the 7:55 am tap, not the 7:50 am PLAN', started);
     await click('#closeDay');
     await waitFor('document.getElementById("reopenDay")', 'the day closed');
     await ev('document.querySelectorAll(".backdrop").forEach((b) => b.remove()); true');
@@ -313,7 +313,7 @@ async function main() {
     await openDay27();
     check(await text('.sheet.summary .tile.km .tv') === 'km unavailable - tap to retry', 'the summary reads "km unavailable - tap to retry"');
     const started27 = await ev('[...document.querySelectorAll(".time-edit button")].map((b) => b.textContent)');
-    check(/^Started 08:54/.test(started27[0]), 'Part 1h: the 27 Nov summary reads Started 08:54', started27);
+    check(/^Started 8:54 am/.test(started27[0]), 'Part 1h: the 27 Nov summary reads Started 8:54 am', started27);
     // no TomTom key: says so, no request
     await ev('WaypointDebug.S.settings.tomtomKey = ""; window.__tt = []; true');
     await click('.sheet.summary .tile.km');

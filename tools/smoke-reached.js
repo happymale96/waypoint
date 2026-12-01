@@ -221,12 +221,12 @@ async function main() {
     check(await ev('window.__gcp.length') === gcpBefore, 'the stamp came from the watch update (no getCurrentPosition in between)');
     await gpsNear(ids[0], 60);
     const a1 = await ev('(() => { const s = ' + planStop(ids[0]) + '; return { src: s.reachedSource, at: s.reachedAt, line: ' + card(0) + '.querySelector(".reached-line").textContent, btns: [...' + card(0) + '.querySelectorAll(".stop-btns button.ok")].map((b) => b.textContent), toast: document.getElementById("toast").hidden ? "" : document.getElementById("toast").textContent, status: document.getElementById("timesFrom").textContent }; })()');
-    check(a1.src === 'auto' && /^Reached \d\d:\d\d · auto\s*Undo$/.test(a1.line), 'stop 1 shows "Reached hh:mm · auto" with a small Undo', a1.line);
+    check(a1.src === 'auto' && /^Reached \d{1,2}:\d\d [ap]m · auto\s*Undo$/.test(a1.line), 'stop 1 shows "Reached hh:mm · auto" with a small Undo', a1.line);
     check(a1.btns.length === 1 && a1.btns[0] === '📷 PROOF', 'its one primary button now reads 📷 PROOF (a delivery: the DONE spot asks for the proof)', a1.btns);
     const col1 = await btnColours();
     check(col1.act === 'proof' && col1.btn.bg !== col0.btn.bg && col1.btn.bg === 'rgb(245, 166, 35)', '📷 PROOF is the solid amber (no longer the REACHED blue-grey)', col1);
-    check(/^Reached .+ \d\d:\d\d \(auto\) · Undo$/.test(a1.toast), 'toast: "Reached <name> hh:mm (auto) · Undo"', a1.toast);
-    check(/^On site at .+ since \d\d:\d\d$/.test(a1.status), 'status line: "On site at <name> since hh:mm"', a1.status);
+    check(/^Reached .+ \d{1,2}:\d\d [ap]m \(auto\) · Undo$/.test(a1.toast), 'toast: "Reached <name> hh:mm (auto) · Undo"', a1.toast);
+    check(/^On site at .+ since \d{1,2}:\d\d [ap]m$/.test(a1.status), 'status line: "On site at <name> since hh:mm"', a1.status);
     check(a1.status.includes('Alpha') || a1.status.includes('Beta') || a1.status.includes('Gamma'), 'the status line names the stop', a1.status);
     const h1 = await ev(card(0) + '.getBoundingClientRect().height');
     check(h1 - h0 < 24, 'card height grows by at most one text line (' + Math.round(h1 - h0) + ' px)', { h0, h1 });
@@ -278,7 +278,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 50)); const s = ${planStop(ids[0])}; return { mid, status: s.status || null, src: s.reachedSource, after: b().textContent, sheet: !!document.getElementById('proofSheet') }; })()`);
     check(guard.mid === '📷 PROOF' && guard.src === 'tap', 'the first tap turned REACHED into 📷 PROOF (source "tap")', guard);
     check(guard.status === null && guard.after === '📷 PROOF' && !guard.sheet, 'the second tap 100 ms later did not complete the stop (no proof sheet either)', guard);
-    check(/^Reached \d\d:\d\d\s*Undo$/.test(await text('.timeline .card.stop .reached-line')), 'a manual tap shows "Reached hh:mm" (no "auto")', await text('.timeline .card.stop .reached-line'));
+    check(/^Reached \d{1,2}:\d\d [ap]m\s*Undo$/.test(await text('.timeline .card.stop .reached-line')), 'a manual tap shows "Reached hh:mm" (no "auto")', await text('.timeline .card.stop .reached-line'));
     await ev('(() => { window.__gps = ' + JSON.stringify(GPS_FAR) + '; return true; })()');
     const eta2Before = await ev(planStop(ids[1]) + '.arriveAt');
     await advanceMin(12);
@@ -373,10 +373,10 @@ async function main() {
     const D = '(\\d+ h \\d\\d min|\\d+ min)';
     check(new RegExp('^Driving ' + D + ' · On site ' + D + ' · Between stops ' + D + ' \\(part estimated\\)$').test(sumLine), 'summary: "Driving … · On site … · Between stops … (part estimated)"', sumLine);
     const rows = await ev('[...document.querySelectorAll("#sumSplit .ts-stop")].map((r) => r.querySelector(".ts-name").textContent + "|" + r.querySelector(".ts-times").textContent)');
-    check(rows.length === 3 && rows.every((r) => /\|left prev \d\d:\d\d( · nav \d\d:\d\d)? · arr ~?\d\d:\d\d · done \d\d:\d\d$/.test(r)), 'per stop "left prev · [nav ·] arr · done" (3 rows: name, then times)', rows);
+    check(rows.length === 3 && rows.every((r) => /\|left prev \d{1,2}:\d\d [ap]m( · nav \d{1,2}:\d\d [ap]m)? · arr ~?\d{1,2}:\d\d [ap]m · done \d{1,2}:\d\d [ap]m$/.test(r)), 'per stop "left prev · [nav ·] arr · done" (3 rows: name, then times)', rows);
     check(rows.filter((r) => /arr ~/.test(r)).length === 1, 'exactly the double-tapped stop shows its arrival as "~hh:mm"', rows);
     check(!/ · nav /.test(rows[0]) && / · nav /.test(rows.find((r) => r.includes(stopName2)) || ''), 'stop 1 has no nav; stop 2 (navigation tapped) shows "nav hh:mm"', rows);
-    const m3 = /left prev (\d\d:\d\d) · nav (\d\d:\d\d)/.exec(rows[2]);
+    const m3 = /left prev (\d{1,2}:\d\d [ap]m) · nav (\d{1,2}:\d\d [ap]m)/.exec(rows[2]);
     check(!!m3 && m3[1] === m3[2], 'stop 3: the tap made on site at stop 2 starts the driving at DONE (nav = left prev, between 0)', rows[2]);
     const t1 = await text('.sheet.summary');
     check(!/null|undefined/.test(t1) && !/Plan vs actual/.test(t1), 'summary: no "null" / "undefined" text, no "Plan vs actual"');
@@ -442,7 +442,7 @@ async function main() {
     check(await ev('document.querySelectorAll("#sumSplitTile .split-legend .lg").length') === 4 && await ev('document.querySelectorAll("#sumSplitTile .split-bar span").length') >= 3, 'the bar shows the four buckets with a legend');
     const R = await ev('[...document.querySelectorAll("#sumSplit .ts-stop")].map((r) => ({ n: r.querySelector(".ts-name").textContent, t: r.querySelector(".ts-times").textContent }))');
     check(R.length === 3, 'three per-stop blocks', R);
-    const mins = (t, k) => { const m = new RegExp(k + ' (\\d\\d):(\\d\\d)').exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    const mins = (t, k) => { const m = new RegExp(k + ' (\\d{1,2}):(\\d\\d) ([ap])m').exec(t); return m ? (Number(m[1]) % 12 + (m[3] === 'p' ? 12 : 0)) * 60 + Number(m[2]) : null; }; // drawn 12-hour (block G)
     const dm = (a, b) => ((b - a) % 1440 + 1440) % 1440;
     const within1 = (a, b) => Math.abs(a - b) <= 1;
     const rY = R[1], rX = R[2];
@@ -459,7 +459,8 @@ async function main() {
     await click('.sheet.summary .sum-actions .row:first-child button:first-child'); // Copy summary
     await sleep(200);
     const copied = await ev('window.__copiedText || ""');
-    check(/Time split: Driving/.test(copied) && !/null|undefined|Plan vs actual|Drive \(est/.test(copied), 'Copy summary: the time split instead of the old estimate, no "Plan vs actual", no "null"', copied.slice(0, 200));
+    const sumTxt = await ev('document.getElementById("sumText").textContent');
+    check(copied === sumTxt && /^Day done \d{1,2}:\d\d [ap]m · /.test(copied) && !/null|undefined|Plan vs actual|Drive \(est/.test(copied), 'Copy summary: exactly the group text SEND TO GROUP shares (block G), no "null"', copied.slice(0, 200));
 
     console.log('9. auto-reach only where something can be done (J1 pickup A -> delivery B, J2 pickup C -> delivery D)');
     await send('Emulation.clearDeviceMetricsOverride');

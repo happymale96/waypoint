@@ -209,7 +209,7 @@ async function main() {
     console.log('Part 1: the pinned strip, open stops first');
     const st1 = await ev('(() => { const s = document.getElementById("routeStrip"), v = document.getElementById("view"); return { first: v.firstElementChild === s, text: s && s.textContent, n: document.getElementById("stopsLeft").textContent, min: document.getElementById("minLeft").textContent, arr: document.getElementById("endArrive").textContent, pos: s && getComputedStyle(s).position, ws: s && getComputedStyle(s).whiteSpace }; })()');
     check(st1.first && st1.text === st1.n + ' stops · ' + st1.min + ' · arrive ' + st1.arr, '#routeStrip is the first child of the Route view and reads "<N> stops · <duration> · arrive <HH:MM>" from the same totals', st1);
-    check(/^4 stops · \d+ h \d+ min · arrive \d\d:\d\d$|^4 stops · \d+ min · arrive \d\d:\d\d$/.test(st1.text) && st1.pos === 'sticky' && st1.ws === 'nowrap', 'e.g. "' + st1.text + '"; sticky, one line', st1);
+    check(/^4 stops · \d+ h \d+ min · arrive \d{1,2}:\d\d [ap]m$|^4 stops · \d+ min · arrive \d{1,2}:\d\d [ap]m$/.test(st1.text) && st1.pos === 'sticky' && st1.ws === 'nowrap', 'e.g. "' + st1.text + '"; sticky, one line', st1);
     await ev('window.scrollTo(0, document.documentElement.scrollHeight), true');
     await sleep(150);
     const pin = await ev('(() => { const s = document.getElementById("routeStrip").getBoundingClientRect(), h = document.querySelector(".topbar").getBoundingClientRect(); return { y: window.scrollY, top: Math.round(s.top), hb: Math.round(h.bottom), hgt: Math.round(s.height) }; })()');
@@ -377,7 +377,7 @@ async function main() {
     check(await ev('(() => { const l = document.getElementById("onBoardList"); return l.lastElementChild.id === "takeBackBtn" && l.lastElementChild.textContent === "Took back an item"; })()'), 'the last row is the button "Took back an item"');
     const sheetRows = async () => { await click('#takeBackBtn'); await waitFor('document.getElementById("takeBackSheet")', 'the take-back sheet'); return ev('({ title: document.querySelector("#takeBackSheet h3").textContent, rows: [...document.querySelectorAll("#takeBackSheet .takeback-row")].map((b) => b.textContent), heads: [...document.querySelectorAll("#takeBackSheet .ob-group")].map((b) => b.textContent) })'); };
     const s1 = await sheetRows();
-    check(s1.title === 'Took back an item' && JSON.stringify(s1.rows) === JSON.stringify(['Hydroseal — Carrier International 16:43', '(item) — Carrier International 16:43']) && JSON.stringify(s1.heads) === '["Carrier International"]', 'the sheet: grouped by place, "Hydroseal — Carrier International 16:43", "(item) — Carrier International 16:43"', s1);
+    check(s1.title === 'Took back an item' && JSON.stringify(s1.rows) === JSON.stringify(['Hydroseal — Carrier International 4:43 pm', '(item) — Carrier International 4:43 pm']) && JSON.stringify(s1.heads) === '["Carrier International"]', 'the sheet: grouped by place, "Hydroseal — Carrier International 16:43", "(item) — Carrier International 16:43"', s1);
     const tapRow = (i) => ev('document.querySelectorAll("#takeBackSheet .takeback-row")[' + i + '].click(), true');
     await advance(2 * 60000);
     await tapRow(1);
@@ -388,9 +388,9 @@ async function main() {
     check(JSON.stringify(lb.ev) === JSON.stringify([{ jobId: 'J2', item: '', place: 'Carrier International' }]) && lb.stop === 'done' && lb.job === 'done', 'a takeback day event; the stop and the job stay done', lb);
     await openBar();
     const wy = await ev('(() => { const L = [...document.querySelectorAll("#onBoardList > *")]; const i = L.findIndex((e) => e.textContent === "Just with me"); const r = L[i + 1]; return { label: document.getElementById("onBoardToggle").textContent, name: r && r.querySelector(".ob-name").textContent, sub: r && r.querySelector(".ob-sub").textContent, btns: r ? [...r.querySelectorAll("button")].map((b) => b.textContent) : [] }; })()');
-    check(/^With you: 1 item/.test(wy.label) && wy.name === '(item)' && wy.sub === 'not accepted at Carrier International · today 16:43' && wy.btns.join() === 'Dropped off,Deliver to…', 'With you, under Just with me: "(item)" / "not accepted at Carrier International · today 16:43", Dropped off + Deliver to…', wy);
+    check(/^With you: 1 item/.test(wy.label) && wy.name === '(item)' && wy.sub === 'not accepted at Carrier International · today 4:43 pm' && wy.btns.join() === 'Dropped off,Deliver to…', 'With you, under Just with me: "(item)" / "not accepted at Carrier International · today 16:43", Dropped off + Deliver to…', wy);
     const s2 = await sheetRows();
-    check(JSON.stringify(s2.rows) === JSON.stringify(['Hydroseal — Carrier International 16:43']), 'the sheet now lists only Hydroseal', s2.rows);
+    check(JSON.stringify(s2.rows) === JSON.stringify(['Hydroseal — Carrier International 4:43 pm']), 'the sheet now lists only Hydroseal', s2.rows);
     await ev('document.querySelector("#takeBackSheet").parentElement.click(), true');
     console.log('  Undo from the toast: all of it reversed');
     await ev('document.querySelector("#toast .toast-undo").click(), true');
@@ -405,8 +405,8 @@ async function main() {
     await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'the summary (B)');
     const smt = await ev('(document.getElementById("sumText") || {}).textContent || ""');
     const blk = (h) => smt.split('\n\n').find((b) => b.split('\n')[0] === h) || '';
-    check(blk('Delivered') === 'Delivered\n• Hydroseal: Sin Hai Cheong → Carrier International', 'Delivered one line fewer: only Hydroseal (block F summary lines)', smt);
-    check(blk('Not accepted') === 'Not accepted\n• (item): CL Hardware → Carrier International', 'the line "• (item): CL Hardware → Carrier International" under Not accepted', smt);
+    check(blk('Delivered') === 'Delivered\n• Hydroseal → Carrier International', 'Delivered one line fewer: only Hydroseal (block F summary lines)', smt);
+    check(blk('Not accepted') === 'Not accepted\n• (item) → Carrier International', 'the line "• (item) → Carrier International" under Not accepted', smt);
     check(blk('Still with me').split('\n').indexOf('• (item)') > 0, 'the item is listed under Still with me as "• (item)"', smt);
     await ev('document.querySelector(".backdrop").click(), true');
     const csv = await ev('(() => { const S = WaypointDebug.S; return DayLog.toCSV(DayLog.summarise(S.days["2026-11-30"], S.jobs, S.places)).trim().split("\\r\\n"); })()');

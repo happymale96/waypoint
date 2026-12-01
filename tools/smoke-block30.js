@@ -202,6 +202,8 @@ async function main() {
     const waitFor = async (expr, what, ms) => { const end = Date.now() + (ms || 10000); while (Date.now() < end) { if (await ev('(async () => !!(await (' + expr + ')))()').catch(() => false)) return true; await sleep(100); } const bn = await ev('(document.getElementById("banner") || {}).textContent || ""').catch(() => ''); throw new Error('timeout waiting for ' + what + (bn ? ' [banner: ' + bn + ']' : '') + (page.logs.length ? ' [page: ' + page.logs.join(' | ') + ']' : '')); };
     const click = (sel) => ev('(() => { const e = document.querySelector(' + JSON.stringify(sel) + '); if (!e) throw new Error("no " + ' + JSON.stringify(sel) + '); e.click(); return true; })()');
     const advance = (ms) => ev('window.__advance(' + ms + ')');
+    // block G Part 3: right after DONE with an unsent proof the send sheet is open (nothing shared); Later closes it as a driver would
+    const sheetAfterDone = async (what) => { const n = await ev('window.__shares.length'); await waitFor('document.getElementById("sendSheet")', 'the send sheet right after DONE (' + what + ')'); check(await ev('window.__shares.length') === n, 'block G: the send sheet opens right after DONE at ' + what + ', nothing shared'); await click('#sendSheetLater'); await waitFor('!document.getElementById("sendSheet")', 'Later closes it'); };
     const cardOf = (nm) => '[...document.querySelectorAll(".timeline .card.stop")].find((c) => { const n = c.querySelector(".nm") || c.querySelector(".title"); return n && n.textContent.indexOf(' + JSON.stringify(nm) + ') >= 0; })';
     const primary = (nm) => ev('(() => { const b = (' + cardOf(nm) + ').querySelector(".stop-btns button.ok"); return b ? b.textContent : null; })()');
     const tapPrimary = (nm) => ev('(() => { const b = (' + cardOf(nm) + ').querySelector(".stop-btns button.ok"); b.click(); return b.textContent; })()');
@@ -297,6 +299,7 @@ async function main() {
     await takeProof('Delta Works');
     await click('#proofSave');
     await waitFor(planStop('pD') + '.status === "done" && !document.getElementById("proofSheet")', 'Save & done at D', 20000);
+    await sheetAfterDone('D');
     const sendD = '(' + cardOf('Delta Works') + ').querySelector("button.send-group")';
     await waitFor(sendD, 'SEND TO GROUP on D');
     check(await ev('(' + sendD + ').textContent') === 'SEND TO GROUP', 'the done card reads SEND TO GROUP');
@@ -362,8 +365,8 @@ async function main() {
     await click('#routeEndDay');
     await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'End day: the summary');
     const sm = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumLines"), kids = [...s.querySelector("div").children]; return { dayRecap: !!document.getElementById("dayRecap"), idx: kids.indexOf(r), txt: (document.getElementById("sumText") || {}).textContent || "", drop: [...document.querySelectorAll(".sum-dropped")].map((x) => x.textContent), all: s.textContent }; })()');
-    check(!sm.dayRecap && sm.idx === 1 && /\nDelivered\n• Panel: in hand → Carrier International\n• Fuse: in hand → Delta Works(\n|$)/.test(sm.txt), 'no extra sheet: the summary lines (done today) are at the top of the summary (block F)', sm);
-    check(sm.drop.length === 1 && /^Dropped off: Signed DO - Carrier International \d\d:\d\d \(place not recorded\)$/.test(sm.drop[0]) && sm.all.indexOf('()') < 0, 'the drop-off reads "(place not recorded)", never empty brackets', sm.drop);
+    check(!sm.dayRecap && sm.idx === 1 && /\nDelivered\n• Panel → Carrier International\n• Fuse → Delta Works(\n|$)/.test(sm.txt), 'no extra sheet: the summary lines (done today) are at the top of the summary (block F)', sm);
+    check(sm.drop.length === 1 && /^Dropped off: Signed DO - Carrier International \d{1,2}:\d\d [ap]m \(place not recorded\)$/.test(sm.drop[0]) && sm.all.indexOf('()') < 0, 'the drop-off reads "(place not recorded)", never empty brackets', sm.drop);
     await click('#closeDay');
     await waitFor('document.getElementById("reopenDay")', 'Close day from that same summary');
     check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'no page exceptions (world A)', page.logs);
@@ -400,7 +403,7 @@ async function main() {
     await waitFor('WaypointDebug.S.days["2026-11-27"].closed === true', 'closed by the tap');
     const c27 = await ev('(async () => { const d = WaypointDebug.S.days["2026-11-27"], st = await WPStore.get("daylogs", "2026-11-27"); return { endedAt: d.endedAt, stored: st.closed && st.endedAt, totals: st.totals, sub: document.querySelector(".sheet.summary .sum-sub").textContent }; })()');
     check(c27.endedAt === '2026-11-27T08:02:00.000Z' && c27.stored === c27.endedAt, 'ended at its last event (the ARRIVED, 16:02 local), never now; saved', c27);
-    check(c27.totals && c27.totals.jobsDone === 1 && /closed 27 Nov.* 16:02/.test(c27.sub), 'totals stored; the header reads closed ... 16:02', c27);
+    check(c27.totals && c27.totals.jobsDone === 1 && /closed 27 Nov.* 4:02 pm/.test(c27.sub), 'totals stored; the header reads closed ... 4:02 pm', c27);
 
     console.log('Part 5: the one-time clean-up of the 29 Nov test ids');
     // put the test's proof (with a photo), its Signed DO entry and its day events in place, then let the clean-up run again

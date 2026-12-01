@@ -108,13 +108,13 @@ console.log('16. regression (24 Nov): TomTom unavailable -> the estimated order 
     const r = await Providers.routeLeg(Pa, Pb, null, 'KEY');
     TT.remember(mem, a, b, NOWB, r, NOWB);
     ok(mem.pairs['A>B@day'] && mem.pairs['A>B@day'][0].s === 1500 && r.seconds === 2400, 'stored 1500 (historic), not 2400 (live)', mem.pairs);
-    ok(TT.learnedLine(mem, NOWB) === 'Learned: 1 pair · last typical time from TomTom: today 10:05', 'Settings line after a typical time', TT.learnedLine(mem, NOWB));
+    ok(TT.learnedLine(mem, NOWB) === 'Learned: 1 pair · last typical time from TomTom: today 10:05 am', 'Settings line after a typical time', TT.learnedLine(mem, NOWB));
     body = { routes: [{ summary: { lengthInMeters: 9000, travelTimeInSeconds: 2600 } }] }; // no historic field
     const r2 = await Providers.routeLeg(Pb, Pa, null, 'KEY');
     TT.remember(mem, b, a, NOWB + 60000, r2, NOWB + 60000);
     ok(r2.typicalSeconds === null && !mem.pairs['B>A@day'] && mem.pairs['A>B@day'].length === 1, 'no historic field: nothing stored for that pair (the live 2600 is not stored)', mem.pairs);
     ok(mem.last && mem.last.typical === false, 'the absence is recorded', mem.last);
-    ok(TT.learnedLine(mem, NOWB + 60000) === 'Learned: 1 pair · last typical time from TomTom: today 10:05 · last reply had no typical time', 'Settings line names the missing typical time', TT.learnedLine(mem, NOWB + 60000));
+    ok(TT.learnedLine(mem, NOWB + 60000) === 'Learned: 1 pair · last typical time from TomTom: today 10:05 am · last reply had no typical time', 'Settings line names the missing typical time', TT.learnedLine(mem, NOWB + 60000));
     ok(TT.learnedLine(mem, NOWB + 86400e3).indexOf('last typical time from TomTom: 24 Nov') > 0 && TT.learnedLine(TT.emptyMemory(), NOWB) === 'Learned: 0 pairs · last typical time from TomTom: none yet', 'another day -> a date; nothing yet -> "none yet"');
     const back = TT.normaliseMemory(JSON.parse(JSON.stringify(mem)));
     ok(back.lastTypicalAt === NOWB && back.last.typical === false, 'the record survives a save / Import (normaliseMemory)', back);

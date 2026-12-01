@@ -3,9 +3,9 @@
  * geolocation fix rules, and the place-record builders. Exports via module.exports (node) or window.Geo.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.Geo = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./clock.js'));
+  else root.Geo = factory(root.Clock);
+})(typeof self !== 'undefined' ? self : this, function (Clock) {
   'use strict';
 
   const SHORT_LINK_MSG = "Short links can't be read. In Google Maps, long-press the spot, copy the coordinates, and paste them here.";
@@ -212,16 +212,16 @@
     }
     return errs;
   }
-  // Long formatter (any stored shape): "Mon–Thu 12:30–13:30, Fri 13:00–14:30"
+  // Long formatter (any stored shape): "Mon–Thu 12:30 pm–1:30 pm, Fri 1:00 pm–2:30 pm" (12-hour, clock.js)
   function formatWindows(stored) {
-    return (stored || []).map((w) => (daysLabel(w.days) ? daysLabel(w.days) + ' ' : '') + w.from + '–' + w.to).join(', ');
+    return (stored || []).map((w) => (daysLabel(w.days) ? daysLabel(w.days) + ' ' : '') + Clock.range(w.from, w.to)).join(', ');
   }
   // Text after the "Lunch " prefix on the Places card ('' = nothing to show)
   function lunchCardText(stored) {
     if (!(stored || []).length) return '';
     const s = storedToSimple(stored);
     if (!s.fits) return formatWindows(stored);
-    return s.from + '–' + s.to + (s.friFrom ? ' · Fri ' + s.friFrom + '–' + s.friTo : '');
+    return Clock.range(s.from, s.to) + (s.friFrom ? ' · Fri ' + Clock.range(s.friFrom, s.friTo) : '');
   }
 
   // Contact name on a place: trimmed, at most 40 characters ('' when empty).

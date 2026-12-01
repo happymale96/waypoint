@@ -200,6 +200,8 @@ async function main() {
     const waitFor = async (expr, what, ms) => { const end = Date.now() + (ms || 10000); while (Date.now() < end) { if (await ev('(async () => !!(await (' + expr + ')))()').catch(() => false)) return true; await sleep(100); } const bn = await ev('(document.getElementById("banner") || {}).textContent || ""').catch(() => ''); throw new Error('timeout waiting for ' + what + (bn ? ' [banner: ' + bn + ']' : '') + (page.logs.length ? ' [page: ' + page.logs.join(' | ') + ']' : '')); };
     const click = (sel) => ev('(() => { const e = document.querySelector(' + JSON.stringify(sel) + '); if (!e) throw new Error("no " + ' + JSON.stringify(sel) + '); e.click(); return true; })()');
     const advance = (ms) => ev('window.__advance(' + ms + ')');
+    // block G Part 3: right after DONE with an unsent proof the send sheet is open (nothing shared); Later closes it as a driver would
+    const sheetAfterDone = async (what) => { const n = await ev('window.__shares.length'); await waitFor('document.getElementById("sendSheet")', 'the send sheet right after DONE (' + what + ')'); check(await ev('window.__shares.length') === n, 'block G: the send sheet opens right after DONE at ' + what + ', nothing shared'); await click('#sendSheetLater'); await waitFor('!document.getElementById("sendSheet")', 'Later closes it'); };
     const cardOf = (nm) => '[...document.querySelectorAll(".timeline .card.stop")].find((c) => { const n = c.querySelector(".nm") || c.querySelector(".title"); return n && n.textContent.indexOf(' + JSON.stringify(nm) + ') >= 0; })';
     const tapPrimary = (nm) => ev('(() => { const b = (' + cardOf(nm) + ').querySelector(".stop-btns button.ok"); b.click(); return b.textContent; })()');
     const planStop = (id) => 'WaypointDebug.S.plan.result.plans[0].stops.find((s) => s.placeId === ' + JSON.stringify(id) + ')';
@@ -240,8 +242,8 @@ async function main() {
     await endDayAndClose();
     const sm = await ev('(() => { const t = document.getElementById("sumText"), b = document.getElementById("sumSend"); return { text: t.textContent, label: b.textContent, bg: getComputedStyle(b).backgroundColor, rec: !!document.getElementById("sumRecap"), old: !!document.getElementById("sumWithYou") }; })()');
     const sl = sm.text.split('\n');
-    check(sl[0] === 'Day done 22:28 · 30 Nov', 'line 1: "Day done 22:28 · 30 Nov"', sl[0]);
-    check(/^1 stop · (\d+ km · )?\d+ h \d\d min out$/.test(sl[1]), 'line 2: "1 stop · … out" (the errand counts)', sl[1]);
+    check(sl[0] === 'Day done 10:28 pm · 30 Nov', 'line 1: "Day done 10:28 pm · 30 Nov"', sl[0]);
+    check(sl[1] === '' && !/ stops? · | min out/.test(sm.text), 'line 2 blank: no "N stops · km · out" line (block G)', sl[1]);
     check(sm.text.indexOf('Still with me\n• Gear → Alpha Works (tomorrow)\n• Pump → Beta Supply (tomorrow)') >= 0 && sm.text.indexOf('Pay bill') < 0 && sm.text.indexOf('Delivered') < 0, 'Still with me lists both in-hand items; errands not listed; empty groups left out', sl);
     check(sm.label === 'SEND TO GROUP' && sm.bg === 'rgb(37, 211, 102)' && !sm.rec && !sm.old, 'SEND TO GROUP, WhatsApp green; the old recap / Still with you lists are gone', sm);
     await click('#sumSend');
@@ -276,9 +278,9 @@ async function main() {
       + ' const btns = [...document.querySelectorAll("#previewStops button, #endCard button")]; const end = document.getElementById("endCard"), dc = document.getElementById("dayClosedCard");'
       + ' return { first: v.firstElementChild === s, second: s.nextElementSibling === l, strip: s.textContent, line: l.textContent, di: cards.map((c) => c.dataset.i), names: cards.map((c) => c.querySelector(".nm").textContent),'
       + ' nBtn: btns.length, allOff: btns.every((b) => b.disabled && !b.onclick), labels: [...new Set(btns.map((b) => b.textContent))].sort(), links: v.querySelectorAll("a[href]").length, endBeforeClosed: !!(dc && (end.compareDocumentPosition(dc) & Node.DOCUMENT_POSITION_FOLLOWING)),'
-      + ' fuel: !!document.getElementById("fuelBtn"), want: Preview.stripText(WaypointDebug.S.preview.plan, WaypointDebug.S.preview.departMs, Solver.formatDuration, Solver.formatETA) }; })()');
-    check(ui.first && ui.second && ui.strip === ui.want && /^2 stops · .+ · arrive \d\d:\d\d$/.test(ui.strip), 'the pinned strip with the preview\'s figures: "' + ui.strip + '"', ui);
-    check(ui.line === 'Plan for tomorrow · Tue 1 Dec · leaving 09:00', 'directly under it: "' + ui.line + '"', ui.line);
+      + ' fuel: !!document.getElementById("fuelBtn"), want: Preview.stripText(WaypointDebug.S.preview.plan, WaypointDebug.S.preview.departMs, Solver.formatDuration, Clock.hm) }; })()');
+    check(ui.first && ui.second && ui.strip === ui.want && /^2 stops · .+ · arrive \d{1,2}:\d\d [ap]m$/.test(ui.strip), 'the pinned strip with the preview\'s figures: "' + ui.strip + '"', ui);
+    check(ui.line === 'Plan for tomorrow · Tue 1 Dec · leaving 9:00 am', 'directly under it: "' + ui.line + '"', ui.line);
     check(JSON.stringify(ui.di) === '["0","1"]', 'the stop cards in plan order (data-i)', ui.di);
     check(ui.nBtn > 0 && ui.allOff && JSON.stringify(ui.labels) === JSON.stringify(['ARRIVED', 'MSG', 'REACHED', 'SKIP', 'WAZE', '▲', '▼']) && ui.links === 0 && !ui.fuel, 'every control disabled, no handler, no link (WAZE MSG REACHED SKIP ▲ ▼ ARRIVED)', ui);
     check(ui.endBeforeClosed, 'the end-point card, then the "Day closed" card of 30 Nov');
@@ -322,7 +324,7 @@ async function main() {
     await advance(2 * 60000);
     check(await ev('new Date().getDate()') === 1, 'clock past midnight (1 Dec)');
     await ev('WaypointDebug.render(), true');
-    check(await ev('!!document.getElementById("previewLine") && document.getElementById("previewLine").textContent === "Plan for tomorrow · Tue 1 Dec · leaving 09:00"'), 'the morning Route still shows the preview (no record for 1 Dec yet)');
+    check(await ev('!!document.getElementById("previewLine") && document.getElementById("previewLine").textContent === "Plan for tomorrow · Tue 1 Dec · leaving 9:00 am"'), 'the morning Route still shows the preview (no record for 1 Dec yet)');
     const end30 = (await rec('2026-11-30')).endedAt;
     await planTab();
     await ttQuiet();
@@ -356,6 +358,7 @@ async function main() {
       await advance(3000);
       await click('#proofSave');
       await waitFor(planStop(pid) + '.status === "done" && !document.getElementById("proofSheet")', 'Save & done at ' + nm, 20000);
+      await sheetAfterDone(nm);
       await waitFor('(' + cardOf(nm) + ').querySelector("button.send-group")', 'SEND TO GROUP on ' + nm);
     };
     const bannerText = () => ev('(() => { const b = document.getElementById("banner"); return b.hidden ? null : b.firstChild.textContent; })()');

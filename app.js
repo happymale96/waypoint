@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '132c9df1'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'f6fb114e'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -26,7 +26,7 @@
   }
   const uid = (p) => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const byName = (a, b) => a.name.localeCompare(b.name);
-  const fmt = (ms) => Solver.formatETA(ms);
+  const fmt = (ms) => Clock.hm(ms); // every clock time drawn on screen: "4:12 pm" (clock.js); the CSV and inputs keep 24-hour
   const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
 
   // ---------- state ----------
@@ -672,7 +672,7 @@
     const places = [];
     cands.forEach((c) => { let g = places.find((x) => x.place === c.place); if (!g) { g = { place: c.place, list: [] }; places.push(g); } g.list.push(c); });
     sh.body.append(...[].concat(...places.map((g) => [h('div', { class: 'ob-group' }, g.place)].concat(g.list.map((c) =>
-      h('button', { class: 'pick-row takeback-row', type: 'button', 'data-id': c.id, onclick: () => { sh.close(); applyTakeBack(c); } }, (c.item || '(item)') + ' — ' + c.place + ' ' + DL.fmtTime(Date.parse(c.at))))))),
+      h('button', { class: 'pick-row takeback-row', type: 'button', 'data-id': c.id, onclick: () => { sh.close(); applyTakeBack(c); } }, (c.item || '(item)') + ' — ' + c.place + ' ' + Clock.hm(Date.parse(c.at))))))),
     h('button', { type: 'button', onclick: sh.close }, 'Back'));
   }
   async function applyTakeBack(c) {
@@ -688,16 +688,42 @@
     try { Object.values(S.days).forEach((d) => { if ((d.events || []).some((e) => e.type === 'takeback' && e.looseId === id)) { DL.removeTakeBack(d, id); bgSaveDay(d); } }); } catch (e) { /* ignore */ }
     render();
   }
+  // the buttons a With you row has (a loose item: Dropped off, Deliver to…; an invoice line: Handed in). A tap on that item's Still with
+  // me line in the day summary offers the same buttons, same handlers; after() runs once the handler is done.
+  function boardBtns(it, after) {
+    if (it.kind !== 'loose') return null;
+    const run = (fn) => async () => { await fn(); if (after) after(); };
+    if (it.invoice) return h('div', { class: 'ob-btns' }, h('button', { class: 'small', type: 'button', 'data-act': 'handin', onclick: run(() => looseHandIn(it.looseId)) }, 'Handed in'));
+    return h('div', { class: 'ob-btns' },
+      h('button', { class: 'small', type: 'button', 'data-act': 'drop', onclick: run(() => looseDrop(it.looseId)) }, 'Dropped off'),
+      h('button', { class: 'small', type: 'button', 'data-act': 'deliver', onclick: run(() => looseDeliver(it.looseId)) }, 'Deliver to…'));
+  }
   function boardRow(it) {
+    if (it.invoice) { // "Invoice: <supplier> · <collected time>", one line, its only action Handed in
+      const lo = S.loose.find((x) => x.id === it.looseId);
+      return h('div', { class: 'ob-row', 'data-kind': it.kind, 'data-invoice': '1' }, h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, OnBoard.invoiceText(lo || it))), boardBtns(it));
+    }
     const when = it.fromAt ? OnBoard.whenLabel(it.fromAt) : '';
     const src = it.takenBack ? OnBoard.takenBackLine(it.takenBack) // "not accepted at Carrier International · today 16:43"
       : it.from ? 'from ' + dName(it.from) + (when ? ' · ' + when : '') : (it.kind === 'inhand' ? 'in hand' : '');
     const sub = [src, it.to ? '→ ' + dName(it.to) : ''].filter(Boolean).join(' ');
     return h('div', { class: 'ob-row', 'data-kind': it.kind },
       h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, it.item || '(item)'), sub ? h('div', { class: 'muted ob-sub' }, sub) : null),
-      it.kind === 'loose' ? h('div', { class: 'ob-btns' },
-        h('button', { class: 'small', type: 'button', 'data-act': 'drop', onclick: () => looseDrop(it.looseId) }, 'Dropped off'),
-        h('button', { class: 'small', type: 'button', 'data-act': 'deliver', onclick: () => looseDeliver(it.looseId) }, 'Deliver to…')) : null);
+      boardBtns(it));
+  }
+  // Handed in (an invoice line): ONLY from his tap; it leaves With you, Undo puts it back
+  async function looseHandIn(id) {
+    const it = S.loose.find((x) => x.id === id);
+    if (!it || it.status !== 'with-me' || tapsQuiet()) return;
+    await setLoose(OnBoard.handIn(S.loose, id, Date.now()));
+    toastUndo('Handed in', () => looseUndoHandIn(id));
+    render();
+  }
+  async function looseUndoHandIn(id) {
+    const it = S.loose.find((x) => x.id === id);
+    if (!it || it.status !== 'handed') return;
+    await setLoose(OnBoard.undoHandIn(S.loose, id));
+    render();
   }
   // the day event of a drop-off (only when the day has a record; the summary's "Dropped off" line comes from the loose store itself)
   function logDropoff(kind, it, at, place) {
@@ -855,7 +881,7 @@
   function jobCard(j, urgentList) {
     const parked = j.status === 'parked';
     const win = (j.arriveAfter || j.arriveBefore)
-      ? h('span', { class: 'chip win' }, [j.arriveAfter && 'after ' + j.arriveAfter, j.arriveBefore && 'before ' + j.arriveBefore].filter(Boolean).join(' · ')) : null;
+      ? h('span', { class: 'chip win' }, [j.arriveAfter && 'after ' + Clock.hmText(j.arriveAfter), j.arriveBefore && 'before ' + Clock.hmText(j.arriveBefore)].filter(Boolean).join(' · ')) : null;
     const editIt = () => openJobSheet(null, j); // a tap on either box (COLLECT / IN HAND, DELIVER) edits the job
     // the FIRST tag sits on the box of the stop it pins: the errand, the first pickup, or the delivery of a deliver-only job
     const firstTag = () => (j.firstStop ? [' ', h('span', { class: 'pill first first-tag' }, 'FIRST')] : null);
@@ -970,7 +996,7 @@
         st.pickups.forEach((p, i) => {
           if (p.done) { // already collected: shown, never changed
             body.append(h('div', { class: 'card done-pickup' }, h('div', { class: 'name' }, pName(p.placeId)), p.item ? h('div', { class: 'muted' }, p.item) : null,
-              h('div', { class: 'muted' }, 'Collected ' + (p.doneAt ? DL.fmtTime(Date.parse(p.doneAt)) + ' ' : '') + '- cannot change')));
+              h('div', { class: 'muted' }, 'Collected ' + (p.doneAt ? Clock.hm(Date.parse(p.doneAt)) + ' ' : '') + '- cannot change')));
             return;
           }
           body.append(h('div', { class: 'card' },
@@ -1620,7 +1646,7 @@
   }
   // The recap (what was done today, what is still with him): ARRIVED's own sheet, and the top of the summary End day opens
   function recapBlocks(s) {
-    const hm = DL.fmtTime;
+    const hm = Clock.hm;
     const block = (id, title, rows, empty) => h('div', { class: 'card sum-sec recap-sec', id }, h('div', { class: 'eyebrow' }, title + ' (' + rows.length + ')'),
       rows.length ? rows : h('div', { class: 'muted' }, empty));
     const row = (text, t) => h('div', { class: 'sum-line' }, h('div', { class: 'sl-main' }, text), t != null ? h('div', { class: 'sl-time' }, hm(t)) : null);
@@ -1767,7 +1793,7 @@
     if (delJobs.length && S.loose.some((x) => x.takenBack && delJobs.indexOf(x.takenBack.jobId) >= 0)) await setLoose(OnBoard.removeTakeBacks(S.loose, delJobs));
     if (day && delJobs.length) DL.removeTakeBacksOf(day, delJobs);
     if (day) { DL.recordUndo(day, { nowIso: new Date().toISOString(), stopId: stop.placeId }); bgSaveDay(day); }
-    if (stop.proofId) { voidProof(stop.proofId); await setLoose(OnBoard.removeSignedDo(S.loose, stop.proofId)); } // its photos stay; no SEND any more; a later PROOF makes a new one (its Signed DO entry goes too, unless dropped off)
+    if (stop.proofId) { voidProof(stop.proofId); await setLoose(OnBoard.removeInvoice(OnBoard.removeSignedDo(S.loose, stop.proofId), stop.proofId)); } // its photos stay; no SEND any more; a later PROOF makes a new one (its Signed DO entry goes too, unless dropped off)
     cur.stops[li] = Reached.undoDone(stop); // pending again; reachedAt / reachedSource stay (the stop is back to "reached")
     delete cur.stops[li].proofId;
     if (stop.leftOpen) { cur.stops[li].actions = stop.actions.concat(stop.leftOpen); delete cur.stops[li].leftOpen; } // the deliveries left open are back on the card
@@ -1833,7 +1859,7 @@
     const extraOf = () => dayExtra(day);
     const sum = () => DL.summarise(day, S.jobs, S.places, extraOf());
     const ro = () => !!opts.readOnly;
-    const hm = DL.fmtTime;
+    const hm = Clock.hm;
 
     // km of the day: the legs not held yet, first from the learned times (no request, also when the summary opens); then, on the
     // TAP (manual), each leg still missing is fetched from TomTom (one request per leg, through the shared limiter) and kept per
@@ -1889,7 +1915,7 @@
 
     function editTime(field, current) {
       const e = openSheet(field === 'startedAt' ? 'Started at' : 'Finished at');
-      const inp = h('input', { type: 'time', value: current != null ? hm(current) : '' });
+      const inp = h('input', { type: 'time', value: current != null ? DL.fmtTime(current) : '' });
       e.body.append(h('label', { class: 'field' }, '24-hour time (Asia/Kuala_Lumpur)'), inp, h('div', { class: 'sticky-actions' },
         h('button', { onclick: e.close }, 'Cancel'),
         h('button', { onclick: async () => { delete day.edits[field]; await saveDay(day); e.close(); draw(); } }, 'Reset'),
@@ -1958,8 +1984,24 @@
       // the day as one line per item (summary.js): Delivered / Collected only / Still with me / Not accepted / Cancelled, the same text
       // SEND TO GROUP shares (navigator.share({text}); nothing is recorded as sent). It replaces the old Collected / Delivered / Still
       // with you / Cancelled lists (and the recap End day used to put on top).
-      const sumText = Summary.text(day, { jobs: S.jobs, places: S.places, loose: S.loose, sum: s, nowMs: Date.now() });
-      const linesCard = h('div', { class: 'card sum-sec sum-lines', id: 'sumLines' }, h('div', { class: 'sum-text', id: 'sumText' }, sumText),
+      const sumLines = Summary.lines(day, { jobs: S.jobs, places: S.places, loose: S.loose, sum: s, nowMs: Date.now() });
+      const sumText = sumLines.map((l) => l.text).join('\n');
+      // a Still with me line whose item is in With you right now (and has buttons there) opens those same buttons; the rest is plain
+      const nowBoard = onBoardNow();
+      const tapRow = (ref) => (ref && ref.looseId ? nowBoard.find((x) => x.kind === 'loose' && x.looseId === ref.looseId) || null : null);
+      const textKids = [];
+      sumLines.forEach((l, k) => {
+        if (k) textKids.push('\n');
+        const r = tapRow(l.ref);
+        textKids.push(r ? h('span', { class: 'sum-tap', role: 'button', tabindex: '0', 'data-loose': r.looseId, onclick: () => openLineActions(r) }, l.text) : l.text);
+      });
+      function openLineActions(r) {
+        const lo = S.loose.find((x) => x.id === r.looseId);
+        const ls = openSheet(r.invoice ? OnBoard.invoiceText(lo || r) : (r.item || '(item)'));
+        ls.sheet.id = 'sumLineSheet';
+        ls.body.append(boardBtns(r, () => { ls.close(); draw(); }), h('button', { type: 'button', onclick: ls.close }, 'Back'));
+      }
+      const linesCard = h('div', { class: 'card sum-sec sum-lines', id: 'sumLines' }, h('div', { class: 'sum-text', id: 'sumText' }, textKids),
         h('button', { class: 'wa-big sum-send', id: 'sumSend', type: 'button', onclick: () => shareSummary(sumText) },
           h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), 'SEND TO GROUP'));
       const errands = sec('Errands done', 'errand', s.errands.map((e) => line(h('span', null, e.item, ' - ', e.place), hm(e.t))), 'No errands');
@@ -1983,8 +2025,8 @@
 
       // (the stored plan-vs-actual data stays in the day log; the section itself is no longer shown)
       const copyBtn = h('button', { class: 'grow', onclick: async () => {
-        const cs = sum(), csp = Reached.splitOfSummary(cs, Date.now());
-        toast((await copyText(DL.toWhatsApp(cs, csp && csp.v === 2 ? Reached.splitLine(csp, DL.fmtDur) : null))) ? 'Summary copied — paste into WhatsApp' : 'Could not copy');
+        const cs = sum(); // exactly the text SEND TO GROUP shares (DL.toWhatsApp, the old long text, is no longer used)
+        toast((await copyText(Summary.text(day, { jobs: S.jobs, places: S.places, loose: S.loose, sum: cs, nowMs: Date.now() }))) ? 'Summary copied — paste into WhatsApp' : 'Could not copy');
       } }, 'Copy summary');
       const csvBtn = h('button', { class: 'grow', onclick: () => downloadCsv(sum()) }, 'Download CSV');
       // an open day that is not today (End day cannot reach it once a newer day exists): ONE button, Close this day; it ends the
@@ -2207,7 +2249,7 @@
   }
 
   function closedDayCard(closed) { // "Day closed HH:MM" + View summary
-    const when = DL.dateKey(closed.closedAtMs) === DL.dateKey(Date.now()) ? DL.fmtTime(closed.closedAtMs) : DL.fmtDate(DL.dateKey(closed.closedAtMs)) + ' ' + DL.fmtTime(closed.closedAtMs);
+    const when = DL.dateKey(closed.closedAtMs) === DL.dateKey(Date.now()) ? Clock.hm(closed.closedAtMs) : DL.fmtDate(DL.dateKey(closed.closedAtMs)) + ' ' + Clock.hm(closed.closedAtMs);
     return h('div', { class: 'card day-closed', id: 'dayClosedCard' }, h('div', { class: 'title' }, 'Day closed ' + when),
       h('button', { class: 'primary', id: 'viewSummary', style: 'margin-top:10px', onclick: () => openSummary(closed.dayKey) }, 'View summary'));
   }
@@ -2377,7 +2419,7 @@
       const send = sendButton(stop);
       return h('div', { class: 'card stop done compact' + (send ? ' has-send' : '') }, h('div', { class: 'row spread' + (send ? ' send-row' : '') },
         h('div', { class: 'title' }, '✓ ' + (i + 1) + '. ' + tag + dName(place.name)),
-        h('div', { class: 'muted times' }, 'done ' + fmt(Date.parse(stop.doneAt))),
+        h('div', { class: 'muted times' }, Reached.doneLine(stop, fmt)), // "done 2:32 pm · 25 min on site"
         undoable ? h('button', { class: 'small undo', 'aria-label': 'Undo done', onclick: () => undoDone(stop, i) }, 'Undo') : null,
         send));
     }
@@ -2414,7 +2456,7 @@
     const more = h('div', { class: 'stop-more', hidden: !openStops.has(stop.placeId) },
       place.address ? h('div', null, place.address) : null,
       h('div', { class: 'times' }, fmt(stop.arriveAt) + ' → ' + fmt(stop.departAt) + estMark(curEst.stops.has(stop.placeId))),
-      todays.length ? h('div', null, 'Closed today: ' + todays.map((w) => w.from + '–' + w.to).join(', ')) : null,
+      todays.length ? h('div', null, 'Closed today: ' + todays.map((w) => Clock.range(w.from, w.to)).join(', ')) : null,
       stop.waitSec > 60 ? h('div', null, 'Wait ~' + Math.round(stop.waitSec / 60) + ' min here before service starts.') : null,
       stop.detour ? h('div', null, 'Detour: not urgent, but visited before the last urgent delivery.') : null,
       stop.closedWarning ? h('div', null, 'Closed: expected arrival falls inside a closed window.') : null);
@@ -2462,8 +2504,15 @@
   const moveRefusedText = (r) => "Can't move: " + r.item + ' is collected at ' + dName(pName(r.pickupId)) + ', so ' + dName(pName(r.deliverId)) + ' must come after it';
   const MANUAL_ORDER_TEXT = 'Manual order — tap PLAN to let the app reorder';
   const manualOrderNote = () => (S.plan && S.plan.manualOrder ? h('div', { class: 'muted manual-order', id: 'manualOrderNote', role: 'status' }, MANUAL_ORDER_TEXT) : null);
+  // a second ▲ / ▼ tap within 350 ms of the previous one is ignored (block G item 30: on the phone one press once moved a stop
+  // more than one place; not reproduced by click, real touch, a mid-day PLAN or a tap during a leg fetch - tools/smoke-blockg.js)
+  const MOVE_GUARD_MS = 350;
+  let lastMoveTapAt = -Infinity;
   async function moveTap(stop0, i0, dir) {
     if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
+    const tNow = performance.now();
+    if (tNow - lastMoveTapAt < MOVE_GUARD_MS) return;
+    lastMoveTapAt = tNow;
     stopTapped();
     const P = S.plan, cur = curPlan();
     const ls = liveStop(stop0, i0);
@@ -2531,7 +2580,10 @@
   // ---------- REACHED before DONE ----------
   // Reached on a proof stop (the DONE tap would complete a delivery whose item is collected: Proof.isProofStop over the same
   // OnBoard.doneSplit markDone uses): "📷 PROOF" (amber) in the DONE spot; every other stop keeps "✓ DONE".
-  const isProofStopNow = (stop) => !stop.fuel && Proof.isProofStop(stop, OnBoard.doneSplit(stop, S.jobs, placeNameOf));
+  // a reached collection at a supplier (Proof.isCollectionStop: a pickup to collect, no delivery on the stop) takes PROOF too
+  const stopPlaceType = (stop) => ((S.places[baseId(stop.placeId)] || placeOfStop(stop) || {}).type || '');
+  const proofKindNow = (stop) => (stop.fuel ? null : Proof.proofKindOf(stop, OnBoard.doneSplit(stop, S.jobs, placeNameOf), stopPlaceType(stop)));
+  const isProofStopNow = (stop) => !!proofKindNow(stop);
   const primaryBtn = (stop, i) => {
     const reached = Reached.isReached(stop), proof = reached && isProofStopNow(stop) && !keptProof(stop); // a kept proof: plain DONE
     return h('button', { class: 'small ok', 'data-act': proof ? 'proof' : reached ? 'done' : 'reached', onclick: () => primaryTap(stop, i) }, proof ? '📷 PROOF' : Reached.buttonLabel(stop));
@@ -2796,7 +2848,7 @@
     // nothing else completes nothing and stays as it is. Either way the notice names the item and where it is collected.
     const split = stop.fuel ? { apply: stop.actions || [], held: [], notice: null } : OnBoard.doneSplit(stop, S.jobs, placeNameOf);
     if (split.held.length && !split.apply.length) { banner(split.notice, 'info'); return; }
-    if (!proof && Proof.isProofStop(stop, split)) { openProofSheet(stop0, i0); return; }
+    if (!proof && !(opts && opts.noProof) && Proof.proofKindOf(stop, split, stopPlaceType(stop))) { openProofSheet(stop0, i0); return; } // noProof: No photo at a collection
     if (split.held.length) { stop.leftOpen = split.held; stop.actions = split.apply; } // Undo of this DONE puts them back on the card
     const proofJobs = new Set(proof ? proof.jobIds || [] : []);
     if (proof) stop.proofId = proof.id; // the done card's SEND TO GROUP; Undo voids it
@@ -2832,6 +2884,10 @@
     render();
     if (split.notice) banner(split.notice, 'info'); else dayCompleteBanner();
     afterStop('done'); // after DONE: the live look-ahead (Part F) or one next-stop re-time; never blocks
+    // a proof with photos not yet fully sent: the send sheet for it at once (nothing is shared until he taps; closing it leaves the
+    // SEND link on the done card). Not after No photo (no photos).
+    const pm = proof ? PF.meta.get(proof.id) || proof : null;
+    if (pm && pm.state === 'done' && (pm.photoIds || []).length && !pm.sentAt && !PF.sendSheet) openSendSheet(pm.id);
   }
 
   // ---------- PROOF OF DELIVERY (proof.js) ----------
@@ -2842,7 +2898,8 @@
   const PF = { meta: new Map(), files: new Map(), sheet: null, sendSheet: null }; // meta: proofId -> record (no blobs); files: proofId -> [File] (today's unsent); sendSheet: {sh, id}
   const WA_GLYPH = 'whatsapp-glyph.svg'; // copied byte-for-byte from the brand pack (README); never drawn by the app
   const proofDayKey = () => DL.dateKey(Date.now());
-  const stopItems = (split) => Proof.proofDeliveries(split).map((a) => deliverItem(a) || 'Item');
+  const stopItems = (split, coll) => (coll ? Proof.proofPickups(split).map((a) => a.item || 'Item') : Proof.proofDeliveries(split).map((a) => deliverItem(a) || 'Item'));
+  const stopJobIds = (split, coll) => (coll ? Proof.proofPickups(split) : Proof.proofDeliveries(split)).map((a) => a.jobId);
   function voidProof(id) {
     const m = PF.meta.get(id);
     if (m) m.state = 'void';
@@ -2874,6 +2931,7 @@
     const rest = Proof.restDue(n, two, m.sendStep === 1 ? 1 : 0, m.sentAt);
     const sh = openSheet(rest ? 'Step 2 of 2 - send the DO photos' : (m.placeName || 'Send to group'), () => {
       if (PF.sendSheet && PF.sendSheet.sh === sh) PF.sendSheet = null;
+      if (orderChecked) orderCheckedShow(); // "Order checked" stays 5 s more once the sheet is closed
       if (rest) clearStep2(m); // the Step 2 sheet closed: its "Send the rest" notification goes
     }, { stay: true });
     sh.sheet.id = 'sendSheet'; sh.sheet.classList.add('send-sheet'); sh.sheet.dataset.step = rest ? '2' : '1';
@@ -3010,11 +3068,10 @@
     const f = S.loc.lastFix;
     return f && f.ok && f.at != null && Math.abs(at - f.at) <= Proof.GPS_MAX_AGE_MS ? { lat: f.lat, lon: f.lng, acc: f.accuracy, at: f.at } : null;
   }
-  function newDraft(stop, split) {
+  function newDraft(stop, split, coll) {
     const place = placeOfStop(stop) || {}, saved = S.places[baseId(stop.placeId)] || place;
-    const dels = Proof.proofDeliveries(split);
-    return { id: uid('pf'), state: 'draft', dayKey: proofDayKey(), stopKey: stop.placeId, doneAt: null, placeId: baseId(stop.placeId), placeName: dName(saved.name || place.name || ''),
-      address: saved.address || place.address || '', jobIds: dels.map((a) => a.jobId), items: stopItems(split), receiver: '', noPhotoReason: '', gps: null, photoIds: [], sentAt: null, driveAt: null };
+    return Object.assign(coll ? { kind: 'collect' } : {}, { id: uid('pf'), state: 'draft', dayKey: proofDayKey(), stopKey: stop.placeId, doneAt: null, placeId: baseId(stop.placeId), placeName: dName(saved.name || place.name || ''),
+      address: saved.address || place.address || '', jobIds: stopJobIds(split, coll), items: stopItems(split, coll), receiver: '', noPhotoReason: '', gps: null, photoIds: [], sentAt: null, driveAt: null });
   }
   async function findDraft(stopKey) {
     const all = await Proof.listProofs();
@@ -3026,12 +3083,15 @@
     const ls = liveStop(stop0, i0);
     if (!ls || PF.sheet) return;
     const stop = ls.stop, split = OnBoard.doneSplit(stop, S.jobs, placeNameOf);
-    if (!Proof.isProofStop(stop, split)) return;
+    const pkind = Proof.proofKindOf(stop, split, stopPlaceType(stop));
+    if (!pkind) return;
+    const coll = pkind === 'collect'; // a collection at a supplier: Item photo + Invoice / DO photo, no Received by, No photo = done
     let draft = draft0 || null;
     if (!draft) { try { draft = await findDraft(stop.placeId); } catch (e) { draft = null; } }
     if (PF.sheet) return;
-    const proof = draft || newDraft(stop, split);
-    proof.items = stopItems(split); proof.jobIds = Proof.proofDeliveries(split).map((a) => a.jobId);
+    const proof = draft || newDraft(stop, split, coll);
+    if (coll) proof.kind = 'collect'; else delete proof.kind;
+    proof.items = stopItems(split, coll); proof.jobIds = stopJobIds(split, coll);
     let photos = [];
     if (draft) { try { photos = (await Proof.photosOf(draft.id)).sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0)); } catch (e) { photos = []; } }
     const urls = [];
@@ -3054,7 +3114,8 @@
     const pickFile = (k) => { fileKind = k; fileIn.value = ''; fileIn.click(); };
     // two capture buttons side by side: each opens the in-app camera (camera.js) for that kind
     const itemBtn = h('button', { class: 'primary', id: 'proofItemBtn', type: 'button', 'data-kind': 'item', onclick: () => openCamera('item') }, 'Item photo');
-    const doBtn = h('button', { class: 'primary', id: 'proofDoBtn', type: 'button', 'data-kind': 'do', onclick: () => openCamera('do') }, 'DO photo');
+    const doLabel = coll ? 'Invoice / DO photo' : 'DO photo';
+    const doBtn = h('button', { class: 'primary', id: 'proofDoBtn', type: 'button', 'data-kind': 'do', onclick: () => openCamera('do') }, doLabel);
     const thumbs = h('div', { class: 'proof-thumbs', id: 'proofThumbs' });
     const rcv = h('input', { id: 'proofReceiver', maxlength: String(Proof.RECEIVER_MAX), autocomplete: 'off', value: proof.receiver || '', placeholder: 'Name (optional)' });
     const saveBtn = h('button', { class: 'ok', id: 'proofSave', type: 'button' }, 'Save & done');
@@ -3065,7 +3126,14 @@
     const reasons = h('div', { class: 'proof-reasons', id: 'proofReasons', hidden: true },
       h('div', { class: 'muted' }, 'Why is there no photo?'),
       Proof.REASONS.map((r) => h('button', { class: 'chip-btn-r proof-reason', type: 'button', 'data-reason': r, onclick: () => finish(r) }, r)));
-    const noPhoto = h('button', { class: 'link-undo proof-nophoto', id: 'proofNoPhoto', type: 'button', onclick: () => { reasons.hidden = !reasons.hidden; } }, 'No photo');
+    // No photo: a delivery asks why (the reason chips); a collection is completed at once (no proof is kept)
+    const noPhoto = h('button', { class: 'link-undo proof-nophoto', id: 'proofNoPhoto', type: 'button', onclick: () => { if (coll) noPhotoCollect(); else reasons.hidden = !reasons.hidden; } }, 'No photo');
+    async function noPhotoCollect() {
+      if (busy) return;
+      close();
+      try { if (draft || photos.length) await Proof.deleteProof(proof.id); } catch (e) { /* ignore */ }
+      await markDone(stop0, i0, { noProof: true });
+    }
     const cancelBtn = h('button', { id: 'proofCancel', type: 'button', onclick: async () => { if (busy) return; close(); try { if (draft || photos.length) await Proof.deleteProof(proof.id); } catch (e) { /* ignore */ } } }, 'Cancel');
     function paint() {
       urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
@@ -3079,7 +3147,7 @@
         return list.length ? h('div', { class: 'proof-group', 'data-kind': k }, h('div', { class: 'proof-group-h' }, title), h('div', { class: 'proof-grid' }, list.map(thumb))) : null;
       };
       thumbs.replaceChildren(...[group('item', 'Item'), group('do', 'DO')].filter(Boolean));
-      [[itemBtn, 'item', 'Item photo'], [doBtn, 'do', 'DO photo']].forEach(([b, k, t]) => {
+      [[itemBtn, 'item', 'Item photo'], [doBtn, 'do', doLabel]].forEach(([b, k, t]) => {
         b.disabled = busy || nOf(k) >= MAXK;
         b.textContent = nOf(k) >= MAXK ? t + ' (' + MAXK + ' max)' : t;
       });
@@ -3106,7 +3174,7 @@
       try {
         const n = photos.filter((p) => Proof.kindOf(p) === Proof.kindOf(ph)).indexOf(ph) + 1 || 1;
         const name = Proof.galleryName(proof, Proof.kindOf(ph), n, ph.takenAt);
-        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : Proof.compose(ph.blob, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null });
+        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : coll ? Proof.composePlain(ph.blob) : Proof.compose(ph.blob, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null });
         make.then((b) => downloadBlob(b, name)).catch(() => { /* no gallery copy; the proof photo is kept */ });
       } catch (e) { /* never block the proof */ }
     }
@@ -3120,7 +3188,7 @@
     function openCamera(k) {
       if (busy || nOf(k) >= MAXK) return;
       Camera.open(k, {
-        label: k === 'do' ? 'DO photo' : 'Item photo', max: MAXK, count: nOf,
+        label: k === 'do' ? doLabel : 'Item photo', max: MAXK, count: nOf,
         onShot: async (blob, kk, src) => { const at = Date.now(); if (kk === 'do') await doShot(blob, at, Camera.view()); else await addPhoto(blob, 'item', at, src, true); },
         onFallback: (kk) => pickFile(kk), // inside the tap: the file input opens the phone's camera app
         onGallery: k === 'do' ? () => { galleryIn.value = ''; galleryIn.click(); } : null, // inside the tap
@@ -3142,7 +3210,7 @@
     });
     async function saveDraft() {
       proof.photoIds = photos.map((p) => p.id);
-      proof.receiver = rcv.value.trim().slice(0, Proof.RECEIVER_MAX);
+      proof.receiver = coll ? '' : rcv.value.trim().slice(0, Proof.RECEIVER_MAX);
       await Proof.putProof(proof);
       draft = proof;
     }
@@ -3175,17 +3243,17 @@
       busy = true; paint();
       status.textContent = reason == null ? 'Stamping photos…' : 'Saving…';
       try {
-        proof.receiver = rcv.value.trim().slice(0, Proof.RECEIVER_MAX);
+        proof.receiver = coll ? '' : rcv.value.trim().slice(0, Proof.RECEIVER_MAX);
         proof.doneAt = new Date().toISOString();
         const ls2 = liveStop(stop0, i0), split2 = ls2 && OnBoard.doneSplit(ls2.stop, S.jobs, placeNameOf);
-        if (split2) { proof.items = stopItems(split2); proof.jobIds = Proof.proofDeliveries(split2).map((a) => a.jobId); }
+        if (split2) { proof.items = stopItems(split2, coll); proof.jobIds = stopJobIds(split2, coll); }
         let stamped = [];
         if (reason == null) {
           for (const ph of photos) {
             const k = Proof.kindOf(ph);
             let blob;
-            // item: the band, logo and stamp lines (1600 px); DO: no band, no text (2000 px)
-            try { blob = k === 'do' ? await Proof.composeDo(ph.blob) : await Proof.compose(ph.blob, proof, { takenAt: ph.takenAt, gps: ph.gps || null }); } catch (e) { blob = ph.blob; } // undecodable: kept as taken
+            // item: the band, logo and stamp lines (1600 px; at a collection no stamp); DO / invoice: no band, no text (2000 px)
+            try { blob = k === 'do' ? await Proof.composeDo(ph.blob) : coll ? await Proof.composePlain(ph.blob) : await Proof.compose(ph.blob, proof, { takenAt: ph.takenAt, gps: ph.gps || null }); } catch (e) { blob = ph.blob; } // undecodable: kept as taken
             stamped.push({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null });
           }
           proof.noPhotoReason = '';
@@ -3208,17 +3276,18 @@
       close();
       if (stay) sendTap(proof.id); // the share first, while the tap still counts as the user's gesture
       // a delivery with at least one DO photo: ONE "Signed DO - <customer>" entry under With you (either button)
-      if (proof.counts && proof.counts.do > 0) { try { await setLoose(OnBoard.addSignedDo(S.loose, { proofId: proof.id, customer: proof.placeName, at: Date.parse(proof.doneAt) })); } catch (e) { /* never block the proof */ } }
+      // a collection with at least one invoice photo: ONE "Invoice: <supplier>" line under With you (Supplier invoices)
+      if (proof.counts && proof.counts.do > 0) { try { await setLoose(coll ? OnBoard.addInvoice(S.loose, { proofId: proof.id, supplier: proof.placeName, at: Date.parse(proof.doneAt) }) : OnBoard.addSignedDo(S.loose, { proofId: proof.id, customer: proof.placeName, at: Date.parse(proof.doneAt) })); } catch (e) { /* never block the proof */ } }
       if (stay) { await keepProofOnStop(stop0, i0, proof); return; }
       await markDone(stop0, i0, { proof });
     }
-    sh.body.replaceChildren(
-      h('div', { class: 'proof-items', id: 'proofItems' }, proof.items.map((t) => h('div', { class: 'act deliver' }, t))),
+    sh.body.replaceChildren(...[ // (replaceChildren turns a null into the text "null": only real nodes go in)
+      h('div', { class: 'proof-items', id: 'proofItems' }, proof.items.map((t) => h('div', { class: coll ? 'act collect' : 'act deliver' }, t))),
       h('div', { class: 'proof-take' }, itemBtn, doBtn), fileIn, galleryIn, thumbs,
-      h('label', { class: 'field', for: 'proofReceiver' }, 'Received by'), rcv,
+      coll ? null : h('label', { class: 'field', for: 'proofReceiver' }, 'Received by'), coll ? null : rcv,
       status, reasons,
       h('div', { class: 'proof-foot' }, noPhoto),
-      h('div', { class: 'sticky-actions proof-actions' }, cancelBtn, stayBtn, saveBtn));
+      h('div', { class: 'sticky-actions proof-actions' }, cancelBtn, stayBtn, saveBtn)].filter(Boolean));
     paint();
   }
   // "Save & send, still here": the saved proof rides on the open stop (stop.proofId); DONE later completes it with this proof
@@ -3266,7 +3335,7 @@
     PF.meta.set(id, v || Proof.voided(m, atIso));
     PF.files.delete(id);
     if (PF.sendSheet && PF.sendSheet.id === id) closeSendSheet();
-    await setLoose(S.loose.filter((x) => x.id !== OnBoard.signedDoId(id)));
+    await setLoose(OnBoard.removeInvoice(S.loose.filter((x) => x.id !== OnBoard.signedDoId(id)), id)); // an invoice line not yet handed in goes too
     const cur = curPlan();
     const open = cur ? cur.stops.find((s) => !s.status && s.proofId === id) : null;
     if (open) { delete open.proofId; await savePlan(); }
@@ -3483,7 +3552,8 @@
   function orderCheckedShow() {
     clearTimeout(orderCheckedTimer);
     orderChecked = true;
-    orderCheckedTimer = setTimeout(() => { orderChecked = false; const el = document.getElementById('reorderChecked'); if (el) el.remove(); }, ORDER_CHECKED_MS);
+    const off = () => { if (PF.sendSheet) { orderCheckedTimer = setTimeout(off, ORDER_CHECKED_MS); return; } orderChecked = false; const el = document.getElementById('reorderChecked'); if (el) el.remove(); };
+    orderCheckedTimer = setTimeout(off, ORDER_CHECKED_MS); // the send sheet after DONE is open: the line waits for it
   }
   const ORDER_CHECKED_MS = 5000;
   async function afterStop(trigger) {
@@ -3972,7 +4042,7 @@
     const lFrom = timeIn(simple0.from), lTo = timeIn(simple0.to), fFrom = timeIn(simple0.friFrom), fTo = timeIn(simple0.friTo);
     const friOn = h('input', { type: 'checkbox', id: 'friDiff', checked: !!(simple0.friFrom || simple0.friTo), style: 'width:auto;min-height:0' });
     const lunchErr = h('div', { class: 'error-text', role: 'alert', hidden: true });
-    const quick = (picks, fi, ti) => h('div', { class: 'quick' }, picks.map((r) => h('button', { type: 'button', class: 'small', onclick: () => { const [x, y] = r.split('-'); fi.value = x; ti.value = y; lunchErr.hidden = true; } }, r)));
+    const quick = (picks, fi, ti) => h('div', { class: 'quick' }, picks.map((r) => h('button', { type: 'button', class: 'small', onclick: () => { const [x, y] = r.split('-'); fi.value = x; ti.value = y; lunchErr.hidden = true; } }, r.split('-').map(Clock.hmText).join('-'))));
     const fridayBox = h('div', { hidden: !friOn.checked },
       quick(['12:30-14:30', '13:00-14:30'], fFrom, fTo),
       h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', { class: 'field' }, 'Friday from'), fFrom), h('div', { class: 'grow' }, h('label', { class: 'field' }, 'Friday to'), fTo)));

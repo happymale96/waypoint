@@ -319,6 +319,11 @@ button.ok[data-act="proof"] { background: var(--proof); color: var(--proof-text)
 .send-row { flex-wrap: nowrap; }
 .send-row > .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .send-row > .times { flex: none; white-space: nowrap; }
+/* a done card is ONE row at 360 px (block G: "done 2:32 pm · 25 min on site"): the place name is what gets cut */
+.card.stop.done.compact > .row { flex-wrap: nowrap; }
+.card.stop.done.compact > .row > .title { flex: 1 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.stop.done.compact > .row > .times { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.stop.done.compact > .row > button { flex: none; white-space: nowrap; }
 button.send-group { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; height: 32px; padding: 0 10px; font-size: 13px; font-weight: 700; letter-spacing: .03em; border-radius: 10px; background: var(--send); color: var(--send-text); border-color: var(--send); white-space: nowrap; }
 button.send-group .wa-glyph { height: 18px; width: 18px; margin: 0 2px 0 0; flex: none; }
 button.send-group.sent { background: var(--chip); color: var(--muted); border-color: var(--border); font-weight: 600; }
@@ -412,5 +417,6 @@ button.wa-big .wa-glyph { height: 28px; width: 28px; flex: none; }
 /* Block F: Plan for tomorrow (a preview on the Route tab: every control disabled), the day summary lines + SEND TO GROUP */
 .preview-line { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--chip); font-size: 14px; font-weight: 600; }
 .sum-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; }
+.sum-text .sum-tap { text-decoration: underline; text-decoration-color: var(--teal, #0d7a73); text-underline-offset: 3px; cursor: pointer; }
 button.wa-big.sum-send { margin-top: 10px; }
 

@@ -29,7 +29,7 @@ const closedRec = (date, endIso) => Object.assign(DL.newDay({ date, driverId: 'C
   ok(pv.date === '2026-12-01' && pv.plan.model.matrices === null && !('dayKey' in pv), 'W1: the preview is its own record (no matrices, not a day record)');
   ok(days['2026-11-30'].closed && days['2026-11-30'].endedAt === end && Object.keys(days).length === 1, 'W1: record 30 Nov still closed, end 22:28, no record for 1 Dec');
   ok(Preview.showing(pv, days, today), 'W1: the Route tab shows it (today closed, preview for tomorrow)');
-  ok(Preview.lineText(date) === 'Plan for tomorrow · Tue 1 Dec · leaving 09:00', 'W1: the line under the strip', Preview.lineText(date));
+  ok(Preview.lineText(date) === 'Plan for tomorrow · Tue 1 Dec · leaving 9:00 am', 'W1: the line under the strip', Preview.lineText(date));
 }
 // W2: then PLAN 1 Dec 00:01 -> no record for 1 Dec -> a live plan; the preview is discarded
 {

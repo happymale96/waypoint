@@ -14,9 +14,9 @@
  *  - lookAhead: after DONE / SKIP, live times for now (first-leg probe or full refresh) and a re-solve of the pending stops.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./budget.js'));
-  else root.TravelTimes = factory(root.Budget);
-})(typeof self !== 'undefined' ? self : this, function (Budget) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./budget.js'), require('./clock.js'));
+  else root.TravelTimes = factory(root.Budget, root.Clock);
+})(typeof self !== 'undefined' ? self : this, function (Budget, Clock) {
   'use strict';
 
   const MYT_MS = 8 * 3600e3;
@@ -240,7 +240,7 @@
   function bannerText(n, live, checked) {
     return 'Travel times: TomTom Routing — ' + n + ' request' + (n === 1 ? '' : 's') + (live ? ' (live)' : checked ? ' (route checked)' : '') + '.';
   }
-  // Settings -> Travel times: "Learned: N pairs · last typical time from TomTom: today HH:MM | 23 Nov | none yet"
+  // Settings -> Travel times: "Learned: N pairs · last typical time from TomTom: today 4:12 pm | 23 Nov | none yet"
   // (+ " · last reply had no typical time" when the most recent answer had none). Malaysia time.
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   function learnedLine(mem, nowMs) {
@@ -250,7 +250,7 @@
       const d = new Date(at + MYT_MS), now = new Date(nowMs + MYT_MS);
       const p2 = (x) => (x < 10 ? '0' : '') + x;
       when = d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)
-        ? 'today ' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes())
+        ? 'today ' + Clock.parts(d.getUTCHours(), d.getUTCMinutes())
         : d.getUTCDate() + ' ' + MON[d.getUTCMonth()] + (d.getUTCFullYear() !== now.getUTCFullYear() ? ' ' + d.getUTCFullYear() : '');
     }
     return 'Learned: ' + n + ' pair' + (n === 1 ? '' : 's') + ' · last typical time from TomTom: ' + when +

@@ -54,13 +54,13 @@ eq(Geo.validateSimple({ from: '12:00', to: '13:00', friFrom: '14:00', friTo: '13
 eq(Geo.validateSimple({ from: '12:00', to: '13:00', friFrom: '13:00', friTo: '14:30' }, true), [], 'valid Friday window');
 
 console.log('Places card text (after the "Lunch " prefix)');
-eq(Geo.lunchCardText([{ days: [1, 2, 3, 4, 5], from: '12:00', to: '13:00' }]), '12:00–13:00', 'simple window');
-eq(Geo.lunchCardText(stored), '12:30–13:30 · Fri 13:00–14:30', 'Friday difference');
+eq(Geo.lunchCardText([{ days: [1, 2, 3, 4, 5], from: '12:00', to: '13:00' }]), '12:00 pm–1:00 pm', 'simple window');
+eq(Geo.lunchCardText(stored), '12:30 pm–1:30 pm · Fri 1:00 pm–2:30 pm', 'Friday difference');
 eq(Geo.lunchCardText([{ days: [1, 2, 3, 4], from: '12:30', to: '13:30' }, { days: [5], from: '13:00', to: '14:30' }, { days: [6], from: '10:00', to: '11:00' }]),
-  'Mon–Thu 12:30–13:30, Fri 13:00–14:30, Sat 10:00–11:00', 'non-fitting shape keeps the long formatter');
+  'Mon–Thu 12:30 pm–1:30 pm, Fri 1:00 pm–2:30 pm, Sat 10:00 am–11:00 am', 'non-fitting shape keeps the long formatter');
 eq(Geo.lunchCardText([]), '', 'no windows = nothing');
 eq(Geo.lunchCardText(undefined), '', 'undefined = nothing');
-eq(Geo.formatWindows([{ days: [1, 2, 3, 4], from: '12:30', to: '13:30' }, { days: [5], from: '13:00', to: '14:30' }]), 'Mon–Thu 12:30–13:30, Fri 13:00–14:30', 'long formatter unchanged');
+eq(Geo.formatWindows([{ days: [1, 2, 3, 4], from: '12:30', to: '13:30' }, { days: [5], from: '13:00', to: '14:30' }]), 'Mon–Thu 12:30 pm–1:30 pm, Fri 1:00 pm–2:30 pm', 'long formatter (12-hour since block G)');
 
 console.log('\n' + passes + ' passed, ' + failures + ' failed');
 process.exit(failures ? 1 : 0);

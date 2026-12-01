@@ -241,10 +241,10 @@ function rest() {
   (function () {
     const late = best(input([errand('E1', 'O'), job('J6', { pickups: [{ placeId: 'C', item: 'Compressor', done: false }], deliveryPlaceId: 'O', arriveBefore: '09:40' })]));
     const v = late.violations.join(' | ');
-    ok(/^Office arrives \d\d:\d\d, must be before 09:40 — it has to come after Carrier \(Compressor is collected there\)$/.test(late.violations[0] || ''), 'C2 the collect-before-deliver reason', late.violations);
+    ok(/^Office arrives \d{1,2}:\d\d [ap]m, must be before 9:40 am — it has to come after Carrier \(Compressor is collected there\)$/.test(late.violations[0] || ''), 'C2 the collect-before-deliver reason', late.violations);
     ok(!/job |j_|J6/.test(v), 'C1 no job id in the text', v);
     const late2 = best(input([job('J4', { inHandItem: 'Gasket', deliveryPlaceId: 'E', arriveBefore: '09:30' })]));
-    eq(late2.violations, ['Arrive-before missed at Eastern Press: arrives 09:50, must be before 09:30 (Gasket to Eastern Press)'], 'C1 item and place instead of the job id');
+    eq(late2.violations, ['Arrive-before missed at Eastern Press: arrives 9:50 am, must be before 9:30 am (Gasket to Eastern Press)'], 'C1 item and place instead of the job id');
     const rt = Solver.retime(late, -1, DEP); // the re-time path (markLate) words it the same way
     ok(rt.violations.length === 1 && /it has to come after Carrier/.test(rt.violations[0]) && !/job /.test(rt.violations[0]), 'C2 the re-time keeps the wording', rt.violations);
   })();

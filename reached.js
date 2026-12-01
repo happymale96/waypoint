@@ -97,6 +97,18 @@
   const retimeDue = (lastMs, nowMs, intervalMs) => lastMs == null || nowMs - lastMs >= (intervalMs != null ? intervalMs : WATCH_RETIME_MS);
   // "Reached 14:10" / "Reached 14:10 · auto" (fmt = ms -> "HH:MM")
   const reachedText = (stop, fmt) => 'Reached ' + fmt(stop.reachedAt) + (stop.reachedSource === 'auto' ? ' · auto' : '');
+  // Time on site (block G): minutes = Math.round((done - reached) / 60000), never below 0 -> "25 min on site" / "1 h 12 min on site"
+  function onSiteText(reachedAt, doneAt) {
+    const r = typeof reachedAt === 'number' ? reachedAt : Date.parse(reachedAt), d = typeof doneAt === 'number' ? doneAt : Date.parse(doneAt);
+    if (reachedAt == null || doneAt == null || !isFinite(r) || !isFinite(d)) return '';
+    const m = Math.max(0, Math.round((d - r) / 60000));
+    return (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min') + ' on site';
+  }
+  // the done card's line: "done 2:32 pm · 25 min on site" with a Reached time (the one the Reached line shows), else "done 2:32 pm"
+  function doneLine(stop, fmt) {
+    const d = Date.parse(stop.doneAt), on = stop.reachedAt != null ? onSiteText(stop.reachedAt, d) : '';
+    return 'done ' + fmt(d) + (on ? ' · ' + on : '');
+  }
   // The stop the driver is on site at: the first stop that is reached and not done / skipped.
   const onSiteStop = (stops) => (stops || []).find((s) => isPending(s) && isReached(s)) || null;
 
@@ -473,5 +485,5 @@
 
   return { RADIUS_M, RADIUS_MIN, RADIUS_MAX, RADIUS_FLAG, STOPPED_MPS, STILL_MS, radiusOf, autoReachStep, MAX_ACCURACY_M, TAP_GUARD_MS, MIN_ON_SITE_MS, isReached, buttonLabel, tapIgnored, stampReached, undoReached, undoDone, carryForward,
     keptState, keepStateOf, stampNav, WATCH_OPTS, WATCH_RETIME_MS, shouldWatch, retimeDue,
-    reachedText, onSiteStop, canAutoReach, autoReachTarget, daySplit, dayTimeline, timelineEventsOfSummary, splitOfSummary, splitLine, stopLine, navReplaces };
+    reachedText, onSiteText, doneLine, onSiteStop, canAutoReach, autoReachTarget, daySplit, dayTimeline, timelineEventsOfSummary, splitOfSummary, splitLine, stopLine, navReplaces };
 });

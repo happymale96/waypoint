@@ -88,7 +88,7 @@ const day30 = () => DL.newDay({ date: '2026-11-30', driverId: 'Calvin' });
   const items = OB.onBoard({ jobs, loose: loose1, nameOf }, at(16, 51));
   const row = items.find((x) => x.looseId === 'takeback_J2_0');
   ok(row && row.kind === 'loose' && row.takenBack && OB.groupOf(row, { mode: 'plan', plan: { stops: [] }, jobs }) === 'Just with me', 'With you gains it, under Just with me');
-  ok(OB.takenBackLine(row.takenBack, at(16, 51)) === 'not accepted at Carrier International · today 16:43', 'its second line: "not accepted at Carrier International · today 16:43"', OB.takenBackLine(row.takenBack, at(16, 51)));
+  ok(OB.takenBackLine(row.takenBack, at(16, 51)) === 'not accepted at Carrier International · today 4:43 pm', 'its second line: "not accepted at Carrier International · today 4:43 pm"', OB.takenBackLine(row.takenBack, at(16, 51)));
   const in2 = OB.takeBack([], OB.takeBackCandidates({ jobs, loose: [] }, ctx)[2], at(16, 52))[0];
   ok(in2.id === 'takeback_JI_inhand' && in2.collectedFrom === '' && in2.item === 'Fuse', 'an in-hand job: id takeback_<job>_inhand, collectedFrom ""');
   ok(OB.undoTakeBack(loose1, 'takeback_J2_0').length === 0, 'Undo removes the item');

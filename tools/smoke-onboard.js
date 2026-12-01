@@ -275,7 +275,7 @@ async function main() {
     await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
     await waitFor('document.querySelector("#sumDropped")', 'the summary');
     const wy = await text('#sumDropped');
-    check(/Dropped off: printer ribbon \d\d:\d\d \(Home \(Bloomsvale\)\)/.test(wy || ''), 'the summary lists "Dropped off: printer ribbon HH:MM (Home (Bloomsvale))"', wy);
+    check(/Dropped off: printer ribbon \d{1,2}:\d\d [ap]m \(Home \(Bloomsvale\)\)/.test(wy || ''), 'the summary lists "Dropped off: printer ribbon HH:MM (Home (Bloomsvale))"', wy);
     check(!/Still with me|Collected only/.test(await text('#sumText') || ''), 'and nothing is with you at close (no Still with me / Collected only lines)', await text('#sumText'));
     await click('#closeDay');
     await waitFor('Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'the day to close');
@@ -283,7 +283,7 @@ async function main() {
     await waitFor('!document.querySelector(".backdrop")', 'the summary to close');
     await waitFor('document.querySelector("#dayClosedCard")', 'the Day closed card');
     const card = await ev('({ t: document.querySelector("#dayClosedCard").textContent, kids: document.getElementById("view").children.length, has: (s) => 0 })');
-    check(/^Day closed \d\d:\d\d.*View summary$/.test(card.t), 'one card: "Day closed HH:MM" with "View summary"', card.t);
+    check(/^Day closed \d{1,2}:\d\d [ap]m.*View summary$/.test(card.t), 'one card: "Day closed HH:MM" with "View summary"', card.t);
     const gone = await ev('({ endDay: !!document.querySelector("#routeEndDay"), fuel: !!document.querySelector("#fuelBtn"), times: !!document.querySelector("#timesFrom"), totals: !!document.querySelector("#routeTotals"), stops: document.querySelectorAll(".card.stop").length, btns: [...document.querySelectorAll("#view button")].map((b) => b.textContent) })');
     check(!gone.endDay && !gone.fuel && !gone.times && !gone.totals && gone.stops === 0 && card.kids === 1,'nothing else: no End day, fuel button, "Times from", ETA header or stop buttons', gone);
     check(JSON.stringify(gone.btns) === JSON.stringify(['View summary']), 'the only button is "View summary"', gone.btns);
@@ -306,7 +306,7 @@ async function main() {
     await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
     await waitFor('document.querySelector("#sumText")', 'the summary');
     const wy2 = await text('#sumText');
-    check(/\nCollected only\n• printer ribbon: Carrier International Sdn Bhd → with me(\n|$)/.test(wy2 || ''), 'Collected only lists the printer ribbon and where it came from', wy2);
+    check(/\nCollected only\n• printer ribbon from Carrier International Sdn Bhd(\n|$)/.test(wy2 || ''), 'Collected only lists the printer ribbon and where it came from', wy2);
     await click('#closeDay');
     await waitFor('Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'the day to close');
     await clickText('.sum-actions button', 'Back');
@@ -317,7 +317,7 @@ async function main() {
     check(await S('loose.length') === 1 && await S('loose[0].status') === 'with-me' && /^With you: 1 item/.test(await barText() || ''), 'after a reload the item is still stored and still with you');
     await clickText('#view button', 'View summary');
     await waitFor('document.querySelector("#sumText")', 'the closed day summary');
-    check(/printer ribbon: Carrier International Sdn Bhd → with me/.test(await text('#sumText') || ''), 'the closed day is re-rendered with the same rule');
+    check(/printer ribbon from Carrier International Sdn Bhd/.test(await text('#sumText') || ''), 'the closed day is re-rendered with the same rule');
 
     console.log('RUN 3 (fresh storage): PLAN on a running day keeps a skipped stop skipped');
     await fresh();
@@ -337,7 +337,7 @@ async function main() {
     await planNow(4); // Carrier (skipped, once) + the three live stops; before the fix the skipped job came back as a fifth stop
     const sk = await skippedCards();
     check(sk.length === 1 && /Carrier/.test(sk[0].t) && sk[0].undo, 'after PLAN: Carrier is still skipped, once, with "Undo skip"', sk);
-    check(!/\d\d:\d\d/.test(sk[0].t), 'the skipped stop shows no ETA', sk[0].t);
+    check(!/\d{1,2}:\d\d [ap]m/.test(sk[0].t), 'the skipped stop shows no ETA', sk[0].t);
     const afterPlan = await ev('(() => { const S = WaypointDebug.S, p = S.plan.result.plans[0]; return { names: p.stops.map((s) => s.placeId + ":" + (s.status || "")), carrier: p.stops.filter((s) => s.placeId === "carrier").length, first: p.stops[0].placeId + ":" + p.stops[0].status, jc: S.jobs.find((j) => j.id === "jc").status, jobs: S.jobs.length }; })()');
     check(afterPlan.carrier === 1 && afterPlan.first === 'carrier:skipped' && afterPlan.names.length === 4, 'the skipped stop is in its place, not added again', afterPlan.names);
     check(afterPlan.jc === 'pending' && afterPlan.jobs === jobsRun3 + 1, 'its job is still pending (not done) and no job was added or lost', afterPlan);
@@ -347,7 +347,7 @@ async function main() {
     await tab('plan');
     await planNow(4);
     const pendC = await ev('(() => { const p = WaypointDebug.S.plan.result.plans[0], s = p.stops.find((x) => x.placeId === "carrier"); const c = [...document.querySelectorAll(".timeline .card.stop")].find((x) => x.textContent.indexOf("Carrier") >= 0); return { n: p.stops.filter((x) => x.placeId === "carrier").length, status: s && s.status, arriveAt: s && s.arriveAt, txt: c ? c.textContent : "", skipped: document.querySelectorAll(".timeline .card.stop.skipped").length }; })()');
-    check(pendC.n === 1 && !pendC.status && pendC.skipped === 0 && pendC.arriveAt > 0 && /\d\d:\d\d/.test(pendC.txt), 'after Undo skip and PLAN: Carrier is pending, with an ETA', pendC);
+    check(pendC.n === 1 && !pendC.status && pendC.skipped === 0 && pendC.arriveAt > 0 && /\d{1,2}:\d\d [ap]m/.test(pendC.txt), 'after Undo skip and PLAN: Carrier is pending, with an ETA', pendC);
 
     console.log('RUN 3b (fresh storage): SKIP -> "Cancel job" on the Delta Works card (one job)');
     await fresh();
@@ -365,7 +365,7 @@ async function main() {
     await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
     await waitFor('/\\nCancelled\\n/.test((document.querySelector("#sumText") || {}).textContent || "")', 'the summary with a Cancelled group');
     const sc = await text('#sumText');
-    check(/\nCancelled\n• sensor: [^\n]+ → Delta Works(\n|$)/.test(sc), 'the summary shows the Cancelled line: • sensor: … → Delta Works', sc);
+    check(/\nCancelled\n• sensor → Delta Works(\n|$)/.test(sc), 'the summary shows the Cancelled line: • sensor → Delta Works', sc);
     check(!/sensor/.test(await text('.sum-sec.notdone') || ''), 'and not under Not done (never carried to tomorrow)', await text('.sum-sec.notdone'));
     await click('#closeDay');
     await waitFor('Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'the day to close');
@@ -406,7 +406,7 @@ async function main() {
     await planNow(4);
     await ev('(() => { const P = WaypointDebug.S.plan, p = P.result.plans[0], s = p.stops.find((x) => x.placeId === "d1"), d = new Date(); d.setHours(17, 0, 0, 0); s.arriveAt = d.getTime(); WaypointDebug.render(); window.__copied = null; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__copied = t; } } }); return true; })()');
     const eta = await ev('(() => { const c = [...document.querySelectorAll(".timeline .card.stop")].find((x) => x.querySelector(".nm") && x.querySelector(".nm").textContent.indexOf("Delta") === 0); return c ? c.querySelector(".times").textContent : null; })()');
-    check(eta === '17:00', 'the stop shows ETA 17:00', eta);
+    check(eta === '5:00 pm', 'the stop shows ETA 5:00 pm', eta);
     await ev('(() => { const c = [...document.querySelectorAll(".timeline .card.stop")].find((x) => x.querySelector(".nm") && x.querySelector(".nm").textContent.indexOf("Delta") === 0); [...c.querySelectorAll("button")].find((b) => b.textContent === "MSG").click(); return true; })()');
     await waitFor('window.__copied', 'the copied message');
     const copied = await ev('window.__copied');

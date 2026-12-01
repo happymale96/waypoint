@@ -253,6 +253,8 @@ async function main() {
     const waitFor = async (expr, what, ms) => { const end = Date.now() + (ms || 10000); while (Date.now() < end) { if (await ev('(async () => !!(await (' + expr + ')))()').catch(() => false)) return true; await sleep(100); } const bn = await ev('(document.getElementById("banner") || {}).textContent || ""').catch(() => ''); throw new Error('timeout waiting for ' + what + (bn ? ' [banner: ' + bn + ']' : '') + (page.logs.length ? ' [page: ' + page.logs.join(' | ') + ']' : '')); };
     const click = (sel) => ev('(() => { const e = document.querySelector(' + JSON.stringify(sel) + '); if (!e) throw new Error("no " + ' + JSON.stringify(sel) + '); e.click(); return true; })()');
     const advance = (ms) => ev('window.__advance(' + ms + ')');
+    // block G Part 3: right after DONE with an unsent proof the send sheet is open (nothing shared); Later closes it as a driver would
+    const sheetAfterDone = async (what) => { const n = await ev('window.__shares.length'); await waitFor('document.getElementById("sendSheet")', 'the send sheet right after DONE (' + what + ')'); check(await ev('window.__shares.length') === n, 'block G: the send sheet opens right after DONE at ' + what + ', nothing shared'); await click('#sendSheetLater'); await waitFor('!document.getElementById("sendSheet")', 'Later closes it'); };
     const cardOf = (nm) => '[...document.querySelectorAll(".timeline .card.stop")].find((c) => { const n = c.querySelector(".nm") || c.querySelector(".title"); return n && n.textContent.indexOf(' + JSON.stringify(nm) + ') >= 0; })';
     const primary = (nm) => ev('(() => { const b = (' + cardOf(nm) + ').querySelector(".stop-btns button.ok"); return b ? b.textContent : null; })()');
     const tapPrimary = (nm) => ev('(() => { const b = (' + cardOf(nm) + ').querySelector(".stop-btns button.ok"); b.click(); return b.textContent; })()');
@@ -270,12 +272,14 @@ async function main() {
     const order = await ev('WaypointDebug.S.plan.result.plans[0].stops.map((s) => s.placeId)');
     check(order.indexOf('pS') < order.indexOf('pC'), 'the pickup comes before its delivery', order);
 
-    console.log('1. PROOF only on the delivery stops');
+    console.log('1. PROOF on the delivery stops (and, since block G, a collection at a supplier: No photo completes it at once)');
     await reach('Supplier One');
-    check(await primary('Supplier One') === '✓ DONE', 'the pickup stop reads ✓ DONE (not a proof stop)');
+    check(await primary('Supplier One') === '📷 PROOF', 'the supplier pickup reads 📷 PROOF (block G: a collection proof)');
     await tapPrimary('Supplier One');
+    await waitFor('document.getElementById("proofSheet") && document.getElementById("proofDoBtn").textContent === "Invoice / DO photo" && !document.getElementById("proofReceiver")', 'the collection proof sheet at S');
+    await click('#proofNoPhoto');
     await waitFor(planStop('pS') + '.status === "done"', 'DONE at S');
-    check(!(await ev('!!document.getElementById("proofSheet")')), 'no proof sheet for a pickup');
+    check(!(await ev('!!document.getElementById("proofSheet") || !!document.getElementById("proofReasons") || !!document.getElementById("sendSheet")')), 'No photo at a collection: done at once, no reason chips, no send sheet');
     await reach('Office');
     check(await primary('Office') === '✓ DONE', 'the errand stop reads ✓ DONE');
     await tapPrimary('Office');
@@ -403,6 +407,7 @@ async function main() {
     await advance(30000);
     await click('#proofSave');
     await waitFor(planStop('pC') + '.status === "done" && !document.getElementById("proofSheet")', 'DONE at C through the sheet', 20000);
+    await sheetAfterDone('C');
     const p1 = (await proofs()).find((p) => p.state === 'done');
     check(p1 && p1.receiver === 'Encik Ali' && p1.photoIds.length === 4 && p1.sentAt == null && p1.driveAt === null && p1.items.join() === 'Gasket', 'proof done: receiver, 4 photos, sentAt / driveAt null', p1);
     const imgs = await ev(`(async () => { const p = (await Proof.listProofs()).find((x) => x.state === 'done'); const out = [];
@@ -465,6 +470,7 @@ async function main() {
     await ev('(() => { const r = document.getElementById("proofReceiver"); r.value = "Encik Ali"; r.dispatchEvent(new Event("change")); return true; })()');
     await click('#proofSave');
     await waitFor(planStop('pC') + '.status === "done"', 'DONE at C again', 20000);
+    await sheetAfterDone('C again');
     const p2 = (await proofs()).find((p) => p.state === 'done');
     check(p2 && p2.id !== p1.id && p2.photoIds.length === 1, 'a new proof, one photo (the removed one gone)', p2);
     const dims2 = await ev('Proof.getPhoto(' + JSON.stringify(p2 && p2.photoIds[0]) + ').then((ph) => createImageBitmap(ph.blob)).then((b) => [b.width, b.height])');
@@ -626,6 +632,7 @@ async function main() {
     await waitFor('document.querySelectorAll("#proofThumbs .proof-group[data-kind=do] .proof-thumb").length === 2', 'one gallery photo removed (1 item + 2 DO left)');
     await click('#proofSave');
     await waitFor('WaypointDebug.S.plan.result.plans[0].stops.find((s) => s.placeId === "pD").status === "done"', 'DONE at D through the file-input fallback', 30000);
+    await sheetAfterDone('D (file input)');
     const p9 = await ev('Proof.listProofs().then((a) => a.find((p) => p.state === "done")).then(async (p) => ({ counts: p.counts, n: p.photoIds.length, kinds: (await Proof.photosOf(p.id)).map((x) => x.kind).sort().join(), src: (await Proof.photosOf(p.id)).map((x) => x.srcW + "x" + x.srcH), dims: await Promise.all((await Proof.photosOf(p.id)).map(async (x) => { const b = await window.__bottom(x.blob); return x.kind + ":" + b.w + "x" + b.h; })) }))');
     check(p9.n === 3 && p9.kinds === 'do,do,item' && JSON.stringify(p9.counts) === '{"item":1,"do":2}', 'completed: 1 item (file input) + 1 DO (corner screen) + 1 DO (gallery)', p9);
     check(p9.src.indexOf('4000x3000') >= 0 && p9.src.indexOf('1600x1200') >= 0 && p9.src.indexOf('1200x1700') >= 0, 'srcW x srcH kept on the saved photos', p9.src);
@@ -667,6 +674,8 @@ async function main() {
     console.log('11. Save & send, still here (2 steps on): 1 item + 1 DO at Beta Customer; Signed DO under With you; DONE asks for no proof');
     await reach('Supplier One');
     await tapPrimary('Supplier One');
+    await waitFor('document.getElementById("proofNoPhoto")', 'the collection proof sheet at S (2nd world)');
+    await click('#proofNoPhoto');
     await waitFor(planStop('pS') + '.status === "done"', 'DONE at S (2nd world)');
     await reach('Beta Customer');
     const hR11 = await cardH('Beta Customer');

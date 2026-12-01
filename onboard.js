@@ -8,8 +8,9 @@
  * state = {jobs, loose, nameOf(placeId)?}; at = ms (default now). Loose items are NOT jobs: they never change job counts.
  *
  * LOOSE ITEM (persisted in collection "loose", one doc per item; in Export / Import as `looseItems`):
- *   {id, item, notes, collectedFrom, collectedAt (ISO), sourceJobId, status: 'with-me' | 'dropped' | 'converted',
- *    droppedAt?, droppedPlace?, convertedJobId?, convertedAt?, signedDo?, proofId?, takenBack?: {jobId, place, at}}
+ *   {id, item, notes, collectedFrom, collectedAt (ISO), sourceJobId, status: 'with-me' | 'dropped' | 'converted' | 'handed',
+ *    droppedAt?, droppedPlace?, convertedJobId?, convertedAt?, signedDo?, invoice?, handedAt?, proofId?, takenBack?: {jobId, place, at}}
+ *   invoice = a supplier's invoice / DO from a collection proof (id invoice_<proofId>); its only action is Handed in (status 'handed').
  *   takenBack = "Took back an item" (id takeback_<jobId>_<pickup index | 'inhand'>): the customer did not accept it at a delivery
  *   marked done; Undo of that DONE removes it.
  *   Created when a collect-only job is marked DONE (id loose_<jobId>; undo of that DONE removes it). Not cleared by End day.
@@ -20,12 +21,12 @@
  * Exports via module.exports (node) or window.OnBoard.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.OnBoard = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./clock.js'));
+  else root.OnBoard = factory(root.Clock);
+})(typeof self !== 'undefined' ? self : this, function (Clock) {
   'use strict';
 
-  const STATUS = ['with-me', 'dropped', 'converted'];
+  const STATUS = ['with-me', 'dropped', 'converted', 'handed'];
   const DROP_RADIUS_M = 150;
   const DROP_ACCURACY_M = 100; // a fix this good or better may name the place an item was dropped at
   const NO_PLACE = 'place not recorded'; // a drop-off whose place is not known: stored and shown as this, never as a blank
@@ -104,6 +105,21 @@
   }
   // the proof was voided (Undo of its DONE): its signed DO entry goes, unless he already dropped it off
   const removeSignedDo = (list, proofId) => (list || []).filter((x) => !(x.id === signedDoId(proofId) && x.status !== 'dropped'));
+  // A collection proof saved holding at least one invoice photo: ONE loose line for the supplier's invoice / DO (id invoice_<proofId>,
+  // never added twice), built like a Signed DO line. Its only action is Handed in; End day, a PLAN or time never clear it.
+  // info: {proofId, supplier, at (ms)}
+  const invoiceId = (proofId) => 'invoice_' + proofId;
+  function addInvoice(list, info) {
+    if (!info || !info.proofId) return list || [];
+    const id = invoiceId(info.proofId);
+    if ((list || []).some((x) => x.id === id)) return list || [];
+    const s = String(info.supplier || '').trim();
+    return (list || []).concat([{ id, item: 'Invoice: ' + s, notes: '', collectedFrom: s, collectedAt: isoOf(info.at != null ? info.at : Date.now()), invoice: true, proofId: info.proofId, status: 'with-me' }]);
+  }
+  // the proof was deleted / its DONE undone: its invoice line goes, unless he already handed it in
+  const removeInvoice = (list, proofId) => (list || []).filter((x) => !(x.id === invoiceId(proofId) && x.status !== 'handed'));
+  // the With you text of an invoice line: "Invoice: <supplier> · <collected time>"
+  const invoiceText = (x) => 'Invoice: ' + String((x && (x.collectedFrom || String(x.item || '').replace(/^Invoice:\s*/, ''))) || '').trim() + (x && x.collectedAt ? ' · ' + Clock.hm(toMs(x.collectedAt)) : '');
   const mapItem = (list, id, fn) => (list || []).map((x) => (x.id === id ? fn(Object.assign({}, x)) : x));
 
   function dropOff(list, id, atMs, placeName) {
@@ -121,6 +137,13 @@
   function setDropPlace(list, id, atMs, placeName) {
     return mapItem(list, id, (x) => { if (x.status === 'dropped' && toMs(x.droppedAt) === atMs && placeName) x.droppedPlace = placeName; return x; });
   }
+  // Handed in (an invoice line): it leaves With you; Undo puts it back
+  function handIn(list, id, atMs) {
+    return mapItem(list, id, (x) => { if (x.status === 'with-me') { x.status = 'handed'; x.handedAt = isoOf(atMs); } return x; });
+  }
+  function undoHandIn(list, id) {
+    return mapItem(list, id, (x) => { if (x.status === 'handed') { x.status = 'with-me'; delete x.handedAt; } return x; });
+  }
   function convert(list, id, jobId, atMs) {
     return mapItem(list, id, (x) => { if (x.status !== 'dropped') { x.status = 'converted'; x.convertedJobId = jobId; x.convertedAt = isoOf(atMs); } return x; });
   }
@@ -130,6 +153,7 @@
     const c = toMs(it.collectedAt);
     if (c != null && c > at) return false;
     if (it.status === 'dropped') { const d = toMs(it.droppedAt); return d != null && d > at; }
+    if (it.status === 'handed') { const d = toMs(it.handedAt); return d != null && d > at; }
     if (it.status === 'converted') {
       const cv = toMs(it.convertedAt);
       if (cv != null && cv > at) return true;
@@ -166,6 +190,7 @@
       if (!looseHeldAt(x, jobs, now)) return;
       const row = { key: 'loose:' + x.id, kind: 'loose', jobId: null, looseId: x.id, item: x.item || '', notes: x.notes || '', from: x.collectedFrom || '', fromAt: x.collectedAt || null, to: '', urgent: false };
       if (x.signedDo) row.signedDo = true;
+      if (x.invoice) row.invoice = true;
       if (x.takenBack) row.takenBack = Object.assign({}, x.takenBack);
       out.push(row);
     });
@@ -175,12 +200,12 @@
   // ---------- "With you" in groups ----------
   // groupBoard(onBoard items, ctx) -> [{title, items}] (non-empty groups only, in GROUPS order; inside a group the onBoard order).
   // ctx = {mode, plan, jobs}: mode 'closed' = today's day closed (End day, nothing planned since); 'plan' = today has a plan (the day
-  // runs); 'none' = no plan yet today. A loose item: Signed DOs (signedDo) or Just with me. A job / in-hand item: closed -> For
+  // runs); 'none' = no plan yet today. A loose item: Supplier invoices (invoice), Signed DOs (signedDo) or Just with me. A job / in-hand item: closed -> For
   // tomorrow; plan -> Deliver today while its delivery stop is on the plan with no status, else (skipped, not on the plan) For
   // tomorrow; none -> Deliver today when its job is pending, For tomorrow when parked.
-  const GROUPS = ['Deliver today', 'For tomorrow', 'Just with me', 'Signed DOs'];
+  const GROUPS = ['Deliver today', 'For tomorrow', 'Just with me', 'Signed DOs', 'Supplier invoices'];
   function groupOf(it, ctx) {
-    if (it.kind === 'loose') return it.signedDo ? GROUPS[3] : GROUPS[2];
+    if (it.kind === 'loose') return it.invoice ? GROUPS[4] : it.signedDo ? GROUPS[3] : GROUPS[2];
     const c = ctx || {};
     if (c.mode === 'closed') return GROUPS[1];
     if (c.mode === 'plan') {
@@ -241,7 +266,7 @@
     if (ms == null || isNaN(ms)) return '';
     const d = new Date(ms), n = new Date(nowMs != null ? nowMs : Date.now());
     const day0 = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-    const hm = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    const hm = Clock.hm(ms);
     const diff = Math.round((day0(n) - day0(d)) / 86400000);
     return (diff === 0 ? 'today' : diff === 1 ? 'yesterday' : d.getDate() + ' ' + MON[d.getMonth()]) + ' ' + hm;
   }
@@ -487,7 +512,7 @@
 
   return {
     STATUS, DROP_RADIUS_M, NO_PLACE, isCollectOnly, looseFromJob, addForJob, removeForJob, looseForCancel, addForCancel, dropOff, undoDrop, setDropPlace, convert, looseHeldAt,
-    signedDoId, addSignedDo, removeSignedDo,
+    signedDoId, addSignedDo, removeSignedDo, invoiceId, addInvoice, removeInvoice, invoiceText, handIn, undoHandIn,
     onBoard, barLabel, whenLabel, GROUPS, groupOf, groupBoard, takeBackId, takeBackCandidates, takeBack, undoTakeBack, removeTakeBacks, takenBackLine, distanceM, nearestPlace, summaryExtra, backfillKeys, backfill, runBackfillOnce, exportLoose, importLoose,
     skipNoticeDue, ackSkips, unackSkip,
     isDayRunning, jobsForPlan, closedRouteCard, cancelFromPlan, jobsOnCard, cancelInfo, cancelJobs, undoCancel, doneSplit, cancelOnDelete,

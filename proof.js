@@ -7,9 +7,9 @@
  * Photo blobs never go into localStorage or into storage.js collections.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(root);
-  else root.Proof = factory(root);
-})(typeof self !== 'undefined' ? self : this, function (root) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root, require('./clock.js'));
+  else root.Proof = factory(root, root.Clock);
+})(typeof self !== 'undefined' ? self : this, function (root, Clock) {
   'use strict';
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const KL_OFFSET_MS = 8 * 3600000; // Asia/Kuala_Lumpur: UTC+8, no daylight saving
@@ -31,7 +31,7 @@
   const klDay = (ms) => { const p = kl(ms); return p.y + '-' + pad2(p.mo + 1) + '-' + pad2(p.d); };
   const klDate = (ms) => { const p = kl(ms); return p.d + ' ' + MON[p.mo] + ' ' + p.y; }; // 26 Nov 2026
   const klHm24 = (ms) => { const p = kl(ms); return pad2(p.h) + ':' + pad2(p.mi); }; // 14:32
-  const klHm12 = (ms) => { const p = kl(ms); const h = p.h % 12 || 12; return h + ':' + pad2(p.mi) + ' ' + (p.h < 12 ? 'am' : 'pm'); }; // 2:32 pm
+  const klHm12 = (ms) => { const p = kl(ms); return Clock.parts(p.h, p.mi); }; // 2:32 pm (the shared display form, clock.js)
 
   // ---------- pure rules ----------
   // A proof stop: the DONE tap here would complete at least one delivery whose item is collected (doneSplit's apply list: a
@@ -42,6 +42,20 @@
     const apply = (split && split.apply) || [];
     return apply.some((a) => a && a.kind === 'deliver');
   }
+  // A collection proof stop (block G): at least one pickup still to collect (doneSplit's apply list), NO delivery action on the stop,
+  // not the fuel stop / end point, and the place's type is "supplier". An Office pickup, a stop that also delivers (it keeps the
+  // delivery proof only) and every other stop are not.
+  function isCollectionStop(stop, split, placeType) {
+    if (!stop || stop.fuel || stop.end || stop.isEnd || placeType !== 'supplier') return false;
+    if ((stop.actions || []).some((a) => a && a.kind === 'deliver')) return false;
+    return ((split && split.apply) || []).some((a) => a && a.kind === 'pickup');
+  }
+  // which proof a stop takes: 'deliver' | 'collect' | null
+  const proofKindOf = (stop, split, placeType) => (isProofStop(stop, split) ? 'deliver' : isCollectionStop(stop, split, placeType) ? 'collect' : null);
+  // the pickups a collection proof covers: [{jobId, item}]
+  const proofPickups = (split) => ((split && split.apply) || []).filter((a) => a && a.kind === 'pickup');
+  // a stored proof is a collection proof when it carries kind 'collect'; a proof without the marker is a delivery
+  const isCollection = (proof) => !!proof && proof.kind === 'collect';
   // The deliveries a proof covers (the same list): [{jobId, item}]
   function proofDeliveries(split) {
     return ((split && split.apply) || []).filter((a) => a && a.kind === 'deliver');
@@ -51,10 +65,11 @@
   const itemsText = (proof) => ((proof && proof.items) || []).map(cleanText).filter(Boolean).join(', ');
 
   // The WhatsApp caption: exactly one line, "Delivered: <customer>, <item>" (several items joined with ", "); plain text, no emoji.
+  // A collection proof: "Collected: <supplier>, <item>".
   function caption(proof) {
     const p = proof || {};
     const items = itemsText(p);
-    return 'Delivered: ' + cleanText(p.placeName) + (items ? ', ' + items : '');
+    return (isCollection(p) ? 'Collected: ' : 'Delivered: ') + cleanText(p.placeName) + (items ? ', ' + items : '');
   }
 
   // The text lines on the photo band, in order. shot = {takenAt, gps} of the one photo (default: the proof's own).
@@ -64,7 +79,7 @@
     const L = [cleanText(p.placeName)];
     const addr = cleanText(p.address);
     if (addr) L.push(addr);
-    if (at != null && isFinite(at)) L.push(klDate(at) + ' ' + klHm24(at));
+    if (at != null && isFinite(at)) L.push(klDate(at) + ' ' + klHm12(at));
     const g = s.gps !== undefined ? s.gps : p.gps;
     const fresh = g && isFinite(g.lat) && isFinite(g.lon) && at != null && g.at != null && Math.abs(at - toMs(g.at)) <= GPS_MAX_AGE_MS;
     L.push(fresh ? 'GPS ' + Number(g.lat).toFixed(5) + ', ' + Number(g.lon).toFixed(5) + (g.acc != null && isFinite(g.acc) ? ' ±' + Math.round(g.acc) + ' m' : '') : 'GPS not available');
@@ -353,6 +368,20 @@
     if (blob.size > MAX_BYTES) blob = await toBlob(c, Q2);
     return blob;
   }
+  // composePlain(rawBitmapOrBlob) -> JPEG Blob of an item photo at a collection: NO band, logo or text; EXIF orientation honoured,
+  // long side at most 1600 px, quality 0.8, 0.7 when over 400 KB (the item photo's own size rules).
+  async function composePlain(input) {
+    const bmp = await bitmapOf(input);
+    const k = Math.min(1, LONG_SIDE / Math.max(bmp.width, bmp.height));
+    const W = Math.max(1, Math.round(bmp.width * k)), H = Math.max(1, Math.round(bmp.height * k));
+    const c = root.document.createElement('canvas');
+    c.width = W; c.height = H;
+    c.getContext('2d').drawImage(bmp, 0, 0, W, H);
+    if (bmp.close && bmp !== input) bmp.close();
+    let blob = await toBlob(c, Q1);
+    if (blob.size > MAX_BYTES) blob = await toBlob(c, Q2);
+    return blob;
+  }
   // composeDo(rawBitmapOrBlob) -> JPEG Blob of a DO photo: no band, no logo, no text; EXIF orientation honoured, long side at most
   // 2000 px, quality 0.85, 0.75 when over 600 KB.
   const DO_LONG = 2000, DO_Q1 = 0.85, DO_Q2 = 0.75, DO_MAX_BYTES = 600 * 1024;
@@ -371,8 +400,8 @@
 
   return {
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
-    isProofStop, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
+    isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
     open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, voidAndPurge, saveStamped, usage, runRetention, persistOnce, persisted,
-    compose, composeDo, loadLogo,
+    compose, composeDo, composePlain, loadLogo,
   };
 });

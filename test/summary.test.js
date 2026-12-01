@@ -57,25 +57,24 @@ const figures = (w, km) => { const s = DL.summarise(w.day, w.jobs, places); s.km
 
 // ---------- the worked example ----------
 const EXPECTED = [
-  'Day done 17:58 · 30 Nov',
-  '6 stops · 149 km · 6 h 56 min out',
+  'Day done 5:58 pm · 30 Nov',
   '',
   'Delivered',
-  '• Fotek: in hand → Kumpulan Jebco (M)',
-  '• Delta servo: in hand → Eastern Press',
-  '• Supmea Flowmeter: UPS Kuala Lumpur → Eastern Press',
-  '• Hydroseal: Sin Hai Cheong (M) → Carrier International',
-  '• (item): CL Hardware → Carrier International',
+  '• Fotek → Kumpulan Jebco (M)',
+  '• Delta servo → Eastern Press',
+  '• Supmea Flowmeter → Eastern Press',
+  '• Hydroseal → Carrier International',
+  '• (item) → Carrier International',
   '',
   'Collected only',
-  '• Collect belt sample: Eastern Press → with me',
+  '• Collect belt sample from Eastern Press',
   '',
   'Still with me',
   '• 3 invoice do, to sign only → Futuristic Store Fixtures (tomorrow)',
   '• Ball → CL Hardware (tomorrow)',
   '',
   'Cancelled',
-  '• Tape: Xora Asia Malaysia Trading and Services → Carrier International',
+  '• Tape → Carrier International',
 ].join('\n');
 {
   const w = world();
@@ -83,12 +82,12 @@ const EXPECTED = [
   const got = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
   ok(got === EXPECTED, 'worked example: the whole text', got.split('\n'));
 }
-// ---------- km blank ----------
+// ---------- km blank: the totals line is no longer in the text (block G), so nothing changes ----------
 {
   const w = world();
   const got = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, null) });
-  ok(got.split('\n')[1] === '6 stops · 6 h 56 min out', 'km blank: line 2 drops the km segment', got.split('\n')[1]);
-  ok(got.split('\n').slice(2).join('\n') === EXPECTED.split('\n').slice(2).join('\n'), 'km blank: the rest unchanged');
+  ok(got.split('\n')[1] === '' && !/ stops · | min out/.test(got), 'no "N stops · N km · H h MM min out" line', got.split('\n')[1]);
+  ok(got === EXPECTED, 'km blank: the text unchanged');
 }
 // ---------- a taken-back item: Not accepted and Still with me ----------
 {
@@ -99,7 +98,7 @@ const EXPECTED = [
   DL.recordTakeBack(w.day, { nowIso: isoAt(30, 16, 50), jobId: 'J4', item: 'Hydroseal', place: 'Carrier International', looseId: cand.id });
   const b = Summary.build(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
   ok(!b.groups.Delivered.some((l) => /Hydroseal/.test(l)) && b.groups.Delivered.length === 4, 'taken back: not under Delivered', b.groups.Delivered);
-  ok(JSON.stringify(b.groups['Not accepted']) === JSON.stringify(['• Hydroseal: Sin Hai Cheong (M) → Carrier International']), 'taken back: "• Hydroseal: Sin Hai Cheong (M) → Carrier International" under Not accepted', b.groups['Not accepted']);
+  ok(JSON.stringify(b.groups['Not accepted']) === JSON.stringify(['• Hydroseal → Carrier International']), 'taken back: "• Hydroseal → Carrier International" under Not accepted', b.groups['Not accepted']);
   ok(JSON.stringify(b.groups['Still with me']) === JSON.stringify(['• Hydroseal', '• 3 invoice do, to sign only → Futuristic Store Fixtures (tomorrow)', '• Ball → CL Hardware (tomorrow)']), 'taken back: "• Hydroseal" under Still with me (collected first)', b.groups['Still with me']);
   const txt = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
   ok(txt.indexOf('\n\nNot accepted\n') > txt.indexOf('\n\nStill with me\n') && txt.indexOf('\n\nCancelled\n') > txt.indexOf('\n\nNot accepted\n'), 'group order: Delivered, Collected only, Still with me, Not accepted, Cancelled');
@@ -117,7 +116,7 @@ const EXPECTED = [
 }
 // ---------- one stop, under an hour ----------
 ok(Summary.totalsLine(1, 0.4, 45) === '1 stop · 0 km · 0 h 45 min out', '"1 stop", km rounded, H h MM', Summary.totalsLine(1, 0.4, 45));
-ok(Summary.headLine(at(30, 7, 5)) === 'Day done 07:05 · 30 Nov', 'head line: HH:MM · D Mon', Summary.headLine(at(30, 7, 5)));
+ok(Summary.headLine(at(30, 7, 5)) === 'Day done 7:05 am · 30 Nov', 'head line: h:mm am · D Mon', Summary.headLine(at(30, 7, 5)));
 
 console.log('\n' + passes + ' passed, ' + failures + ' failed');
 process.exit(failures ? 1 : 0);

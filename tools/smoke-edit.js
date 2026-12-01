@@ -569,7 +569,7 @@ async function main() {
     const L0 = await legsNow();
     // 6c: Eastern Press above Carrier = the Compressor delivered before it is collected
     await moveBtn('eastern', 'up');
-    await sleep(300);
+    await sleep(400); // past the 350 ms move-tap guard (block G)
     const bnr = (await text('#banner')).replace(/OK$/, '');
     check(bnr === "Can't move: Compressor is collected at Carrier, so Eastern Press must come after it", 'refused: the notice names the item', bnr);
     check(await order() === 'asian,carrier,eastern,klang' && await ev('!document.querySelector("#manualOrderNote")') && await legsNow() === L0, 'refused: order unchanged, no note, no request');

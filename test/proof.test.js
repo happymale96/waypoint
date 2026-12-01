@@ -77,8 +77,8 @@ console.log('stampLines');
 {
   const gps = { lat: 3.123454, lon: 101.543206, acc: 12.4, at: T0 - 60000 };
   const p = Object.assign({}, base, { receiver: 'Encik Ali', gps });
-  eq(Proof.stampLines(p, { takenAt: T0, gps }), ['Beta Customer', 'Lot 5, Jalan Kebun', '26 Nov 2026 14:32', 'GPS 3.12345, 101.54321 ±12 m', 'Received by: Encik Ali', 'Gasket'], 'all lines, in order');
-  eq(Proof.stampLines(Object.assign({}, base, { address: '' }), { takenAt: T0, gps: null }), ['Beta Customer', '26 Nov 2026 14:32', 'GPS not available', 'Gasket'], 'no address, no fix, no receiver');
+  eq(Proof.stampLines(p, { takenAt: T0, gps }), ['Beta Customer', 'Lot 5, Jalan Kebun', '26 Nov 2026 2:32 pm', 'GPS 3.12345, 101.54321 ±12 m', 'Received by: Encik Ali', 'Gasket'], 'all lines, in order');
+  eq(Proof.stampLines(Object.assign({}, base, { address: '' }), { takenAt: T0, gps: null }), ['Beta Customer', '26 Nov 2026 2:32 pm', 'GPS not available', 'Gasket'], 'no address, no fix, no receiver');
   eq(Proof.stampLines(p, { takenAt: T0, gps: Object.assign({}, gps, { at: T0 - 121000 }) })[3], 'GPS not available', 'a fix older than 2 minutes at capture: GPS not available');
   eq(Proof.stampLines(p, { takenAt: T0, gps: Object.assign({}, gps, { at: T0 - 120000 }) })[3], 'GPS 3.12345, 101.54321 ±12 m', 'a fix exactly 2 minutes old still counts');
   const long = Proof.stampLines(Object.assign({}, base, { items: ['Whole sample set with mech seal', 'Compressor assembly', 'Gasket kit'] }), { takenAt: T0, gps: null }).pop();
