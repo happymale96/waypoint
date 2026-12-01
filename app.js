@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'f6fb114e'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'ee731369'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -2414,14 +2414,16 @@
         h('span', { class: 'chip' }, 'Skipped'),
         h('button', { class: 'small undo', 'aria-label': 'Undo skip', onclick: () => undoSkip(stop, i) }, 'Undo skip')));
     }
-    if (st === 'done') { // done stops collapse to one line: tick, name, actual done time (+ SEND TO GROUP / SENT ✓ on a proof)
+    if (st === 'done') { // done stops collapse to one row (block H): [lead 36 px] [N. place] [time on site | Undo]
+      // the lead slot: the WhatsApp-glyph send button / grey ✓ (sent) when the proof has one, else a plain green ✓ (not a button)
+      // the right end: Undo on the last done stop, else the time ("25 min" with a Reached time, else the done time) - never both
       const undoable = i === lastDoneIdx(curPlan());
       const send = sendButton(stop);
       return h('div', { class: 'card stop done compact' + (send ? ' has-send' : '') }, h('div', { class: 'row spread' + (send ? ' send-row' : '') },
-        h('div', { class: 'title' }, '✓ ' + (i + 1) + '. ' + tag + dName(place.name)),
-        h('div', { class: 'muted times' }, Reached.doneLine(stop, fmt)), // "done 2:32 pm · 25 min on site"
-        undoable ? h('button', { class: 'small undo', 'aria-label': 'Undo done', onclick: () => undoDone(stop, i) }, 'Undo') : null,
-        send));
+        send || h('span', { class: 'done-lead plain', 'aria-hidden': 'true' }, '✓'),
+        h('div', { class: 'title' }, (i + 1) + '. ' + tag + dName(place.name)),
+        undoable ? h('button', { class: 'small undo', 'aria-label': 'Undo done', onclick: () => undoDone(stop, i) }, 'Undo')
+          : h('div', { class: 'muted times' }, Reached.doneLine(stop, fmt))));
     }
     if (stop.fuel) return fuelCard(stop, i, place);
     const hasDelivery = stop.actions.some((a) => a.kind === 'deliver');
@@ -2909,15 +2911,28 @@
   // inline = on an open stop's "Reached" line (Save & send, still here): a small link, so the card gains no line
   // SENT ✓ opens the viewer of that proof's photos; SEND THE REST (step 2 due) reopens the step-2 sheet, never step 1. On an open
   // stop (inline) the SEND link opens the send sheet (SEND TO GROUP, View photos, Later); on a done stop SEND TO GROUP shares at once.
-  function sendButton(stop, inline) {
+  // the send state of a stop's proof (the one place this is decided): 'to-send' (SEND TO GROUP), 'rest' (SEND THE REST: step 2
+  // due), 'sent' (SENT ✓), or null (no proof, or not a done one: no send control)
+  function sendStateOf(stop) {
     const m = stop.proofId && PF.meta.get(stop.proofId);
     if (!m || m.state !== 'done') return null;
     const label = Proof.sendLabel((m.photoIds || []).length, !!S.settings.proofCaptionFirst, m.sendStep === 1 ? 1 : 0, m.sentAt);
-    const sent = label === 'SENT ✓', rest = label === 'SEND THE REST';
-    return h('button', { class: (inline ? 'link-undo send-inline' : 'small send-group') + (sent ? ' sent' : '') + (rest ? ' send-rest' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id,
+    return label === 'SENT ✓' ? 'sent' : label === 'SEND THE REST' ? 'rest' : 'to-send';
+  }
+  // inline: the link with its words; the done card's lead slot (block H): a 36 px button, the WhatsApp glyph only ('to-send' /
+  // 'rest', green) or a grey ✓ ('sent'); data-send carries the state
+  function sendButton(stop, inline) {
+    const state = sendStateOf(stop);
+    if (!state) return null;
+    const m = PF.meta.get(stop.proofId);
+    const sent = state === 'sent', rest = state === 'rest';
+    const label = sent ? 'SENT ✓' : rest ? 'SEND THE REST' : 'SEND TO GROUP';
+    const glyph = () => h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' });
+    return h('button', { class: (inline ? 'link-undo send-inline' : 'small send-group lead') + (sent ? ' sent' : '') + (rest ? ' send-rest' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id,
+      'data-send': inline ? null : state,
       'aria-label': sent ? 'Sent to group, view the photos' : rest ? 'Send the rest of the photos to the group' : 'Send to group',
       onclick: () => (sent ? openProofViewer(m.id) : rest || inline ? openSendSheet(m.id) : sendTap(m.id)) },
-      sent || inline ? null : h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), label);
+      inline ? label : sent ? '✓' : glyph());
   }
   // The send sheet. Step 2 due: "Step 2 of 2 - send the DO photos", one large WhatsApp-green SEND THE REST (the remaining files, no
   // text, no title; the proof is marked sent only when that share settles), a small Later. Otherwise (an open stop's SEND link):

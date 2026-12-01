@@ -256,7 +256,7 @@ async function main() {
     check(!(await has('#reorderChecked')), 'gone at 5,000 ms');
     check(!(await ev('JSON.stringify(WaypointDebug.S.plan)')).includes('Order checked'), 'not saved with the plan');
     const fin = await ev('(() => { const e = document.getElementById("endCard"), f = [...document.querySelectorAll(".timeline .card.stop.done")]; return { n: f.length, after: f.every((c) => !!(e.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)), firstOpen: Number(document.querySelector(".timeline .card.stop").dataset.i), open: ' + cur + '.stops.findIndex((s) => !s.status), num: f[0] && f[0].querySelector(".title").textContent }; })()');
-    check(fin.n === 1 && fin.after && fin.firstOpen === fin.open && /^✓ \d\. Xing Supply/.test(fin.num), 'the done card comes after the end-point card (its number kept: "' + fin.num + '"); the first card is the first open stop', fin);
+    check(fin.n === 1 && fin.after && fin.firstOpen === fin.open && /^\d\. Xing Supply/.test(fin.num), 'the done card comes after the end-point card (its number kept: "' + fin.num + '"); the first card is the first open stop', fin);
 
     console.log('Part 5 (before): the Futuristic job card, no chip');
     await planTab();

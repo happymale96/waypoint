@@ -129,12 +129,12 @@ function world() {
 }
 
 // ---------- Part 4: time on site ----------
-console.log('Part 4: done <time> · <N> min on site');
+console.log('Part 4: the done card time (block H: "25 min", or the done time alone)');
 const d1 = (h, m, s) => new Date(2026, 11, 1, h, m, s || 0).getTime();
-eq(Reached.doneLine({ reachedAt: d1(14, 7, 0), doneAt: new Date(d1(14, 32, 0)).toISOString() }, Clock.hm), 'done 2:32 pm · 25 min on site', 'reached 14:07:00, done 14:32:00');
-eq(Reached.doneLine({ reachedAt: d1(13, 20, 0), doneAt: new Date(d1(14, 32, 0)).toISOString() }, Clock.hm), 'done 2:32 pm · 1 h 12 min on site', 'reached 13:20:00, done 14:32:00');
-eq(Reached.doneLine({ reachedAt: d1(14, 31, 40), doneAt: new Date(d1(14, 32, 0)).toISOString() }, Clock.hm), 'done 2:32 pm · 0 min on site', 'reached 14:31:40, done 14:32:00');
-eq(Reached.doneLine({ doneAt: new Date(d1(14, 32, 0)).toISOString() }, Clock.hm), 'done 2:32 pm', 'no Reached time: "done 2:32 pm"');
+eq(Reached.doneLine({ reachedAt: d1(14, 7, 0), doneAt: new Date(d1(14, 32, 0)).toISOString() }, Clock.hm), '25 min', 'reached 14:07:00, done 14:32:00');
+eq(Reached.doneLine({ reachedAt: d1(13, 20, 0), doneAt: new Date(d1(14, 32, 0)).toISOString() }, Clock.hm), '1 h 12 min', 'reached 13:20:00, done 14:32:00');
+eq(Reached.doneLine({ reachedAt: d1(14, 31, 40), doneAt: new Date(d1(14, 32, 0)).toISOString() }, Clock.hm), '0 min', 'reached 14:31:40, done 14:32:00');
+eq(Reached.doneLine({ doneAt: new Date(d1(16, 40, 0)).toISOString() }, Clock.hm), '4:40 pm', 'no Reached time: "4:40 pm"');
 eq(Reached.onSiteText(d1(14, 40), d1(14, 32)), '0 min on site', 'never below 0');
 eq(Reached.onSiteText(d1(12, 27), d1(14, 32)), '2 h 05 min on site', 'H h MM');
 

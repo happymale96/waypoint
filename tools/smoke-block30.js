@@ -302,7 +302,7 @@ async function main() {
     await sheetAfterDone('D');
     const sendD = '(' + cardOf('Delta Works') + ').querySelector("button.send-group")';
     await waitFor(sendD, 'SEND TO GROUP on D');
-    check(await ev('(' + sendD + ').textContent') === 'SEND TO GROUP', 'the done card reads SEND TO GROUP');
+    check(await ev('(' + sendD + ').dataset.send') === 'to-send', 'the done card send button is data-send "to-send"');
     await ev('window.__shares = []; window.__setVis(false); true');
     await ev('(' + sendD + ').click()');
     await waitFor('window.__shares.length === 1', 'step 1 at D');
@@ -321,7 +321,7 @@ async function main() {
     check((await sheet()).step === '2', 'after the reload: Step 2 of 2');
     await click('#sendSheetLater');
     await waitFor('!document.getElementById("sendSheet")', 'Later (D)');
-    await waitFor('(' + sendD + ' || {}).textContent === "SEND THE REST"', 'the done card reads SEND THE REST');
+    await waitFor('(' + sendD + ' || { dataset: {} }).dataset.send === "rest"', 'the done card send button turns data-send "rest"');
     await ev('(' + sendD + ').click()');
     await waitFor('document.getElementById("sendSheet")', 'SEND THE REST on the done card reopens step 2');
     check(await ev('window.__shares.length') === 0, 'reopening shares nothing (not step 1 again)');
@@ -330,7 +330,7 @@ async function main() {
     const p4 = await ev('window.__shares[0]');
     check(p4.files && p4.files.length === 1 && /_DO_1\.jpg$/.test(p4.files[0].name) && p4.text == null && p4.title == null && p4.keys === 'files', 'payload 2 (D): the remaining file, no text, no title', p4);
     await waitFor('Proof.listProofs().then((a) => a.some((p) => p.stopKey === "pD" && p.sentAt))', 'sentAt at D after step 2');
-    await waitFor('(' + sendD + ' || {}).textContent === "SENT ✓" && !document.getElementById("sendSheet")', 'SENT ✓ at D');
+    await waitFor('(' + sendD + ' || { dataset: {} }).dataset.send === "sent" && !document.getElementById("sendSheet")', 'data-send "sent" at D');
 
     console.log('Part 2: a tap as the page comes back is ignored; a real tap drops it, "place not recorded"');
     await openBar();

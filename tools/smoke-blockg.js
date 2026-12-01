@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Mocked browser smoke for block G (no screenshots, no network, no real keys).
  *   node tools/smoke-blockg.js
- * Serves the app from this repo on a free local port and drives a headless Chrome / Edge over the DevTools protocol at 360 px with
+ * Serves the app from this repo on a free local port and drives a headless Chrome / Edge over the DevTools protocol at 384 px with
  * MOBILE emulation (touch on), with TomTom, geolocation, the clipboard, navigator.share and the camera files mocked inside the page.
  * The clock is PINNED (moved only by the smoke; kept across reloads in sessionStorage).
  * World M (1 Dec 2026 10:00 MYT; six errands, the first two DONE, four open A B C D; afterStop off):
@@ -19,7 +19,10 @@
  *   Part 3: right after Save & done the send sheet is open (nothing shared until the tap); Later closes it, the SEND link stays on the
  *     done card, and the re-check's notice ("Order updated" + Undo or "Order checked. Kept as it is.") is there once it is closed;
  *     Save & send, still here (share backed out) then DONE -> the send sheet again; No photo -> no sheet.
- *   Parts 1 + 4 at 360 px: the done card "done 2:32 pm · N min on site" stays ONE row (also with Undo and the SEND link); a Route stop's
+  *   Parts 1 + 4 at 384 px (block H): EVERY done card is ONE row [lead 36 px: the WhatsApp glyph (data-send to-send / rest), a grey ✓
+  *     (sent), a plain ✓ (no proof)] [N. place, 17 px, never cut] [the time on site "25 min" / the done time, or Undo on the last
+  *     done stop - never both], with no words (SEND TO GROUP, SEND THE REST, SENT, "done ", "on site"); the lead tapped by a REAL touch
+  *     shares; Undo moves on and the card draws its time; Kumpulan Jebco (M) Sdn Bhd is checked done with its lead button. A Route stop's
  *     title row <= 34 px; the Route strip, a Places card's lunch line and a Plan job card keep their height with 12-hour times.
  * Exit 1 on failure. Needs Node 22+ (global WebSocket / fetch) and Chrome or Edge (set CHROME=<path> to choose one).
  */
@@ -190,7 +193,7 @@ async function main() {
     await page.opened;
     const send = page.send;
     await send('Page.enable'); await send('Runtime.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+    await send('Emulation.setDeviceMetricsOverride', { width: 384, height: 800, deviceScaleFactor: 1, mobile: true });
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Kuala_Lumpur' }).catch(() => {});
     await send('Page.addScriptToEvaluateOnNewDocument', { source: INIT });
@@ -304,6 +307,14 @@ async function main() {
     if (only === 'all' || only === 'proof') {
       // ======================= World P: collection proof, send sheet after DONE, time on site, 12-hour heights =======================
       console.log('World P: 1 Dec 2026 14:00 MYT - a supplier collection, an office pickup, deliveries');
+      // block H: EVERY done card on the Route - ONE row, the lead slot 36 px, the name 17 px and never cut (the place name, not only the
+      // time), a time or Undo and never both, and no words (SEND TO GROUP / SEND THE REST / SENT / "done " / "on site")
+      const allDone = async (label) => {
+        const r = await ev('[...document.querySelectorAll(".timeline .card.stop.done")].map((c) => { const row = c.querySelector(".row"), lead = row.children[0], t = c.querySelector(".title"), tm = c.querySelector(".times"); return { i: c.dataset.i, title: t.textContent, rowH: row.offsetHeight, leadW: Math.round(lead.getBoundingClientRect().width), lead: lead.tagName + "." + lead.className, send: lead.dataset.send || null, fs: getComputedStyle(t).fontSize, cut: t.scrollWidth > t.clientWidth, timeCut: !!tm && tm.scrollWidth > tm.clientWidth, time: tm ? tm.textContent : null, undo: !!c.querySelector("button.undo"), text: c.textContent }; })');
+        const bad = r.filter((x) => !(x.rowH <= 40 && x.leadW === 36 && x.fs === '17px' && !x.cut && !x.timeCut && !(x.undo && x.time != null) && (x.undo || x.time) && !/SEND TO GROUP|SEND THE REST|SENT|done |on site/.test(x.text)));
+        check(r.length > 0 && !bad.length, label + ': every done card (' + r.length + ') is ONE row, lead 36 px, name 17 px and not cut, no words - ' + r.map((x) => x.title + ' [' + (x.send || 'plain ✓') + '] ' + (x.undo ? 'Undo' : x.time)).join(' | '), bad.length ? bad : r);
+        return r;
+      };
       await send('Page.navigate', { url: 'about:blank' });
       await send('Storage.clearDataForOrigin', { origin: base, storageTypes: 'all' });
       await sleep(300);
@@ -363,11 +374,12 @@ async function main() {
       check(notice.checked || notice.updated, 'Part 3: after the sheet closes the re-check\'s notice is still there (' + (notice.updated ? 'Order updated + Undo' : 'Order checked. Kept as it is.') + ')', notice);
       const sendLink = await ev('!!document.querySelector(' + JSON.stringify(await cardOfPid('sup')) + ' + " button.send-group")');
       check(sendLink, 'closing the sheet leaves the SEND link on the done card');
-      // Part 4 on this card: one row at 360 px with Undo and the send link
-      const dc = await ev('(() => { const c = document.querySelector(' + JSON.stringify(await cardOfPid('sup')) + '); const row = c.querySelector(".row"); const kids = [...row.children]; const tops = kids.map((k) => Math.round(k.getBoundingClientRect().top)); const t = c.querySelector(".times"); return { times: t.textContent, tops, rowH: row.offsetHeight, cardW: c.offsetWidth, scroll: row.scrollWidth <= row.clientWidth + 1, undo: !!c.querySelector("button.undo"), send: !!c.querySelector("button.send-group"), timesCut: t.scrollWidth > t.clientWidth, kids: kids.map((k) => [k.className, Math.round(k.getBoundingClientRect().width), Math.round(k.getBoundingClientRect().top + k.getBoundingClientRect().height / 2)]), title: c.querySelector(".title").textContent }; })()');
-      check(/^done \d{1,2}:\d\d [ap]m · 25 min on site$/.test(dc.times), 'Part 4: "' + dc.times + '" (reached 14:00, done 14:25)', dc);
-      check(dc.undo && dc.send && new Set(dc.kids.map((k) => Math.round(k[2] / 4))).size === 1 && dc.rowH <= 40 && dc.scroll, 'Part 4: the done card stays ONE row at 360 px with Undo and the send link (the name is cut first)', dc);
-      if (dc.timesCut) console.log('  note: with Undo + SEND TO GROUP at 360 px the "done … on site" line is cut too (widths ' + JSON.stringify(dc.kids) + ')');
+      // Part 4 on this card (block H) at 384 px: ONE row [lead: the WhatsApp glyph, no words] [N. place] [Undo]; the last done stop draws Undo and NO time
+      const dc = await ev('(() => { const c = document.querySelector(' + JSON.stringify(await cardOfPid('sup')) + '); const row = c.querySelector(".row"); const kids = [...row.children]; const b = c.querySelector("button.send-group.lead"); return { times: !!c.querySelector(".times"), mids: kids.map((k) => Math.round((k.getBoundingClientRect().top + k.getBoundingClientRect().height / 2) / 4)), rowH: row.offsetHeight, scroll: row.scrollWidth <= row.clientWidth + 1, undo: !!c.querySelector("button.undo"), first: kids[0] === b, send: b && b.dataset.send, glyph: !!(b && b.querySelector(".wa-glyph")), words: b && b.textContent, aria: b && b.getAttribute("aria-label"), title: c.querySelector(".title").textContent, kids: kids.map((k) => k.className) }; })()');
+      check(dc.undo && !dc.times, 'Part 4: the last done stop draws Undo and NO time', dc);
+      check(dc.first && dc.send === 'to-send' && dc.glyph && dc.words === '' && dc.aria === 'Send to group' && /^\d+\. Sin Hai Cheong \(M\)$/.test(dc.title), 'Part 1: the lead slot is the send button - the WhatsApp glyph only (data-send "to-send"), then "' + dc.title + '" (no ✓ prefix)', dc);
+      check(new Set(dc.mids).size === 1 && dc.rowH <= 40 && dc.scroll, 'Part 4: the done card stays ONE row at 384 px with the lead button and Undo', dc);
+      await allDone('Part 4 (the supplier done)');
       // the invoice line: With you -> Supplier invoices, Handed in, Undo
       await ev('(() => { const b = document.getElementById("onBoardToggle"); if (b && b.getAttribute("aria-expanded") !== "true") b.click(); return true; })()');
       await waitFor('document.querySelector("#onBoardList [data-invoice]")', 'the invoice line under With you');
@@ -382,10 +394,12 @@ async function main() {
       check(await ev('WaypointDebug.S.loose.filter((x) => x.invoice && x.status === "with-me").length') === 1, 'Undo: the invoice is with him again (one entry)');
       // SEND TO GROUP from the card: the caption
       await ev('window.__shares = []; true');
-      await click(await cardOfPid('sup') + ' button.send-group');
+      await touch(await cardOfPid('sup') + ' button.send-group.lead'); // a REAL touch on the lead button
       await waitFor('window.__shares.length === 1', 'the share at the supplier');
       const sh = await ev('window.__shares[0]');
       check(sh.text === 'Collected: Sin Hai Cheong (M), Bearing, Seal' && sh.files && sh.files.length === 2, 'SEND TO GROUP: the caption + 2 files', sh);
+      await waitFor('(document.querySelector(' + JSON.stringify(await cardOfPid('sup') + ' button.send-group.lead') + ') || { dataset: {} }).dataset.send === "sent"', 'the lead button to turn data-send "sent"');
+      check(await ev('document.querySelector(' + JSON.stringify(await cardOfPid('sup') + ' button.send-group.lead') + ').textContent') === '✓', 'sent: the lead slot is a grey ✓ (no glyph, no words)');
 
       // ---- the office pickup: plain DONE ----
       await advance(5 * 60000);
@@ -396,8 +410,10 @@ async function main() {
       await waitFor(planStop('off') + '.status === "done"', 'DONE at the office');
       await sleep(300);
       check(!(await ev('!!document.getElementById("proofSheet") || !!document.getElementById("sendSheet")')), 'no proof sheet, no send sheet at the office');
-      const oc = await ev('(() => { const c = document.querySelector(' + JSON.stringify(await cardOfPid('off')) + '); const row = c.querySelector(".row"), t = c.querySelector(".times"), n = c.querySelector(".title"); return { times: t.textContent, rowH: row.offsetHeight, cut: t.scrollWidth > t.clientWidth, name: n.clientWidth, undo: !!c.querySelector("button.undo") }; })()');
-      check(/^done \d{1,2}:\d\d [ap]m · 2 min on site$/.test(oc.times) && oc.rowH <= 40 && !oc.cut && oc.name > 40 && oc.undo, 'Part 4: a done card with Undo, no send link: "' + oc.times + '" in full on one row, the name shown', oc);
+      const oc = await ev('(() => { const c = document.querySelector(' + JSON.stringify(await cardOfPid('off')) + '), s = document.querySelector(' + JSON.stringify(await cardOfPid('sup')) + '); const row = c.querySelector(".row"), lead = row.children[0], st = s.querySelector(".times"), n = c.querySelector(".title"); return { rowH: row.offsetHeight, name: n.clientWidth, offTimes: !!c.querySelector(".times"), offUndo: !!c.querySelector("button.undo"), offLead: lead.tagName + "." + lead.className, offLeadText: lead.textContent, offBtn: !!c.querySelector("button.send-group"), supTime: st ? st.textContent : null, supUndo: !!s.querySelector("button.undo"), supSend: (s.querySelector("button.send-group.lead") || { dataset: {} }).dataset.send }; })()');
+      check(oc.offUndo && !oc.offTimes && !oc.offBtn && oc.offLead === 'SPAN.done-lead plain' && oc.offLeadText === '✓' && oc.rowH <= 40 && oc.name > 40, 'Part 1: the office (no proof): a plain ✓ in the lead slot (not a button), the name, Undo and no time, one row', oc);
+      check(oc.supTime === '25 min' && !oc.supUndo && oc.supSend === 'sent', 'Part 4: Undo moved on - the supplier card draws its time "' + oc.supTime + '" (reached 14:00, done 14:25), its lead the grey ✓ (sent)', oc);
+      await allDone('Part 4 (the office done)');
 
       // ---- a second supplier: No photo completes it at once ----
       await advance(5 * 60000);
@@ -408,6 +424,9 @@ async function main() {
       await waitFor(planStop('sup2') + '.status === "done" && !document.getElementById("proofSheet")', 'No photo completes the collection at once');
       await sleep(300);
       check(!(await ev('!!document.getElementById("sendSheet")')) && !(await ev('!!document.getElementById("proofReasons")')), 'No photo at a collection: no reason chips, no send sheet');
+      const o2 = await ev('(() => { const c = document.querySelector(' + JSON.stringify(await cardOfPid('off')) + '); const t = c.querySelector(".times"); return { time: t ? t.textContent : null, undo: !!c.querySelector("button.undo") }; })()');
+      check(o2.time === '2 min' && !o2.undo, 'Part 4: the office card now draws "' + o2.time + '" (Undo moved on to the second supplier)', o2);
+      await allDone('Part 4 (the second supplier done, No photo)');
 
       // ---- Part 3 on a delivery: Save & done -> the sheet; Save & send, still here (backed out) then DONE -> the sheet ----
       await advance(5 * 60000);
@@ -442,6 +461,25 @@ async function main() {
       await waitFor(planStop(next) + '.status === "done" && document.getElementById("sendSheet")', 'DONE with the kept, unsent proof -> the send sheet');
       check(true, 'Part 3: DONE on a stop whose proof was kept (not sent) opens the send sheet');
       await click('#sendSheetLater');
+      await waitFor('!document.getElementById("sendSheet")', 'Later at ' + next);
+      // block H: the rest of the deliveries with a photo (Save & done, Later), so the Kumpulan Jebco (M) Sdn Bhd card is checked done
+      await ttQuiet();
+      for (const pid of await pendingNow()) {
+        await advance(5 * 60000);
+        check(await tapPrimaryPid(pid) === 'REACHED', pid + ': REACHED'); await advance(3 * 60000);
+        check(await tapPrimaryPid(pid) === '📷 PROOF', pid + ': 📷 PROOF');
+        await waitFor('document.getElementById("proofSheet")', 'the sheet at ' + pid);
+        await ev('window.__feedItem()');
+        await waitFor('document.querySelectorAll("#proofThumbs .proof-thumb").length === 1', 'the item photo at ' + pid, 15000);
+        await click('#proofSave');
+        await waitFor(planStop(pid) + '.status === "done" && document.getElementById("sendSheet")', 'Save & done at ' + pid + ' -> the send sheet', 20000);
+        await click('#sendSheetLater');
+        await waitFor('!document.getElementById("sendSheet")', 'Later at ' + pid);
+        await ttQuiet();
+      }
+      const kj = await ev('(() => { const c = document.querySelector(' + JSON.stringify(await cardOfPid('c2')) + '); const b = c && c.querySelector("button.send-group.lead"), t = c && c.querySelector(".title"); return c && { done: c.classList.contains("done"), title: t.textContent, cut: t.scrollWidth > t.clientWidth, fs: getComputedStyle(t).fontSize, send: b && b.dataset.send }; })()');
+      check(kj && kj.done && /^\d+\. Kumpulan Jebco \(M\)$/.test(kj.title) && !kj.cut && kj.fs === '17px' && (kj.send === 'to-send' || kj.send === 'sent'), 'the Kumpulan Jebco (M) Sdn Bhd done card: "' + (kj && kj.title) + '" in full at 17 px, lead button data-send "' + (kj && kj.send) + '"', kj);
+      await allDone('every stop done');
     }
 
     if (page.logs.length) console.log('page errors: ' + page.logs.join(' | '));

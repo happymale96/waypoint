@@ -306,7 +306,7 @@ async function main() {
     await click('#routeEndDay'); await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines") && !document.getElementById("dayRecap")', 'End day: one tap to the summary, its lines at the top');
     await waitFor('document.querySelector("#sumText")', 'the summary');
     const wy2 = await text('#sumText');
-    check(/\nCollected only\n• printer ribbon from Carrier International Sdn Bhd(\n|$)/.test(wy2 || ''), 'Collected only lists the printer ribbon and where it came from', wy2);
+    check(/\nCollected only\n• printer ribbon from Carrier International(\n|$)/.test(wy2 || ''), 'Collected only lists the printer ribbon and where it came from', wy2);
     await click('#closeDay');
     await waitFor('Object.values(WaypointDebug.S.days).some((d) => d.closed)', 'the day to close');
     await clickText('.sum-actions button', 'Back');
@@ -317,7 +317,7 @@ async function main() {
     check(await S('loose.length') === 1 && await S('loose[0].status') === 'with-me' && /^With you: 1 item/.test(await barText() || ''), 'after a reload the item is still stored and still with you');
     await clickText('#view button', 'View summary');
     await waitFor('document.querySelector("#sumText")', 'the closed day summary');
-    check(/printer ribbon from Carrier International Sdn Bhd/.test(await text('#sumText') || ''), 'the closed day is re-rendered with the same rule');
+    check(/printer ribbon from Carrier International(\n|$)/.test(await text('#sumText') || ''), 'the closed day is re-rendered with the same rule');
 
     console.log('RUN 3 (fresh storage): PLAN on a running day keeps a skipped stop skipped');
     await fresh();

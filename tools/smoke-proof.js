@@ -431,9 +431,9 @@ async function main() {
     const hDone = await cardH('Beta Customer');
     check(hDone <= hPending && hDone <= hReached, 'the done card is no taller than while pending (' + hDone + ' <= ' + hPending + ' / ' + hReached + ' px)', { hDone, hPending, hReached });
     const sendBtn = '(' + cardOf('Beta Customer') + ').querySelector("button.send-group")';
-    const sb = await ev('(() => { const b = ' + sendBtn + '; if (!b) return null; const cs = getComputedStyle(b), i = b.querySelector("img"); return { text: b.textContent, bg: cs.backgroundColor, fg: cs.color, img: i && i.getAttribute("src"), imgH: i && Math.round(i.getBoundingClientRect().height), loaded: i && i.complete && i.naturalWidth > 0 }; })()');
-    check(sb && sb.text === 'SEND TO GROUP' && sb.bg === 'rgb(37, 211, 102)' && sb.fg === 'rgb(13, 20, 27)', 'SEND TO GROUP: green with dark text', sb);
-    check(sb && sb.img === 'whatsapp-glyph.svg' && sb.imgH === 18 && sb.loaded, 'the pack glyph, 18 px high, left of the label', sb);
+    const sb = await ev('(() => { const b = ' + sendBtn + '; if (!b) return null; const cs = getComputedStyle(b), i = b.querySelector("img"); return { text: b.textContent, send: b.dataset.send, glyph: !!b.querySelector(".wa-glyph"), bg: cs.backgroundColor, fg: cs.color, img: i && i.getAttribute("src"), imgH: i && Math.round(i.getBoundingClientRect().height), loaded: i && i.complete && i.naturalWidth > 0 }; })()');
+    check(sb && sb.send === 'to-send' && sb.glyph && sb.text === '' && sb.bg === 'rgb(37, 211, 102)' && sb.fg === 'rgb(13, 20, 27)', 'the done card send button (data-send "to-send", the glyph, no words): green with dark text', sb);
+    check(sb && sb.img === 'whatsapp-glyph.svg' && sb.imgH === 20 && sb.loaded, 'the pack glyph, 20 px high, the only thing in the button', sb);
     await click('.card.stop.done button.send-group');
     await waitFor('window.__shares.length === 1', 'the share of the mixed proof');
     const sh0 = await ev('window.__shares[0]');
@@ -441,7 +441,7 @@ async function main() {
       'share(): item files first (01_ item_1, 02_ item_2), then DO files (03_ DO_1, 04_ DO_2)', sh0.files);
     check(sh0.files.every((f, i) => i === 0 || f.lm - sh0.files[i - 1].lm === 1000), 'lastModified: the first file the earliest, each next 1000 ms later', sh0.files.map((f) => f.lm));
     check(sh0.text === 'Delivered: Beta Customer, Gasket', 'Part 3: the caption is one line "Delivered: <customer>, <item>"', sh0.text);
-    await waitFor('(' + sendBtn + ' || {}).textContent === "SENT ✓"', 'SENT ✓ after the mixed share');
+    await waitFor('(' + sendBtn + ' || { dataset: {} }).dataset.send === "sent"', 'data-send "sent" after the mixed share');
     await ev('window.__shares = []; true');
 
     console.log('4. Undo voids the proof (photos kept); a later PROOF makes a new one');
@@ -484,7 +484,7 @@ async function main() {
     check(sh1.text === cap, 'share text = caption(proof)', sh1.text);
     check(sh1.files && sh1.files.length === 1 && sh1.files[0].isFile && sh1.files[0].type === 'image/jpeg' && sh1.files[0].name === '01_2026-11-26_beta-customer_item_1.jpg', 'share files: the stamped JPEG named "01_" + fileName() (the shown name, Sdn Bhd dropped)', sh1.files);
     check(await ev('window.__canShareCalls.length') >= 1 && await ev('window.__copied[window.__copied.length - 1]') === cap, 'canShare asked; the caption was copied to the clipboard');
-    await waitFor('(' + sendBtn + ' || {}).textContent === "SENT ✓"', 'the button to read SENT ✓');
+    await waitFor('(' + sendBtn + ' || { dataset: {} }).dataset.send === "sent"', 'the button to turn data-send "sent"');
     check(/^Caption copied - paste it if WhatsApp shows none$/.test(await ev('document.getElementById("toast").textContent')), 'notice: Caption copied - paste it if WhatsApp shows none');
     const sent1 = (await proofs()).find((p) => p.id === p2.id).sentAt;
     check(!!sent1, 'sentAt stored', sent1);
@@ -651,7 +651,7 @@ async function main() {
     await ev('window.__shares = []; window.__copied = []; true');
     await click('.card.stop.done button.send-group');
     await waitFor('window.__shares.length === 1', 'tap 1');
-    await waitFor('(' + sendD + ' || {}).textContent === "SEND THE REST"', 'the button to read SEND THE REST');
+    await waitFor('(' + sendD + ' || { dataset: {} }).dataset.send === "rest"', 'the button to turn data-send "rest"');
     await waitFor('document.getElementById("sendSheet") && document.getElementById("sendSheet").dataset.step === "2"', 'the step-2 sheet after tap 1');
     const t1 = await ev('window.__shares[0]');
     check(t1.files && t1.files.length === 1 && t1.files[0].name === '01_2026-11-26_delta-works_item_1.jpg' && t1.text === 'Delivered: Delta Works, Fuse' && t1.keys === 'files,text', 'tap 1: exactly one file (01_ item_1) and the caption, no title', t1);
@@ -661,14 +661,14 @@ async function main() {
     await click('#sendSheetGo');
     await waitFor('window.__shares.length === 2', 'tap 2 (backed out)');
     await sleep(300);
-    check(await ev('(' + sendD + ').textContent') === 'SEND THE REST' && !!(await ev('document.getElementById("sendSheet")')) && !(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt, 'backing out of tap 2 keeps the step-2 sheet and SEND THE REST');
+    check(await ev('(' + sendD + ').dataset.send') === 'rest' && !!(await ev('document.getElementById("sendSheet")')) && !(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt, 'backing out of tap 2 keeps the step-2 sheet and SEND THE REST');
     await ev('window.__shareReject = false');
     await click('#sendSheetGo');
     await waitFor('window.__shares.length === 3', 'tap 2');
     const t2 = await ev('window.__shares[2]');
     check(t2.files && t2.files.map((f) => f.name).join() === '02_2026-11-26_delta-works_DO_1.jpg,03_2026-11-26_delta-works_DO_2.jpg' && t2.text == null && t2.keys === 'files', 'tap 2: the other two files (02_ DO_1, 03_ DO_2), no text, no title', t2);
     check(t1.files[0].lm < t2.files[0].lm && t2.files[1].lm - t2.files[0].lm === 1000, 'lastModified increasing across the two shares', [t1.files[0].lm, t2.files[0].lm, t2.files[1].lm]);
-    await waitFor('(' + sendD + ' || {}).textContent === "SENT ✓" && !document.getElementById("sendSheet")', 'SENT ✓ after tap 2, the sheet closed');
+    await waitFor('(' + sendD + ' || { dataset: {} }).dataset.send === "sent" && !document.getElementById("sendSheet")', 'data-send "sent" after tap 2, the sheet closed');
     check(!!(await proofs()).find((p) => p.stopKey === 'pD' && p.state === 'done').sentAt && await ev('window.__copied.length') === 1, 'SENT ✓, sentAt set only after tap 2; the caption copied on tap 1 only');
 
     console.log('11. Save & send, still here (2 steps on): 1 item + 1 DO at Beta Customer; Signed DO under With you; DONE asks for no proof');

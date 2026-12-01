@@ -319,7 +319,7 @@ button.ok[data-act="proof"] { background: var(--proof); color: var(--proof-text)
 .send-row { flex-wrap: nowrap; }
 .send-row > .title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .send-row > .times { flex: none; white-space: nowrap; }
-/* a done card is ONE row at 360 px (block G: "done 2:32 pm · 25 min on site"): the place name is what gets cut */
+/* a done card is ONE row (block H: [lead 36 px] [N. place] ["25 min" | Undo]): the place name is what gets cut, as the last resort */
 .card.stop.done.compact > .row { flex-wrap: nowrap; }
 .card.stop.done.compact > .row > .title { flex: 1 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card.stop.done.compact > .row > .times { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -327,6 +327,13 @@ button.ok[data-act="proof"] { background: var(--proof); color: var(--proof-text)
 button.send-group { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; height: 32px; padding: 0 10px; font-size: 13px; font-weight: 700; letter-spacing: .03em; border-radius: 10px; background: var(--send); color: var(--send-text); border-color: var(--send); white-space: nowrap; }
 button.send-group .wa-glyph { height: 18px; width: 18px; margin: 0 2px 0 0; flex: none; }
 button.send-group.sent { background: var(--chip); color: var(--muted); border-color: var(--border); font-weight: 600; }
+/* block H: the done card's lead slot (36 px): the WhatsApp-glyph send button / grey ✓ when sent / a plain green ✓; the name at 17 px */
+.done-lead { flex: none; width: 36px; height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.done-lead.plain { color: var(--ok); font-weight: 700; font-size: 17px; }
+.card.stop.done.compact > .row > button.send-group.lead { width: 36px; min-width: 36px; height: 32px; min-height: 32px; padding: 0; gap: 0; justify-content: center; align-items: center; border-radius: 10px; }
+button.send-group.lead .wa-glyph { width: 20px; height: 20px; margin: 0; }
+button.send-group.lead.sent { background: var(--chip); border-color: var(--border); color: var(--muted); font-size: 16px; font-weight: 700; }
+.card.stop.done.compact .title { font-size: 17px; font-weight: 700; }
 .backdrop.proof-back { align-items: stretch; }
 .sheet.proof-sheet { max-width: none; max-height: none; height: 100%; border-radius: 0; display: flex; flex-direction: column; gap: 10px; }
 .sheet.proof-sheet > div { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; }

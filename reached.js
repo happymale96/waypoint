@@ -104,10 +104,11 @@
     const m = Math.max(0, Math.round((d - r) / 60000));
     return (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min') + ' on site';
   }
-  // the done card's line: "done 2:32 pm · 25 min on site" with a Reached time (the one the Reached line shows), else "done 2:32 pm"
+  // the done card's time (block H): the time on site alone ("25 min", "1 h 12 min") with a Reached time (the one the Reached line
+  // shows), else the done time alone ("4:40 pm")
   function doneLine(stop, fmt) {
     const d = Date.parse(stop.doneAt), on = stop.reachedAt != null ? onSiteText(stop.reachedAt, d) : '';
-    return 'done ' + fmt(d) + (on ? ' · ' + on : '');
+    return on ? on.replace(/ on site$/, '') : fmt(d);
   }
   // The stop the driver is on site at: the first stop that is reached and not done / skipped.
   const onSiteStop = (stops) => (stops || []).find((s) => isPending(s) && isReached(s)) || null;
