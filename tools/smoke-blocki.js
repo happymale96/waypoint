@@ -315,8 +315,8 @@ async function main() {
     const s0 = await ev('window.__shares[0]');
     check(s0.text && s0.files.length === 1, 'the first send: the caption and 1 photo', s0);
     const ki = await idxOf('kokuyo');
-    const line = await ev('(() => { const c = document.querySelector(\'.timeline .card.stop[data-i="' + ki + '"]\'); const l = c.querySelector(".reached-line"); return { t: l.textContent, add: !!l.querySelector("#addPhotos-' + ki + '"), lines: c.querySelectorAll(".reached-line").length }; })()');
-    check(line.add && /SENT ✓ · Add photos$/.test(line.t) && line.lines === 1, 'the reached line: "… SENT ✓ · Add photos" (same line)', line);
+    const line = await ev('(() => { const c = document.querySelector(\'.timeline .card.stop[data-i="' + ki + '"]\'); const l = c.querySelector(".reached-line"); const sb = l.querySelector("button.send-inline"); return { t: l.textContent, add: !!l.querySelector("#addPhotos-' + ki + '"), send: sb ? sb.dataset.send : null, lines: c.querySelectorAll(".reached-line").length }; })()');
+    check(line.add && line.send === 'sent' && / · Add photos$/.test(line.t) && line.lines === 1, 'the reached line: "… · [sent ✓] · Add photos" (same line; data-send "sent")', line);
     await ev('window.__shares = []; true');
     await touch('#addPhotos-' + ki);
     await waitFor('document.getElementById("proofSheet")', 'the add-mode sheet');

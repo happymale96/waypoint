@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'f6979835'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '06cb8647'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -689,6 +689,33 @@
     try { const d = todayRec(); if (d) { DL.recordTakeBack(d, { nowIso: iso(now), jobId: c.jobId, item: c.item, place: c.place, looseId: c.id }); bgSaveDay(d); } } catch (e) { /* the item is with him either way */ }
     render();
     toastUndo('Took back: ' + (c.item || '(item)'), () => undoTakeBackTap(c.id));
+  }
+  // item 48: a DONE with items crossed out on the proof sheet: each one taken back as applyTakeBack does it (one setLoose, one day
+  // save, no toast). No candidate for a job (no day record): built from the job in takeBackCandidates' shape, so it is never lost.
+  async function recordNotAccepted(jobIds) {
+    try {
+      const now = Date.now(), cands = takeBackCands(), d = todayRec();
+      let loose = S.loose, changed = false, logged = false;
+      for (const jid of jobIds) {
+        let mine = cands.filter((c) => c.jobId === jid);
+        if (!mine.length) mine = takeBackOfJob(jid, now);
+        for (const c of mine) {
+          if (loose.some((x) => x.id === c.id)) continue;
+          loose = OnBoard.takeBack(loose, c, now); changed = true;
+          if (d) { DL.recordTakeBack(d, { nowIso: iso(now), jobId: c.jobId, item: c.item, place: c.place, looseId: c.id }); logged = true; }
+        }
+      }
+      if (changed) await setLoose(loose);
+      if (logged) bgSaveDay(d);
+    } catch (e) { /* never break DONE */ }
+  }
+  function takeBackOfJob(jid, now) {
+    const j = S.jobs.find((x) => x.id === jid);
+    if (!j || !j.deliveryPlaceId || j.errandPlaceId) return [];
+    const base = { jobId: j.id, notes: j.notes || '', place: placeNameOf(j.deliveryPlaceId), placeId: j.deliveryPlaceId, at: j.doneAt || iso(now) };
+    const one = (idx, item, from) => Object.assign({ id: OnBoard.takeBackId(j.id, idx), idx, item: item || '', from: from || '' }, base);
+    const pk = j.pickups || [];
+    return pk.length ? pk.map((p, k) => one(k, p.item, placeNameOf(p.placeId))) : [one('inhand', j.inHandItem)];
   }
   async function undoTakeBackTap(id) {
     await setLoose(OnBoard.undoTakeBack(S.loose, id));
@@ -2489,8 +2516,9 @@
     return h('div', { class: 'card stop ' + (st || '') + (stop.detour ? ' detour' : '') + (rin ? ' reached' : '') },
       head, more,
       lines.length || rin ? h('div', { class: 'stop-acts' }, lines, rin ? (addLink
-        // with Add photos the line stays ONE line: only the "Reached …" words shrink (ellipsis); Undo, SEND and Add photos stay whole
-        ? h('div', { class: 'muted reached-line has-add' }, h('span', { class: 'rl-text' }, rin[0]), h('span', { class: 'rl-sep' }, ' '), rin.slice(2),
+        // with Add photos the line stays ONE line: "Reached h:mm[ · auto]" · the send button · Add photos (item 49: no Undo here;
+        // only the "Reached …" words could shrink, ellipsis)
+        ? h('div', { class: 'muted reached-line has-add' }, h('span', { class: 'rl-text' }, rin[0]),
           keptSend ? [h('span', { class: 'rl-sep' }, ' · '), keptSend] : null, h('span', { class: 'rl-sep' }, ' · '), addLink)
         : h('div', { class: 'muted reached-line' }, rin, keptSend ? ' · ' : null, keptSend)) : null) : null,
       h('div', { class: 'stop-btns' }, btns));
@@ -2880,6 +2908,9 @@
     stop.doneAt = nowIso;
     S.loc.origin = null;
     logDone(stop, nowIso, proof); // synchronous, in memory: never delays DONE (save + geolocation fix happen in the background)
+    // item 48: the items crossed out on the proof sheet stayed with him: recorded as "Took back an item" records them (no toast)
+    const notAcc = proof && !Proof.isCollection(proof) ? (proof.notAccepted || []) : [];
+    if (notAcc.length) await recordNotAccepted(notAcc);
     P.alt = null;
     P.result.plans = [P.result.plans[P.idx]]; P.idx = 0; // alternatives pre-date this DONE: drop them
     // live re-timing: from this stop, at the DONE time, order unchanged - shown at once, never waiting for the network
@@ -2925,20 +2956,19 @@
     const m = stop.proofId && PF.meta.get(stop.proofId);
     return m ? Proof.sendStateOf(m, !!S.settings.proofCaptionFirst) : null; // photos added after the send (extraIds): 'to-send'
   }
-  // inline: the link with its words; the done card's lead slot (block H): a 36 px button, the WhatsApp glyph only ('to-send' /
-  // 'rest', green) or a grey ✓ ('sent'); data-send carries the state
+  // inline (the Reached line with Add photos, item 49): a 30 x 18 px button; the done card's lead slot (block H): a 36 px button.
+  // Both: the WhatsApp glyph only ('to-send' / 'rest', green) or a grey ✓ ('sent'); data-send carries the state
   function sendButton(stop, inline) {
     const state = sendStateOf(stop);
     if (!state) return null;
     const m = PF.meta.get(stop.proofId);
     const sent = state === 'sent', rest = state === 'rest';
-    const label = sent ? 'SENT ✓' : rest ? 'SEND THE REST' : 'SEND TO GROUP';
     const glyph = () => h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' });
-    return h('button', { class: (inline ? 'link-undo send-inline' : 'small send-group lead') + (sent ? ' sent' : '') + (rest ? ' send-rest' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id,
-      'data-send': inline ? null : state,
+    return h('button', { class: (inline ? 'send-inline' : 'small send-group lead') + (sent ? ' sent' : '') + (rest ? ' send-rest' : ''), type: 'button', 'data-act': 'send', 'data-proof': m.id,
+      'data-send': state,
       'aria-label': sent ? 'Sent to group, view the photos' : rest ? 'Send the rest of the photos to the group' : 'Send to group',
       onclick: () => (sent ? openProofViewer(m.id) : rest || inline ? openSendSheet(m.id) : sendTap(m.id)) },
-      inline ? label : sent ? '✓' : glyph());
+      sent ? '✓' : glyph());
   }
   // The send sheet. Step 2 due: "Step 2 of 2 - send the DO photos", one large WhatsApp-green SEND THE REST (the remaining files, no
   // text, no title; the proof is marked sent only when that share settles), a small Later. Otherwise (an open stop's SEND link):
@@ -3130,6 +3160,7 @@
     const stop = ls.stop, split = OnBoard.doneSplit(stop, S.jobs, placeNameOf);
     const pkind = addTo ? (Proof.isCollection(addTo) ? 'collect' : 'deliver') : Proof.proofKindOf(stop, split, stopPlaceType(stop));
     if (!pkind) return;
+    if (window.Scan && Scan.mlLoad) Scan.mlLoad(); // block J: the page finder starts loading now, before the first DO photo (never awaited, never throws)
     const coll = pkind === 'collect'; // a collection at a supplier: Item photo + Invoice / DO photo, no Received by, No photo = done
     const adding = !!addTo;
     let draft = draft0 || null;
@@ -3141,6 +3172,14 @@
     if (!adding) {
       if (coll) proof.kind = 'collect'; else delete proof.kind;
       proof.items = stopItems(split, coll); proof.jobIds = stopJobIds(split, coll);
+    }
+    // item 48: a delivery of 2 or more items (not a collection, not Add photos): a tap crosses out an item that stays with him
+    // (proof.notAccepted, saved with the draft); the last item left can never be crossed. At Save the crossed items leave the
+    // caption and the proof's jobIds; at DONE they are recorded as "Took back an item" records them.
+    const crossable = !coll && !adding && (proof.jobIds || []).length >= 2;
+    if (!adding) {
+      const na0 = crossable ? (proof.notAccepted || []).filter((id) => proof.jobIds.indexOf(id) >= 0) : [];
+      if (na0.length && na0.length < proof.jobIds.length) proof.notAccepted = na0; else delete proof.notAccepted;
     }
     let photos = [];
     if (draft) { try { photos = (await Proof.photosOf(draft.id)).sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0)); } catch (e) { photos = []; } }
@@ -3340,6 +3379,14 @@
         proof.doneAt = new Date().toISOString();
         const ls2 = liveStop(stop0, i0), split2 = ls2 && OnBoard.doneSplit(ls2.stop, S.jobs, placeNameOf);
         if (split2) { proof.items = stopItems(split2, coll); proof.jobIds = stopJobIds(split2, coll); }
+        if (!coll) { // item 48: the crossed items stay with him: out of the caption, kept as notAccepted for DONE
+          const na = (proof.notAccepted || []).filter((id) => (proof.jobIds || []).indexOf(id) >= 0);
+          if (na.length && na.length < proof.jobIds.length) {
+            const keep = proof.jobIds.map((id) => na.indexOf(id) < 0);
+            proof.items = proof.items.filter((x, k) => keep[k]); proof.jobIds = proof.jobIds.filter((x, k) => keep[k]);
+            proof.notAccepted = na;
+          } else delete proof.notAccepted;
+        }
         let stamped = [];
         if (reason == null) {
           for (const ph of photos) {
@@ -3374,8 +3421,26 @@
       if (stay) { await keepProofOnStop(stop0, i0, proof); return; }
       await markDone(stop0, i0, { proof });
     }
+    // item 48: the rows (their text never changes); crossable -> role button, aria-pressed, data-job, a tap toggles "crossed"
+    const itemsBox = h('div', { class: 'proof-items', id: 'proofItems' }, proof.items.map((t, k) => {
+      if (!crossable) return h('div', { class: coll ? 'act collect' : 'act deliver' }, t);
+      const jid = proof.jobIds[k], on = (proof.notAccepted || []).indexOf(jid) >= 0;
+      return h('div', { class: 'act deliver' + (on ? ' crossed' : ''), role: 'button', tabindex: '0', 'aria-pressed': String(on), 'data-job': jid,
+        onclick: () => toggleCross(jid), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleCross(jid); } } }, t);
+    }));
+    function toggleCross(jid) {
+      if (busy) return;
+      const set = new Set(proof.notAccepted || []);
+      if (set.has(jid)) set.delete(jid);
+      else if (proof.jobIds.filter((id) => !set.has(id)).length <= 1) return; // at least one item is always delivered
+      else set.add(jid);
+      if (set.size) proof.notAccepted = proof.jobIds.filter((id) => set.has(id)); else delete proof.notAccepted;
+      itemsBox.querySelectorAll('[data-job]').forEach((r) => { const c = set.has(r.dataset.job); r.classList.toggle('crossed', c); r.setAttribute('aria-pressed', String(c)); });
+      if (draft) saveDraft().catch(() => {});
+    }
     sh.body.replaceChildren(...[ // (replaceChildren turns a null into the text "null": only real nodes go in)
-      h('div', { class: 'proof-items', id: 'proofItems' }, proof.items.map((t) => h('div', { class: coll ? 'act collect' : 'act deliver' }, t))),
+      crossable ? h('div', { class: 'muted proof-hint', id: 'proofItemsHint' }, 'Tap an item that stays with you') : null,
+      itemsBox,
       h('div', { class: 'proof-take' }, itemBtn, doBtn), fileIn, galleryIn, thumbs,
       coll || adding ? null : h('label', { class: 'field', for: 'proofReceiver' }, 'Received by'), coll || adding ? null : rcv,
       status, adding ? null : reasons,

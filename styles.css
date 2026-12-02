@@ -390,8 +390,12 @@ button.send-group.lead.sent { background: var(--chip); border-color: var(--borde
 /* SENT ✓ on a done proof: the photo viewer (item photos first, then DO photos), view only */
 .proof-viewer .pv-list { display: flex; flex-direction: column; gap: 8px; }
 .proof-viewer .pv-img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--border); }
-/* the send link on an open stop's Reached line (Save & send, still here): same line, no extra row */
-button.link-undo.send-inline { padding: 0 2px; }
+/* the send control on an open stop's Reached line with Add photos (Save & send, still here; item 49): a 30 x 18 px button on the
+   same line, the WhatsApp glyph ('to-send' / 'rest') or a grey ✓ ('sent'); the line keeps its 18 px */
+button.send-inline { display: inline-flex; align-items: center; justify-content: center; align-self: center; box-sizing: border-box; width: 30px; min-width: 30px;
+  height: 18px; min-height: 18px; padding: 0; margin: 0 2px; border-radius: 7px; background: var(--send); border: 1px solid var(--send); line-height: 1; }
+button.send-inline .wa-glyph { width: 14px; height: 14px; margin: 0; flex: none; display: block; }
+button.send-inline.sent { background: var(--chip); border-color: var(--border); color: var(--muted); font-size: 14px; font-weight: 700; }
 .recap-sec .eyebrow { margin-bottom: 4px; }
 @media (min-width: 700px) { .sheet.proof-sheet { border-radius: 0; margin-bottom: 0; } }
 /* After (add / edit job form): the place-picker rows, as toggles */
@@ -448,4 +452,11 @@ button.wa-big.sum-send { margin-top: 10px; }
 .reached-line.has-add > .rl-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .reached-line.has-add > .rl-sep { flex: none; white-space: pre; }
 .reached-line.has-add > button { flex: none; }
+
+/* block J: "Finding the page…" while the page finder loads (above the camera view, under the corner screen); item 48: the proof
+   sheet's items, crossed out when they stay with him */
+.scan-wait { position: fixed; inset: 0; z-index: 34; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); color: #fff; font-size: 16px; }
+.proof-hint { margin: 0 0 4px; font-size: 13px; }
+.proof-items .act[role="button"] { cursor: pointer; }
+.proof-items .act.crossed { text-decoration: line-through; color: var(--muted); }
 

@@ -714,7 +714,7 @@ async function main() {
     check(!open11.status && pf11 && open11.proofId === pf11.id && pf11.photoIds.length === 2, 'Part 10: the proof is saved (1 item + 1 DO) and the stop stays open, the proof on it', { open11, pf11 });
     check(await primary('Beta Customer') === '✓ DONE', 'Part 10: the card now reads ✓ DONE (no second PROOF)', await primary('Beta Customer'));
     const inl = '(' + cardOf('Beta Customer') + ').querySelector(".reached-line button.send-inline")';
-    await waitFor('(' + inl + ' || {}).textContent === "SEND THE REST"', 'SEND THE REST on the Reached line');
+    await waitFor('((' + inl + ' || {}).dataset || {}).send === "rest"', 'SEND THE REST (data-send "rest") on the Reached line');
     await waitFor('document.getElementById("sendSheet") && document.getElementById("sendSheet").dataset.step === "2"', 'the step-2 sheet after step 1 (11)');
     check(await cardH('Beta Customer') <= hR11, 'Part 10: SEND THE REST sits on the Reached line - the card grows by no line', { h: await cardH('Beta Customer'), hR11 });
     await click('#sendSheetGo');
@@ -722,7 +722,7 @@ async function main() {
     const s11b = await ev('window.__shares[1]');
     check(s11b.files && s11b.files.length === 1 && /_DO_1\.jpg$/.test(s11b.files[0].name) && s11b.text == null && s11b.title == null && s11b.keys === 'files', 'Part 4: step 2 shares the remaining file (the DO) with no text and no title', s11b);
     check(await ev('window.__copied.length') === 1, 'the caption copied on step 1 only');
-    await waitFor('(' + inl + ' || {}).textContent === "SENT ✓"', 'SENT ✓ on the Reached line');
+    await waitFor('((' + inl + ' || {}).dataset || {}).send === "sent"', 'SENT ✓ (data-send "sent") on the Reached line');
     // Part 11: the signed DO under With you (one entry), with Dropped off like any item
     await waitFor('document.getElementById("onBoardBar")', 'the With you bar');
     if (!(await ev('!!document.getElementById("onBoardList")'))) await click('#onBoardToggle');

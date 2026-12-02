@@ -7,11 +7,15 @@
  * (1) G1: import('./vendor/scan/scanic-mlDetector.js'), detectDocumentMl on a generated 1200 x 1600 photo (dark table 40, a
  *     skewed white page 225 with grey text bars), assetBaseUrl = this server's vendor/scan/, numThreads 1: corners
  *     {topLeft, topRight, bottomRight, bottomLeft} in the canvas's pixels and a numeric score; load ms and inference ms printed.
- * (2) Scan._setMl returning a rough quad (the T1 offsets x 6.25) on a generated 4000 x 3000 photo with the bright floor strip:
- *     the proof sheet, DO photo through the file input, the corner screen: all four handles within 12 px (0.3% of 4000) of the
- *     drawn page; Use -> a JPEG whose aspect is within 3% of the page's.
+ * (2) Scan._setMl returning the exact drawn page (score 0.95) on a generated 4000 x 3000 photo with the bright floor strip: the
+ *     proof sheet, DO photo through the file input, the corner screen: every handle within 1.5 px of expandQuad(page, 1%) (worked
+ *     in the 640 px detect copy, scaled back) and outside the page by 0.9-1.1% of its mean width (no refineQuad since block J);
+ *     Use -> a JPEG whose aspect is within 4% of the page's (3% + the 1% push).
  * (3) Scan._setMl returning null: as build a0965a41 (the classical corners, the same hint text).
- * (4) the real model + refineQuad after a warm-up, on the 4000 x 3000 still: under 2,000 ms (printed).
+ * W1-W5 (block J, real touches, Scan._setMlLoad): opening a delivery / a collection proof sheet starts the load once, before any
+ *     DO photo; a load ready at 1,400 ms -> "Finding the page…" first, then the expanded model corners; never ready -> detectPage
+ *     at 2.9-4.5 s; a load failing at 500 ms -> detectPage in under 2 s; the model already loaded -> no message at all.
+ * (4) the real page finder (no refine) after a warm-up, on the 4000 x 3000 still: under 2,000 ms (printed).
  * Needs Node 22+ (global WebSocket / fetch) and Chrome or Edge (set CHROME=<path> to choose one). Exit 1 on failure.
  */
 'use strict';
@@ -42,6 +46,9 @@ const SEED = {
   'waypoint:places:home': { id: 'home', name: 'Home (Bloomsvale)', address: 'Bloomsvale', lat: 3.0757673, lng: 101.6609445, type: 'home', dwellMin: 0, closedWindows: [] },
   'waypoint:places:pD': { id: 'pD', name: 'Delta Works', address: 'D St', lat: 3.17, lng: 101.62, type: 'factory', dwellMin: 15, closedWindows: [] },
   'waypoint:jobs:j2': { id: 'j2', pickups: [], inHandItem: 'Fuse', deliveryPlaceId: 'pD', notes: '', urgent: false, urgentRank: 0, arriveBefore: null, arriveAfter: null, status: 'pending', doneAt: null, createdAt: '2026-11-26T01:01:00.000Z' },
+  // block J (W1): a supplier collection, for the collection proof sheet
+  'waypoint:places:pS': { id: 'pS', name: 'Sigma Supply', address: 'S St', lat: 3.12, lng: 101.63, type: 'supplier', dwellMin: 10, closedWindows: [] },
+  'waypoint:jobs:j3': { id: 'j3', pickups: [{ placeId: 'pS', item: 'Bearing', done: false }], inHandItem: '', deliveryPlaceId: null, notes: '', urgent: false, urgentRank: 0, arriveBefore: null, arriveAfter: null, status: 'pending', doneAt: null, createdAt: '2026-11-26T01:02:00.000Z' },
 };
 
 // the page (tl, tr, br, bl) and the floor strip of test/scanml.test.js at 640 x 480, scaled x 6.25 to 4000 x 3000
@@ -77,6 +84,7 @@ const INIT = `(() => {
   const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
   window.fetch = async (url, init) => {
     const u = String(url && url.url || url);
+    if (u.includes('api.tomtom.com')) window.__lastTT = performance.now();
     if (u.includes('api.tomtom.com') && u.includes('/calculateRoute/')) {
       const q = u.split('/calculateRoute/')[1].split('/')[0].split(/[,:]/).map(Number);
       const k = km({ lat: q[0], lng: q[1] }, { lat: q[2], lng: q[3] }), s = Math.round(k * 1.3 / 40 * 3600);
@@ -238,21 +246,31 @@ async function rest({ ev, waitFor, click, send, appUrl, offsite }) {
   };
   const cornerScreen = (what) => waitFor('document.getElementById("scanScreen") && document.querySelectorAll("#scanScreen .scan-handle").length === 4 && document.getElementById("scanImg").width > 0', 'the corner screen (' + what + ')', 20000);
 
-  console.log('2. model corners (rough, the T1 offsets x 6.25) + refineQuad on a 4000 x 3000 photo with the bright floor strip');
+  console.log('2. model corners (the exact page) pushed out 1% (expandQuad, no refineQuad) on a 4000 x 3000 photo with the bright floor strip');
   await click('#planBtn');
   await waitFor('window.WaypointDebug && WaypointDebug.S.plan && WaypointDebug.S.tab === "route" && document.querySelectorAll(".timeline .card.stop").length >= 1', 'the planned route');
   check(await tapPrimary('Delta Works') === 'REACHED', 'Delta Works: REACHED');
   await advance(60000);
   await tapPrimary('Delta Works');
   await waitFor('document.getElementById("proofSheet")', 'the proof sheet');
-  await ev('window.__mlCalls = 0; Scan._setMl(async (bmp) => { window.__mlCalls++; const sx = bmp.width / 4000, sy = bmp.height / 3000; return { corners: ' + JSON.stringify(ROUGH) + '.map(([x, y]) => ({ x: x * sx, y: y * sy })), score: 0.95 }; }); true');
+  const exactHook = 'async (bmp) => { window.__mlCalls++; const sx = bmp.width / 4000, sy = bmp.height / 3000; return { corners: ' + JSON.stringify(QUAD) + '.map(([x, y]) => ({ x: x * sx, y: y * sy })), score: 0.95 }; }';
+  await ev('window.__mlCalls = 0; Scan._setMl(' + exactHook + '); true');
+  // the expected handles: expandQuad of the page in the 640 x 480 detect copy (still / 6.25), scaled back
+  const EXP = await ev('Scan.expandQuad(' + JSON.stringify(QUAD) + '.map(([x, y]) => ({ x: x / 6.25, y: y / 6.25 })), 0.01, 640, 480).map((p) => [p.x * 6.25, p.y * 6.25])');
+  const dd = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const meanW = (dd(QUAD[0], QUAD[1]) + dd(QUAD[3], QUAD[2])) / 2;
+  const insideQ = (p) => { for (let i = 0; i < 4; i++) { const a = QUAD[i], b = QUAD[(i + 1) % 4]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) < 0) return false; } return true; };
+  const expandedOk = (hs, what) => {
+    const off = hs.map((p, i) => dd(p, EXP[i])), out = hs.map((p, i) => dd(p, QUAD[i]) / meanW);
+    check(off.every((e) => e <= 1.5), what + ': every handle within 1.5 px of expandQuad(page, 1%) (' + off.map((e) => e.toFixed(2)).join(', ') + ')', { hs, EXP });
+    check(hs.every((p, i) => !insideQ(p) && out[i] >= 0.009 && out[i] <= 0.011), what + ': every handle outside the drawn page by 0.9-1.1% of its mean width (' + out.map((e) => (e * 100).toFixed(2) + '%').join(', ') + ')', { hs, out });
+  };
   await openDo('2');
   await ev('window.__stripPhoto().then((b) => window.__feedBlob(b, "IMG_STRIP.jpg"))');
   await cornerScreen('2');
   const h2 = await handles();
-  const e2 = h2.map((p, i) => Math.hypot(p[0] - QUAD[i][0], p[1] - QUAD[i][1]));
   check(await ev('window.__mlCalls') === 1, 'the corner screen asked the page finder once');
-  check(e2.every((e) => e <= 12), 'all four handles within 12 px (0.3% of 4000) of the drawn page (tl, tr, br, bl: ' + e2.map((e) => e.toFixed(1)).join(', ') + ')', { h2, QUAD });
+  expandedOk(h2, 'Part 2');
   const btns = await ev('({ hint: document.getElementById("scanHint").textContent, btns: [...document.querySelectorAll("#scanScreen .scan-actions button")].map((b) => b.textContent).join("|"), clean: document.getElementById("scanClean").closest("label").textContent.trim(), src: document.getElementById("scanSrc").textContent })');
   check(btns.hint === 'Drag the corners onto the page' && btns.btns === 'Retake|Keep as shot|Use' && btns.clean === 'Clean up page' && btns.src === '4000 x 3000', 'the hint and every button as before (' + btns.hint + ')', btns);
   await click('#scanUse');
@@ -261,7 +279,7 @@ async function rest({ ev, waitFor, click, send, appUrl, offsite }) {
   const d = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const pageAspect = ((d(QUAD[0], QUAD[1]) + d(QUAD[3], QUAD[2])) / 2) / ((d(QUAD[0], QUAD[3]) + d(QUAD[1], QUAD[2])) / 2);
   const aspErr = Math.abs(out2.w / out2.h - pageAspect) / pageAspect;
-  check(out2.type === 'image/jpeg' && aspErr <= 0.03, 'Use: a JPEG (' + out2.w + ' x ' + out2.h + ') whose aspect is within 3% of the page\'s (' + (aspErr * 100).toFixed(2) + '% off)', { out2, pageAspect });
+  check(out2.type === 'image/jpeg' && aspErr <= 0.04, 'Use: a JPEG (' + out2.w + ' x ' + out2.h + ') whose aspect is within 4% of the page\'s (3% + the 1% push; ' + (aspErr * 100).toFixed(2) + '% off)', { out2, pageAspect });
 
   console.log('3. Scan._setMl returning null: as build a0965a41 (classical corners or inset, the same hint text)');
   await ev('Scan._setMl(async () => null); true');
@@ -296,14 +314,111 @@ async function rest({ ev, waitFor, click, send, appUrl, offsite }) {
   await click('#scanRetake');
   await waitFor('!document.getElementById("scanScreen")', 'Retake (3b)');
 
-  console.log('4. the real page finder + refineQuad after a warm-up, on the 4000 x 3000 still');
+  // ---------- block J: W1-W5 (real touches; Scan._setMlLoad stands in for the loader) ----------
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await send('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {}); // a touch makes the file input's click real: no dialog
+  const touch = async (sel) => {
+    const c = await ev('(() => { const e = document.querySelector(' + JSON.stringify(sel) + '); if (!e) throw new Error("no " + ' + JSON.stringify(sel) + '); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
+    await sleep(150);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: c.x, y: c.y }] });
+    await sleep(60);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(150);
+  };
+  const idxOf = (pid) => ev('WaypointDebug.S.plan.result.plans[0].stops.findIndex((s) => s.placeId === ' + JSON.stringify(pid) + ')');
+  const primaryOf = async (pid) => '.timeline .card.stop[data-i="' + (await idxOf(pid)) + '"] .stop-btns button.ok'; // by data-i, never by position
+  const ttQuiet = () => waitFor('!WaypointDebug.S.busy && !WaypointDebug.S.loc.busy && performance.now() - (window.__lastTT || 0) > 1500', 'the TomTom queue to go quiet', 20000);
+  const touchDo = async (what) => {
+    await touch('#proofDoBtn');
+    await waitFor('document.getElementById("camFallback")', 'the refused-camera message (' + what + ')');
+    await touch('#camFallback');
+    await waitFor('!document.getElementById("camView")', 'the camera view closed (' + what + ')');
+  };
+  // from the feed: when #scanWait first shows (and its text), whether it ever shows (a MutationObserver + a 50 ms poll), when the
+  // corner screen opens and whether #scanWait is still there then
+  await ev(`window.__watch = () => { const w = { t0: performance.now(), waitAt: null, waitText: null, saw: false, screenAt: null, waitAtScreen: null }; window.__w = w;
+    const tick = () => { const s = document.getElementById('scanWait'), sc = document.getElementById('scanScreen');
+      if (s) { w.saw = true; if (w.waitAt == null) { w.waitAt = Math.round(performance.now() - w.t0); w.waitText = s.textContent; } }
+      if (w.screenAt == null && sc && sc.querySelectorAll('.scan-handle').length === 4) { w.screenAt = Math.round(performance.now() - w.t0); w.waitAtScreen = !!s; clearInterval(w.iv); w.mo.disconnect(); } };
+    w.mo = new MutationObserver(tick); w.mo.observe(document.body, { childList: true, subtree: true }); w.iv = setInterval(tick, 50); tick(); return true; }; true`);
+  const feedWatched = async (name) => { await ev('window.__stripPhoto().then((b) => { window.__photo = b; return true; })'); await ev('window.__watch(), window.__feedBlob(window.__photo, ' + JSON.stringify(name) + ')'); };
+  const watched = async (what) => { await cornerScreen(what); await waitFor('window.__w.screenAt != null', 'the watch (' + what + ')'); return ev('(() => { const w = window.__w; return { waitAt: w.waitAt, waitText: w.waitText, saw: w.saw, screenAt: w.screenAt, waitAtScreen: w.waitAtScreen, waitNow: !!document.getElementById("scanWait") }; })()'); };
+  const retake = async (what) => { await touch('#scanRetake'); await waitFor('!document.getElementById("scanScreen")', 'Retake (' + what + ')'); };
+
+  console.log('W1. opening the proof sheet starts the page finder loading, before any DO photo');
+  await touch('#proofCancel');
+  await waitFor('!document.getElementById("proofSheet")', 'the sheet closed (W1)');
+  const spy = 'window.__loadCalls = 0; Scan._setMlLoad(() => { window.__loadCalls++; return new Promise(() => {}); }); true';
+  await ev(spy);
+  await ttQuiet();
+  await touch(await primaryOf('pD'));
+  await waitFor('document.getElementById("proofSheet")', 'the delivery proof sheet (W1)');
+  const w1a = await ev('({ calls: window.__loadCalls, photos: document.querySelectorAll("#proofThumbs .proof-thumb").length, cam: !!document.getElementById("camView"), scan: !!document.getElementById("scanScreen"), doBtn: document.getElementById("proofDoBtn").textContent })');
+  check(w1a.calls === 1 && w1a.photos === 0 && !w1a.cam && !w1a.scan && w1a.doBtn === 'DO photo', 'W1: a delivery proof sheet opened by a real touch -> the loader called once, before any DO photo', w1a);
+  await touch('#proofCancel');
+  await waitFor('!document.getElementById("proofSheet")', 'the sheet closed (W1b)');
+  const sBtn = await primaryOf('pS');
+  check(await ev('document.querySelector(' + JSON.stringify(sBtn) + ').textContent') === 'REACHED', 'Sigma Supply: REACHED');
+  await touch(sBtn);
+  await waitFor('WaypointDebug.S.plan.result.plans[0].stops.find((s) => s.placeId === "pS").reachedAt != null', 'Sigma Supply reached');
+  await advance(60000);
+  await ttQuiet();
+  await ev(spy);
+  await touch(await primaryOf('pS'));
+  await waitFor('document.getElementById("proofSheet")', 'the collection proof sheet (W1)');
+  const w1b = await ev('({ calls: window.__loadCalls, photos: document.querySelectorAll("#proofThumbs .proof-thumb").length, doBtn: document.getElementById("proofDoBtn").textContent, rcv: !!document.getElementById("proofReceiver") })');
+  check(w1b.calls === 1 && w1b.photos === 0 && w1b.doBtn === 'Invoice / DO photo' && !w1b.rcv, 'W1: a collection proof sheet (Invoice / DO photo) -> the loader called once, before any photo', w1b);
+
+  console.log('W2. the page finder loading, ready at 1,400 ms');
+  await ev('window.__mlCalls = 0; Scan._setMlLoad(() => new Promise((r) => setTimeout(() => r(true), 1400))); Scan._setMl(' + exactHook + '); true');
+  await touchDo('W2');
+  await feedWatched('IMG_W2.jpg');
+  const w2 = await watched('W2');
+  const h2w = await handles();
+  check(w2.waitText === 'Finding the page…' && w2.waitAt != null && w2.waitAt < w2.screenAt && w2.screenAt >= 1400, 'W2: "Finding the page…" from ' + w2.waitAt + ' ms, the corner screen at ' + w2.screenAt + ' ms (after the 1,400 ms load)', w2);
+  check(!w2.waitAtScreen && !w2.waitNow && await ev('window.__mlCalls') === 1, 'W2: #scanWait gone when the corner screen opens; the model asked once', w2);
+  expandedOk(h2w, 'W2');
+  await retake('W2');
+
+  console.log('W3. the page finder never ready');
+  await ev('Scan._setMlLoad(() => new Promise(() => {})); true');
+  await touchDo('W3');
+  await feedWatched('IMG_W3.jpg');
+  const w3 = await watched('W3');
+  const h3w = await handles();
+  const e3w = h3w.map((p, i) => Math.hypot(p[0] - old3.q[i][0], p[1] - old3.q[i][1]));
+  check(w3.screenAt >= 2900 && w3.screenAt <= 4500 && w3.waitText === 'Finding the page…', 'W3: "Finding the page…", then the corner screen at ' + w3.screenAt + ' ms (2,900-4,500)', w3);
+  check(e3w.every((e) => e <= 1.5) && !w3.waitAtScreen && !w3.waitNow, 'W3: the detectPage corners (as Part 3; within ' + Math.max(...e3w).toFixed(2) + ' px), #scanWait gone', { h3w, old3, w3 });
+  await retake('W3');
+
+  console.log('W4. the page finder load fails at 500 ms');
+  await ev('Scan._setMlLoad(() => new Promise((r) => setTimeout(() => r(false), 500))); true');
+  await touchDo('W4');
+  await feedWatched('IMG_W4.jpg');
+  const w4 = await watched('W4');
+  const h4w = await handles();
+  const e4w = h4w.map((p, i) => Math.hypot(p[0] - old3.q[i][0], p[1] - old3.q[i][1]));
+  check(w4.screenAt < 2000 && w4.waitText === 'Finding the page…', 'W4: the corner screen at ' + w4.screenAt + ' ms (under 2,000)', w4);
+  check(e4w.every((e) => e <= 1.5) && !w4.waitAtScreen && !w4.waitNow, 'W4: the detectPage corners (within ' + Math.max(...e4w).toFixed(2) + ' px), #scanWait gone', { h4w, w4 });
+  await retake('W4');
+
+  console.log('W5. the page finder already loaded');
+  await ev('Scan._setMlLoad(null); window.__mlCalls = 0; Scan._setMl(' + exactHook + '); true');
+  await touchDo('W5');
+  await feedWatched('IMG_W5.jpg');
+  const w5 = await watched('W5');
+  check(!w5.saw && w5.waitAt == null && !w5.waitNow && await ev('window.__mlCalls') === 1, 'W5: #scanWait never appears (watched from the feed to the corner screen at ' + w5.screenAt + ' ms)', w5);
+  await retake('W5');
+  await ev('Scan._setMlLoad(null); true'); // the real loader for Part 4
+
+  console.log('4. the real page finder (no refine) after a warm-up, on the 4000 x 3000 still');
   const t4 = await ev(`(async () => { Scan._setMl(null); const bmp = await createImageBitmap(await window.__stripPhoto());
     const ready = await Scan.mlLoad(); await Scan._cornersFor(bmp); // warm-up
     const t0 = performance.now(); const r = await Scan._cornersFor(bmp); const ms = performance.now() - t0;
     const t1 = performance.now(); const m = await Scan.mlCorners(bmp); const mlMs = performance.now() - t1;
     return { ready, ms: Math.round(ms), mlMs: Math.round(mlMs), source: r.source, corners: r.corners.map((p) => [p.x, p.y]), score: m && m.score, state: Scan.mlState() }; })()`);
   const e4 = t4.corners.map((p, i) => Math.round(Math.hypot(p[0] - QUAD[i][0], p[1] - QUAD[i][1])));
-  check(t4.ready && t4.state === 'ready' && t4.ms < 2000, 'page finder + refine (the corner screen\'s corners) after warm-up: ' + t4.ms + ' ms (under 2,000; the model alone ' + t4.mlMs + ' ms)', t4);
+  check(t4.ready && t4.state === 'ready' && t4.ms < 2000, 'the real page finder (no refine) after a warm-up (the corner screen\'s corners): ' + t4.ms + ' ms (under 2,000; the model alone ' + t4.mlMs + ' ms)', t4);
   console.log('  info real model on the strip photo: score ' + (t4.score != null ? t4.score.toFixed(3) : '-') + ', source ' + t4.source + ', corner error px ' + e4.join(', '));
 
   console.log('5. Settings: the page finder line');

@@ -261,7 +261,7 @@ async function main() {
     await click('#sendSheetLater');
     await waitFor('!document.getElementById("sendSheet")', 'Later closes the sheet');
     const inl = '(' + cardOf('Carrier International') + ').querySelector(".reached-line button.send-inline")';
-    check(await ev('(' + inl + ' || {}).textContent') === 'SEND THE REST', 'the SEND link on the Reached line reads SEND THE REST');
+    check(await ev('((' + inl + ' || {}).dataset || {}).send') === 'rest', 'the send button on the Reached line is in the SEND THE REST state (data-send "rest")');
     await ev('window.__setVis(false)'); await ev('window.__setVis(true)');
     await sleep(300);
     check(!(await sheet()), 'after Later, coming back to the app does not reopen it by itself');
@@ -284,7 +284,7 @@ async function main() {
     check(!(await proofOf('pC')).sentAt && !!(await sheet()), 'sentAt is not set while the step-2 share has not settled; the sheet stays');
     await ev('window.__shareHold = false; window.__release()');
     await waitFor('Proof.listProofs().then((a) => a.some((p) => p.stopKey === "pC" && p.sentAt))', 'sentAt after step 2 settles');
-    await waitFor('!document.getElementById("sendSheet") && (' + inl + ' || {}).textContent === "SENT ✓"', 'SENT ✓, the sheet closed');
+    await waitFor('!document.getElementById("sendSheet") && ((' + inl + ' || {}).dataset || {}).send === "sent"', 'SENT ✓ (data-send "sent"), the sheet closed');
     check(await ev('window.__copied.length') === 1, 'the caption was copied on step 1 only');
     await advance(60000);
     await tapPrimary('Carrier International');

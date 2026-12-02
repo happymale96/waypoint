@@ -7,8 +7,15 @@
  * the full still; long side min(2000, the corners' span), never upscaled) / Keep as shot / Retake. sizeOf(blob).
  * Block B: the page finder model (vendor/scan, self-hosted, loaded lazily: mlCorners, one session, numThreads 1, never throws);
  * pickCorners (model when score >= 0.5, convex, >= 15% of the frame; else detectPage; else inset 8%); refineQuad (the model's corners
- * moved onto the strongest page-brighter edge near each side). The corner screen waits up to 1,200 ms for the model only when it is
- * already loaded; otherwise it uses detectPage at once and starts loading the model for the next photo.
+ * moved onto the strongest page-brighter edge near each side; kept and exported, no longer used by the corner screen).
+ * Block J: the proof sheet starts loading the model when it opens (app.js). cornersFor: model loaded -> its corners (waited for up
+ * to 1,200 ms); not loaded -> "Finding the page…" (onWait) while the load is waited for up to 3,000 ms, then the model if it is
+ * loaded by then, else detectPage (the load goes on for the next photo). The model's corners are used as it gives them, pushed
+ * outward by 1% of the page width (expandQuad): the frame may show a sliver of background but never cuts print.
+ * Test hooks (tests only): _setMl(fn) replaces mlCorners (fn(bitmap) -> Promise<{corners, score} | null>; null = the real one;
+ * while set and no _setMlLoad hook, the model counts as loaded). _setMlLoad(fn): while set, mlLoad() returns fn()'s promise
+ * (true / false) instead of importing the real module, and the model counts as loaded only once that promise resolved true AND a
+ * _setMl hook is set; _setMlLoad(null) restores the real loader and resets the hook's load state.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(root);
@@ -327,6 +334,25 @@
     return isConvexQuad(out) ? out : q;
   }
 
+  // expandQuad(quad [tl, tr, br, bl], frac, w, h) -> new [tl, tr, br, bl]: each corner moved away from the quad's centre (the mean
+  // of the four) along (corner - centre) by frac x the mean width ((|tr - tl| + |br - bl|) / 2), then clamped to x in [0, w - 1],
+  // y in [0, h - 1]. A corner at the centre stays where it is. Never throws (bad input -> the corners as given).
+  function expandQuad(quad, frac, w, h) {
+    try {
+      const q = quad.map((p) => ({ x: +p.x, y: +p.y }));
+      if (q.length !== 4) return q;
+      const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4, cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+      const d = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+      const push = (Number(frac) || 0) * (d(q[0], q[1]) + d(q[3], q[2])) / 2;
+      const cl = (v, hi) => (isFinite(hi) ? Math.max(0, Math.min(hi, v)) : v);
+      return q.map((p) => {
+        const vx = p.x - cx, vy = p.y - cy, L = Math.hypot(vx, vy);
+        const x = L > 0 && isFinite(push) ? p.x + vx / L * push : p.x, y = L > 0 && isFinite(push) ? p.y + vy / L * push : p.y;
+        return { x: cl(x, w - 1), y: cl(y, h - 1) };
+      });
+    } catch (e) { return quad; }
+  }
+
   // ---------- which corners the corner screen starts from ----------
   const ML_MIN_SCORE = 0.5, ML_MIN_AREA = 0.15;
   const quadArea = (q) => { let s = 0; for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; s += a.x * b.y - b.x * a.y; } return Math.abs(s) / 2; };
@@ -588,12 +614,23 @@
     try { const b = await bitmapOf(blob); const r = { w: b.width, h: b.height }; try { b.close && b.close(); } catch (e) { /* ignore */ } return r; } catch (e) { return null; }
   }
   // ---------- the page finder model (vendor/scan, self-hosted; loaded on first use, one session kept) ----------
-  const ML_WAIT = 1200;
-  const ML = { mod: null, loading: null, ready: false, failed: false, hook: null };
+  const ML_WAIT = 1200, ML_LOAD_WAIT = 3000;
+  const ML = { mod: null, loading: null, ready: false, failed: false, hook: null, loadHook: null, hookLoading: null, hookReady: false };
   const mlBase = () => new URL('vendor/scan/', (root.document && root.document.baseURI) || root.location.href).href;
   const mlOpts = () => ({ assetBaseUrl: mlBase(), numThreads: 1 });
   // load the model (module + session) once; resolves true / false, never throws
   function mlLoad() {
+    if (ML.loadHook) { // tests: _setMlLoad
+      if (ML.hookReady) return Promise.resolve(true);
+      if (!ML.hookLoading) {
+        const fn = ML.loadHook;
+        let p;
+        try { p = Promise.resolve(fn()); } catch (e) { p = Promise.resolve(false); }
+        ML.hookLoading = p.then((ok) => { if (ML.loadHook === fn) { if (ok) ML.hookReady = true; else ML.hookLoading = null; } return !!ok; },
+          () => { if (ML.loadHook === fn) ML.hookLoading = null; return false; });
+      }
+      return ML.hookLoading;
+    }
     if (ML.ready) return Promise.resolve(true);
     if (!ML.loading) {
       ML.loading = (async () => {
@@ -643,17 +680,20 @@
     return mlCached(cacheName);
   }
   // the model is loaded (or a test hook stands in for it): the corner screen waits for it
-  const mlLoaded = () => !!ML.hook || ML.ready;
+  const mlLoaded = () => (ML.loadHook ? ML.hookReady && !!ML.hook : !!ML.hook || ML.ready);
   // 'ready' | 'loading' | 'failed' | 'idle' (the Settings line)
   const mlState = () => (ML.ready ? 'ready' : ML.failed ? 'failed' : ML.loading ? 'loading' : 'idle');
   // tests: replace mlCorners (fn(bitmap) -> Promise<{corners, score} | null>); null puts the real one back
   const setMl = (fn) => { ML.hook = typeof fn === 'function' ? fn : null; };
+  // tests: replace the loader (fn() -> Promise<true | false>); null puts the real one back and resets the hook's load state
+  const setMlLoad = (fn) => { ML.loadHook = typeof fn === 'function' ? fn : null; ML.hookLoading = null; ML.hookReady = false; };
   const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
 
   // corners for a still, worked on a <= DETECT_LONG px copy and scaled back to the full still's pixels: when the model is loaded,
-  // its corners (waited for up to 1,200 ms) refined onto the edges (refineQuad); when it is not, detectPage at once (and the model
-  // starts loading for next time). pickCorners decides: model, else detectPage, else inset 8%.
-  async function cornersFor(bmp) {
+  // its corners (waited for up to 1,200 ms); when it is not, onWait() ("Finding the page…") and the load is waited for up to
+  // 3,000 ms, then the model when it is loaded by then, else detectPage (the load goes on for the next photo). pickCorners decides:
+  // model, else detectPage, else inset 8%. The model's corners are pushed out by 1% of the page width (expandQuad, in the copy).
+  async function cornersFor(bmp, onWait) {
     const k = Math.min(1, DETECT_LONG / Math.max(bmp.width, bmp.height));
     const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
     const c = root.document.createElement('canvas'); c.width = w; c.height = h;
@@ -661,13 +701,19 @@
     const gray = toGray(g.getImageData(0, 0, w, h).data, w, h);
     const s = bmp.width / w, t = bmp.height / h;
     let ml = null;
-    if (mlLoaded()) {
+    let ready = mlLoaded();
+    if (!ready) {
+      if (typeof onWait === 'function') { try { onWait(); } catch (e) { /* the message is only a hint */ } }
+      await within(mlLoad(), ML_LOAD_WAIT); // a timeout leaves the load running, for the next photo
+      ready = mlLoaded();
+    }
+    if (ready) {
       const r = await within(mlCorners(bmp), ML_WAIT);
       if (r && r.corners) ml = { corners: r.corners.map((p) => ({ x: p.x / s, y: p.y / t })), score: r.score };
-    } else mlLoad(); // not now: for the next DO photo
+    }
     const classical = detectPage(gray, w, h);
     const pick = pickCorners(ml, classical, w, h);
-    const corners = pick.source === 'ml' ? refineQuad(gray, w, h, pick.corners) : pick.corners;
+    const corners = pick.source === 'ml' ? expandQuad(pick.corners, 0.01, w, h) : pick.corners;
     return { found: pick.source !== 'inset', source: pick.source, corners: corners.map((p) => ({ x: p.x * s, y: p.y * t })) };
   }
 
@@ -683,7 +729,11 @@
     return new Promise(async (resolve) => {
       let bmp;
       try { bmp = await bitmapOf(blob); } catch (e) { resolve({ action: 'keep', blob, srcW: null, srcH: null, cleaned: false }); return; } // undecodable: kept as shot
-      const det = await cornersFor(bmp);
+      // "Finding the page…" while the model is still loading (cornersFor calls onWait); gone the moment cornersFor returns
+      let waitEl = null;
+      const onWait = () => { if (waitEl) return; waitEl = el('div', { class: 'scan-wait', id: 'scanWait', role: 'status' }, 'Finding the page…'); (o.parent || root.document.body).append(waitEl); };
+      let det;
+      try { det = await cornersFor(bmp, onWait); } catch (e) { det = { found: false, source: 'inset', corners: insetCorners(bmp.width, bmp.height) }; } finally { if (waitEl) waitEl.remove(); waitEl = null; }
       let pts = det.corners.map((p) => ({ x: p.x, y: p.y }));
       const img = el('canvas', { class: 'scan-img', id: 'scanImg' });
       const svg = root.document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -791,6 +841,6 @@
   const closeCornerScreen = () => { if (current) current.close(); };
   const cornerScreenOpen = () => !!current;
 
-  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, pickCorners, orderCorners, homography, apply, outputSize, warp, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
-    mlCorners, mlLoad, mlState, mlCached, mlPrefetch, ML_FILES, _setMl: setMl, _cornersFor: cornersFor };
+  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, expandQuad, pickCorners, orderCorners, homography, apply, outputSize, warp, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
+    mlCorners, mlLoad, mlState, mlCached, mlPrefetch, ML_FILES, _setMl: setMl, _setMlLoad: setMlLoad, _cornersFor: cornersFor };
 });
