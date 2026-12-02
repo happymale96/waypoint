@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'ee731369'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '40be8ea7'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1186,6 +1186,8 @@
       if (carryLegs) S.plan.ctx.carryLegs = carryLegs;
       if (prevPlan) {
         S.plan.result.plans = S.plan.result.plans.map((p) => compose(prevPlan, p));
+        // a done second visit ('<place>#2') kept on top is not in this solve's stop set: give it its place too (item 41)
+        S.plan.result.plans.forEach((p) => addVisitPlaces(S.plan.ctx.places, p.stops.map((s) => s.placeId)));
         await keepFuelAfterReplan(prevPlan, prevCtxPlaces, points); // silent: the chosen station only, no Places calls
       }
       if (got.estimated) banner(null); // the one TomTom notice / the "Estimated order" header say it; no second banner
@@ -1588,6 +1590,7 @@
     try { snap = await WPStore.get('plan', 'current'); } catch (e) { snap = null; }
     if (!snap || snap.v !== 1 || !snap.plan || !snap.plan.model || !snap.ctx || !snap.ctx.matrices) return;
     snap.plan.model.matrices = snap.ctx.matrices;
+    if (snap.ctx.places) addVisitPlaces(snap.ctx.places, snap.plan.stops.map((s) => s.placeId)); // repairs a plan saved without a done '#2' place (item 41)
     if (snap.savedAt && DayLog.dateKey(Date.parse(snap.savedAt)) !== DayLog.dateKey(Date.now())) { // a plan carried over to another day starts fresh
       snap.plan.stops = snap.plan.stops.map((s) => (s.status ? s : Reached.carryForward(s)));
       delete snap.plan.endNavStartedAt; // the end point's navigation tap belongs to that day too
@@ -2405,7 +2408,7 @@
 
   function stopCard(stop, i) {
     const P = S.plan;
-    const place = S.places[stop.placeId] || P.ctx.places[stop.placeId];
+    const place = S.places[stop.placeId] || P.ctx.places[stop.placeId] || S.places[baseId(stop.placeId)] || { name: '(place)' }; // never throws (item 41)
     const st = stop.status;
     const tag = stop.fuel ? 'Fuel · ' : '';
     if (st === 'skipped') { // greyed, no ETA (it is out of the re-time chain), Undo skip puts it back
