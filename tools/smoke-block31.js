@@ -207,8 +207,8 @@ async function main() {
     await waitFor('WaypointDebug.S.plan && WaypointDebug.S.tab === "route" && document.querySelectorAll(".timeline .card.stop").length === 4', 'the planned route (4 stops)');
 
     console.log('Part 1: the pinned strip, open stops first');
-    const st1 = await ev('(() => { const s = document.getElementById("routeStrip"), v = document.getElementById("view"); return { first: v.firstElementChild === s, text: s && s.textContent, n: document.getElementById("stopsLeft").textContent, min: document.getElementById("minLeft").textContent, arr: document.getElementById("endArrive").textContent, pos: s && getComputedStyle(s).position, ws: s && getComputedStyle(s).whiteSpace }; })()');
-    check(st1.first && st1.text === st1.n + ' stops · ' + st1.min + ' · arrive ' + st1.arr, '#routeStrip is the first child of the Route view and reads "<N> stops · <duration> · arrive <HH:MM>" from the same totals', st1);
+    const st1 = await ev('(() => { const s = document.getElementById("routeStrip"), v = document.getElementById("view"); return { first: v.firstElementChild === s, text: s && s.querySelector(".strip-main").textContent, n: document.getElementById("stopsLeft").textContent, min: document.getElementById("minLeft").textContent, arr: document.getElementById("endArrive").textContent, pos: s && getComputedStyle(s).position, ws: s && getComputedStyle(s).whiteSpace }; })()');
+    check(st1.first && st1.text === st1.n + ' stops · ' + st1.min + ' · arrive ' + st1.arr, '#routeStrip is the first child of the Route view and its .strip-main reads "<N> stops · <duration> · arrive <HH:MM>" from the same totals', st1);
     check(/^4 stops · \d+ h \d+ min · arrive \d{1,2}:\d\d [ap]m$|^4 stops · \d+ min · arrive \d{1,2}:\d\d [ap]m$/.test(st1.text) && st1.pos === 'sticky' && st1.ws === 'nowrap', 'e.g. "' + st1.text + '"; sticky, one line', st1);
     await ev('window.scrollTo(0, document.documentElement.scrollHeight), true');
     await sleep(150);
@@ -294,7 +294,7 @@ async function main() {
     console.log('Part 6: skip / undo from the edit sheet = the Route buttons');
     const stSkippedRoute = await planState();
     const toastRoute = 'Skipped — actions stay pending. Undo skip to bring it back.';
-    await ev('(' + jobCardOf('3 invoice do') + ').querySelector(".edit-btn").click(), true');
+    await ev('(' + jobCardOf('3 invoice do') + ').querySelector(".job-main").click(), true');
     await waitFor('document.getElementById("editJobSheet") && document.getElementById("jobSkipToday")', 'the edit sheet with its skip button');
     check(await ev('document.getElementById("jobSkipToday").textContent') === 'Undo skip', 'a job with a stop skipped today: "Undo skip"');
     await click('#jobSkipToday');
@@ -305,7 +305,7 @@ async function main() {
     const stUndoRoute = await planState();
     check(stUndoSheet === stUndoRoute, 'Undo skip from the sheet = the Route card\'s Undo skip (plan state)', { stUndoSheet, stUndoRoute });
     await planTab();
-    await ev('(' + jobCardOf('3 invoice do') + ').querySelector(".edit-btn").click(), true');
+    await ev('(' + jobCardOf('3 invoice do') + ').querySelector(".job-main").click(), true');
     await waitFor('document.getElementById("editJobSheet") && document.getElementById("jobSkipToday")', 'the edit sheet again');
     check(await ev('document.getElementById("jobSkipToday").textContent') === 'Skip for today', 'a job with an open stop on today\'s running plan: "Skip for today"');
     await ev('(() => { const t = document.getElementById("toast"); t.hidden = true; t.textContent = ""; return true; })()');
@@ -406,8 +406,8 @@ async function main() {
     const smt = await ev('(document.getElementById("sumText") || {}).textContent || ""');
     const blk = (h) => smt.split('\n\n').find((b) => b.split('\n')[0] === h) || '';
     check(blk('Delivered') === 'Delivered\n• Hydroseal → Carrier International', 'Delivered one line fewer: only Hydroseal (block F summary lines)', smt);
-    check(blk('Not accepted') === 'Not accepted\n• (item) → Carrier International', 'the line "• (item) → Carrier International" under Not accepted', smt);
-    check(blk('Still with me').split('\n').indexOf('• (item)') > 0, 'the item is listed under Still with me as "• (item)"', smt);
+    check(blk('Not accepted') === 'Not accepted\n• item from CL Hardware → Carrier International', 'the line "• item from CL Hardware → Carrier International" under Not accepted (on screen)', smt);
+    check(blk('Still with me').split('\n').indexOf('• item from CL Hardware') > 0, 'the item is listed under Still with me as "• item from CL Hardware"', smt);
     await ev('document.querySelector(".backdrop").click(), true');
     const csv = await ev('(() => { const S = WaypointDebug.S; return DayLog.toCSV(DayLog.summarise(S.days["2026-11-30"], S.jobs, S.places)).trim().split("\\r\\n"); })()');
     const r1 = csv.find((l) => l.indexOf(',Hydroseal,') >= 0), r2 = csv.find((l) => l.indexOf(',(item),') >= 0);

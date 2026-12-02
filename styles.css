@@ -427,3 +427,25 @@ button.wa-big .wa-glyph { height: 28px; width: 28px; flex: none; }
 .sum-text .sum-tap { text-decoration: underline; text-decoration-color: var(--teal, #0d7a73); text-underline-offset: 3px; cursor: pointer; }
 button.wa-big.sum-send { margin-top: 10px; }
 
+/* block I: Plan list rows (one per job, grouped by destination), the two-line Route strip, Add photos */
+.job-group-h { margin: 14px 2px 4px; font-size: 14px; font-weight: 800; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.job { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 7px 8px 7px 10px; margin: 6px 0; box-sizing: border-box; }
+.card.job .job-main { flex: 1 1 auto; min-width: 0; cursor: pointer; }
+.card.job .job-l1 { font-size: 15px; font-weight: 700; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.job .job-l2 { color: var(--muted); font-size: 14px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.job .job-l2 .job-notes { font-size: inherit; }
+.card.job .job-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; margin-left: 0; max-width: none; }
+.card.job .job-actions .pill { flex: 0 1 auto; }
+.card.job .job-actions .icon-btn { flex: none; width: 40px; height: 40px; min-height: 40px; }
+.card.job .urgent-badge { flex: none; }
+.card.job.confirming .job-confirm { flex: 1 1 auto; justify-content: flex-end; max-width: 100%; gap: 8px; }
+.card.job.confirming .job-confirm .sub { margin-right: auto; }
+.card.job.confirming .job-confirm button.small { min-height: 40px; height: 40px; }
+.route-strip .strip-main { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-strip .strip-sub { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-line { display: block; width: fit-content; margin: 0 0 6px; }
+.reached-line.has-add { display: flex; align-items: baseline; white-space: nowrap; min-width: 0; }
+.reached-line.has-add > .rl-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.reached-line.has-add > .rl-sep { flex: none; white-space: pre; }
+.reached-line.has-add > button { flex: none; }
+

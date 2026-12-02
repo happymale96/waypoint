@@ -33,7 +33,9 @@
   const ESTIMATED_ORDER = 'Estimated order - TomTom unavailable';
   // The ONE TomTom notice names what happened (no raw HTTP text). status = the failed answer's HTTP status (0 = unreachable).
   const NO_ROUTE_MSG = 'TomTom could not route a leg - using estimated times for it';
+  const OFFLINE_MSG = "Can't reach TomTom right now — using estimated times"; // no signal (status 0, or none known)
   function downNotice(status) {
+    if (status === 0 || status == null) return OFFLINE_MSG;
     if (status === 403) return 'TomTom refused the key or the monthly allowance is used up - using estimated times';
     if (status === 429) return 'TomTom is busy (too many requests) - using estimated times';
     if (status === 400) return NO_ROUTE_MSG;
@@ -160,7 +162,7 @@
 
   return {
     ROUTING_ALLOWANCE, GUARD_RATIO, PLACES_DAILY_GUARD, MIN_GAP_MS, PERIOD_MS, ORIGIN_KEEP_MS, ROAD_FACTOR, ALWAYS, AUTO,
-    DOWN_MSG, GUARD_MSG, ESTIMATED_ORDER, NO_ROUTE_MSG, downNotice,
+    DOWN_MSG, OFFLINE_MSG, GUARD_MSG, ESTIMATED_ORDER, NO_ROUTE_MSG, downNotice,
     dayKey, monthKey, countOf, addCount, bump, countPlaces, placesCount, repairPlacesMonth, allowanceOf, guardHit, usageLines,
     retimeDecision, isAlways, originKept, afterStopMode,
     distanceM, speedFor, estMinutesKm, estSec, estMetres, hasEst, estStops,

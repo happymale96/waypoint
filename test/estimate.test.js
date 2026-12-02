@@ -164,7 +164,7 @@ console.log('16. regression (24 Nov): TomTom unavailable -> the estimated order 
     }
     const msgs = [400, 403, 429].map(Budget.downNotice);
     ok(msgs[0] === Budget.NO_ROUTE_MSG && /refused the key or the monthly allowance/.test(msgs[1]) && /busy \(too many requests\)/.test(msgs[2]) && msgs.every((m) => !/HTTP|\d{3}/.test(m)), 'the one notice names what happened, plainly (no raw HTTP text)', msgs);
-    ok(Budget.downNotice(0) === Budget.DOWN_MSG && Budget.downNotice(503) === Budget.DOWN_MSG, 'unreachable / 5xx: the general notice');
+    ok(Budget.downNotice(0) === Budget.OFFLINE_MSG && Budget.downNotice(503) === Budget.DOWN_MSG, 'unreachable: the no-signal notice (block I); 5xx: the general notice');
   }
 
   console.log('\n' + passes + ' passed, ' + failures + ' failed');

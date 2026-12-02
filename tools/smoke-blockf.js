@@ -249,7 +249,8 @@ async function main() {
     await click('#sumSend');
     await waitFor('window.__shares.length === 1', 'the summary share');
     const sh = await ev('window.__shares[0]');
-    check(sh.text === sm.text && sh.keys === 'text', 'navigator.share({text}) with exactly the summary text', sh);
+    const grpText = sm.text.split('\n\nNot accepted\n')[0].split('\n\nCancelled\n')[0].split('\n').filter((l) => !/^• Invoice: /.test(l)).join('\n'); // block I
+    check(sh.text === grpText && sh.keys === 'text', 'navigator.share({text}) with the summary text (no Not accepted / Cancelled / Invoice lines)', sh);
     const closed0 = await rec('2026-11-30');
     check(closed0.closed && /T14:28:00/.test(closed0.endedAt), 'record 30 Nov closed at 22:28', closed0);
     await closeSheets();

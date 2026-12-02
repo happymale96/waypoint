@@ -279,7 +279,7 @@ async function main() {
     const after = await etas();
     check(after.every((s, i) => Math.abs((before[i].arr - s.arr) - 60 * MIN) < 5000), 'Skip today: every ETA loses the hour', after.map((s, i) => Math.round((before[i].arr - s.arr) / MIN)));
     check((await text('#lunchSkipped') || '').replace(/\s+/g, ' ').trim() === 'Lunch skipped · Undo', 'the Route header shows "Lunch skipped · Undo"', await text('#lunchSkipped'));
-    check(await ev('!!document.querySelector("#routeTotals").closest(".card").querySelector("#lunchSkipped")'), 'it sits in the Route header card');
+    check(await ev('(() => { const t = document.getElementById("timesFrom"), l = document.getElementById("lunchSkipped"); return !!(t && l && !document.getElementById("routeTotals") && !l.closest(".card") && (t.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING)); })()'), 'it is drawn below #timesFrom, no card around it (block I)');
     check(await ev('(() => { const d = Object.values(WaypointDebug.S.days)[0]; return !d.breakStartedAt; })()'), 'a skipped (never started) break is not logged');
     await click('#lunchUndoSkip');
     await waitFor('document.querySelector("#lunchStart")', 'the bar to come back');

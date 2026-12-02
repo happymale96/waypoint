@@ -82,7 +82,7 @@ function world() {
 {
   const w = world();
   const sum = DL.summarise(w.day, w.jobs, places);
-  const got = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum });
+  const got = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum }).map((l) => l.text).join('\n');
   const WANT = [
     'Day done 5:58 pm · 30 Nov',
     '',
@@ -121,11 +121,11 @@ function world() {
   const inv = ls.find((l) => l.text === '• Invoice: Sin Hai Cheong (M)');
   ok(inv && inv.group === 'Still with me' && inv.ref && inv.ref.looseId === 'invoice_pc1', 'the invoice line carries its loose id', inv);
   ok(ls.map((l) => l.text).join('\n') === got, 'lines() is the same text, line by line');
-  // a line with no destination is just "• <item>"; a blank item reads "(item)"
+  // a line with no destination is just "• <item>"; a blank in-hand item reads "item" (block I)
   const w2 = world();
   w2.day.jobsSnap.J1.inHandItem = '';
-  const t2 = Summary.text(w2.day, { jobs: w2.jobs, places, loose: w2.loose });
-  ok(t2.indexOf('• (item) → Kumpulan Jebco (M)') >= 0, 'a blank item reads "(item)"', t2.split('\n'));
+  const t2 = Summary.lines(w2.day, { jobs: w2.jobs, places, loose: w2.loose }).map((l) => l.text).join('\n');
+  ok(t2.indexOf('• item → Kumpulan Jebco (M)') >= 0, 'a blank in-hand item reads "item"', t2.split('\n'));
 }
 
 // ---------- Part 4: time on site ----------

@@ -48,6 +48,7 @@
       notes: job.notes || '', urgent: !!job.urgent, after: job.arriveAfter || '', before: job.arriveBefore || '',
       firstStop: !!job.firstStop,
       afterPlaces: afterOf(job),
+      afterWhich: job.afterWhich === 'deliver' ? 'deliver' : 'collect',
     };
   }
 
@@ -75,8 +76,57 @@
     const own = new Set(form.mode === 'errand' ? [form.errandPlaceId] : (form.pickups || []).map((p) => p.placeId).concat([form.deliveryPlaceId]));
     return afterOf(form).filter((p) => !own.has(p));
   }
-  // the Plan card's small line: "after Asian Automotive, Carrier" ('' = none)
-  const afterLine = (job, nameOf) => { const a = afterOf(job); return a.length ? 'after ' + a.map(nameOf).join(', ') : ''; };
+  // Collect or Deliver (job.afterWhich): stored only as 'deliver', and only when the form has a pickup place, a delivery place and
+  // After places; anything else = Collect (no field). -> 'deliver' | null
+  function afterWhichToSave(form) {
+    if (form.mode === 'errand' || form.afterWhich !== 'deliver' || !form.deliveryPlaceId) return null;
+    const hasPickup = (form.pickups || []).some((p) => p.placeId) || (form.donePickups || 0) > 0;
+    return hasPickup && afterToSave(form).length ? 'deliver' : null;
+  }
+  // the Plan row's After text ('' = none): a job with pickups and a delivery -> "collect after X, Y" / "deliver after X, Y" (its
+  // afterWhich); just collect -> "collect after ..."; in hand -> "deliver after ..."; an errand -> "after ..."
+  const afterLine = (job, nameOf) => {
+    const a = afterOf(job);
+    if (!a.length) return '';
+    const names = a.map(nameOf).join(', ');
+    if (job.errandPlaceId) return 'after ' + names;
+    const pk = (job.pickups || []).length > 0;
+    if (!pk) return 'deliver after ' + names;
+    if (!job.deliveryPlaceId) return 'collect after ' + names;
+    return (job.afterWhich === 'deliver' ? 'deliver after ' : 'collect after ') + names;
+  };
+
+  // ---------- the Plan list, grouped by destination ----------
+  // jobs = the pending jobs; stops = the last plan's stops [{placeId, actions: [{jobId, kind}], status?}] (or none).
+  // A group = the delivery place; an errand = its errand place; no delivery and not an errand = the "Just collect" group (key null).
+  // Groups in the order of the plan's first stop at their place; groups with no stop on the plan after, by their oldest job;
+  // Just collect always last. Inside a group: the plan index of the job's first pending pickup stop, else its delivery (errand) stop;
+  // jobs not on the plan last; ties and the rest by createdAt. -> [{place (placeId | null), jobs: [job]}]
+  function planGroups(jobs, stops, opts) {
+    const baseOf = (opts && opts.baseOf) || ((id) => String(id == null ? '' : id).split('#')[0]);
+    const st = stops || [];
+    const cAt = (j) => String((j && j.createdAt) || '');
+    const keyOf = (j) => (j.errandPlaceId ? j.errandPlaceId : j.deliveryPlaceId ? j.deliveryPlaceId : null);
+    const groups = new Map();
+    (jobs || []).forEach((j) => { const k = keyOf(j); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); });
+    const firstAt = (place) => st.findIndex((s) => s && !s.fuel && baseOf(s.placeId) === place);
+    const has = (s, id, kinds) => (s.actions || []).some((a) => a.jobId === id && kinds.indexOf(a.kind) >= 0);
+    const jobIdx = (j) => {
+      const p = st.findIndex((s) => s && s.status !== 'done' && has(s, j.id, ['pickup']));
+      if (p >= 0) return p;
+      const d = st.findIndex((s) => s && has(s, j.id, ['deliver', 'errand']));
+      return d >= 0 ? d : Infinity;
+    };
+    const byIdx = (a, b) => { const x = jobIdx(a), y = jobIdx(b); return (x === y ? 0 : x < y ? -1 : 1) || cAt(a).localeCompare(cAt(b)); };
+    const out = [...groups.keys()].map((k) => {
+      const list = groups.get(k).slice().sort(byIdx);
+      const oldest = list.map(cAt).sort()[0] || '';
+      return { place: k, jobs: list, at: k == null ? -1 : firstAt(k), oldest };
+    });
+    const rank = (g) => (g.place == null ? 2 : g.at >= 0 ? 0 : 1);
+    out.sort((a, b) => (rank(a) - rank(b)) || (rank(a) === 0 ? a.at - b.at : a.oldest.localeCompare(b.oldest)));
+    return out.map((g) => ({ place: g.place, jobs: g.jobs }));
+  }
 
   // ---------- First stop (one entry at a time, for one day) ----------
   // The place a job's First stop pins: the errand place, its first pickup, or its delivery when it is deliver-only (solver.js
@@ -160,7 +210,13 @@
     list[i] = j;
     // First stop: as the form says (a form without the field keeps it); on = it leaves every other job
     // After: as the form says (a form without the field keeps it)
-    if (form.afterPlaces != null) { const a = afterToSave(form); if (a.length) j.afterPlaces = a; else delete j.afterPlaces; }
+    if (form.afterPlaces != null) {
+      const a = afterToSave(form);
+      if (a.length) j.afterPlaces = a; else delete j.afterPlaces;
+      // Collect / Deliver: as the form says (a form without the field keeps it); gone with the After places
+      if (!a.length) delete j.afterWhich;
+      else if (form.afterWhich != null) { if (afterWhichToSave(Object.assign({}, form, { donePickups: donePickups(old).length })) === 'deliver') j.afterWhich = 'deliver'; else delete j.afterWhich; }
+    }
     let movedFrom = null;
     if (form.firstStop != null) {
       if (form.firstStop) j.firstStop = true; else delete j.firstStop;
@@ -172,5 +228,5 @@
     return { ok: true, jobs: list, job: j, ignored, movedFrom, changedIds: list.filter((x, k) => x !== jobs[k]).map((x) => x.id) };
   }
 
-  return { validate, isEditable, donePickups, formOf, updateJob, firstStopPlaceOf, setFirstStop, firstStopToast, afterOf, afterChoices, afterToSave, afterLine };
+  return { validate, isEditable, donePickups, formOf, updateJob, firstStopPlaceOf, setFirstStop, firstStopToast, afterOf, afterChoices, afterToSave, afterWhichToSave, afterLine, planGroups };
 });

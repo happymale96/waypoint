@@ -645,7 +645,7 @@
     // First stop is for one day only: End day (and so the carry-forward to tomorrow) clears it on every job
     (jobs || []).forEach((j) => { if (j && j.firstStop) { delete j.firstStop; if (changed.indexOf(j) < 0) changed.push(j); } });
     // so is the After rule (job.afterPlaces)
-    (jobs || []).forEach((j) => { if (j && j.afterPlaces !== undefined) { delete j.afterPlaces; if (changed.indexOf(j) < 0) changed.push(j); } });
+    (jobs || []).forEach((j) => { if (j && (j.afterPlaces !== undefined || j.afterWhich !== undefined)) { delete j.afterPlaces; delete j.afterWhich; if (changed.indexOf(j) < 0) changed.push(j); } });
     appendEvent(day, { t: nowIso, type: 'endday' });
     day.closed = true; day.endedAt = nowIso; day.closedAt = nowIso;
     refreshTotals(day, jobs, places);

@@ -278,7 +278,7 @@ async function main() {
     const openBar = async () => { if (await ev('!document.querySelector("#onBoardList")')) await click('#onBoardToggle'); await waitFor('document.querySelector("#onBoardList")', 'the expanded list'); };
 
 
-    const card = () => ev('(() => { const c = document.querySelector(".card.job"); if (!c) return null; const n = (s) => [...c.querySelectorAll(s)].map((x) => x.textContent); return { collect: n(".box.collect .name"), deliver: n(".box.deliver .name"), item: n(".box.collect .sub"), count: document.querySelectorAll(".card.job").length }; })()');
+    const card = () => ev('(() => { const c = document.querySelector(".card.job"); if (!c) return null; let g = c.previousElementSibling; while (g && !g.classList.contains("job-group-h")) g = g.previousElementSibling; const it = c.querySelector(".job-l2 .items"); return { collect: c.querySelector(".job-l1").textContent.split(" + "), deliver: g ? [g.textContent.replace(/^→ /, "").replace(/ \\(\\d+\\)$/, "")] : [], item: it ? [it.textContent] : [], count: document.querySelectorAll(".card.job").length }; })()'); // block I: line 1 = the pickups, the group header = the destination
     const sheetTitle = () => ev('(() => { const h = document.querySelector(".sheet h3"); return h ? h.textContent : null; })()');
     const sheetBtn = (label) => clickText('.sheet button', label);
     const pickerRows = () => ev('[...document.querySelectorAll(".picker-list .pick-row")].map((r) => ({ t: r.querySelector(".title").textContent.replace(/\\s+/g, " ").replace("📌", "").trim(), pin: !!r.querySelector(".pin-glyph") }))');
@@ -291,11 +291,11 @@ async function main() {
     check(pins.office === true && !pins.carrier && !pins.ao && !pins.home && pins.flag === true, 'only the office-type place is pinned, the flag is stored', pins);
     check(await ev('!/pin/i.test(document.getElementById("toast").textContent)'), 'no toast for the pin migration (the dwell migration has its own)');
 
-    console.log('2. tap the DELIVER box -> Edit job');
+    console.log('2. tap the job row -> Edit job');
     const c0 = await card();
     check(c0 && c0.count === 1 && c0.collect[0] === 'AO Advance Automation' && c0.deliver[0] === 'Carrier International', 'one card: AO Advance Automation -> Carrier International', c0);
-    check(await ev('(() => { const b = document.querySelector(".card.job .job-actions").children; return [...b].map((x) => x.getAttribute("aria-label") || x.textContent).join("|"); })()') === 'Urgent|Edit job|Park job|Delete job', 'the button row: Urgent | pencil | hold | delete');
-    await click('.card.job .box.deliver');
+    check(await ev('(() => { const b = document.querySelector(".card.job .job-actions").children; return [...b].map((x) => x.getAttribute("aria-label") || x.textContent).join("|"); })()') === 'Park job|Delete job', 'the row actions: hold | delete (block I: no Urgent button, no pencil)');
+    await click('.card.job .job-main');
     await waitFor('document.querySelector(".sheet #jobDest")', 'the edit form');
     check(await sheetTitle() === 'Edit job', 'the form is titled "Edit job"', await sheetTitle());
     const f1 = await ev('(() => { const ins = [...document.querySelectorAll(".sheet input")]; const q = (p) => (ins.find((i) => i.placeholder === p) || {}).value; const bs = [...document.querySelectorAll(".sheet button")].map((b) => b.textContent); return { dest: document.querySelector("#jobDest").textContent, pick: bs.find((t) => /AO Advance/.test(t)), item: q("Item (e.g. 2 pcs sensor)"), notes: q("Optional"), bs }; })()');
@@ -324,10 +324,10 @@ async function main() {
     check(await ev('JSON.parse(localStorage.getItem("waypoint:jobs:jao")).deliveryPlaceId') === 'office', 'saved to storage');
     check(await ev('!document.querySelector("#jobsChangedNote")'), 'no plan yet: no "tap PLAN" note');
 
-    console.log('4. the pencil, then Cancel');
-    await click('.card.job .edit-btn');
+    console.log('4. the row again, then Cancel');
+    await click('.card.job .job-main');
     await waitFor('document.querySelector(".sheet #jobDest")', 'the form again');
-    check(await sheetTitle() === 'Edit job' && /Office/.test(await text('#jobDest')), 'the pencil opens "Edit job" with Office pre-filled', await text('#jobDest'));
+    check(await sheetTitle() === 'Edit job' && /Office/.test(await text('#jobDest')), 'the row opens "Edit job" with Office pre-filled', await text('#jobDest'));
     await sheetBtn('Cancel');
     await waitFor('!document.querySelector(".sheet")', 'the form closes');
     const c2 = await card();
@@ -343,7 +343,7 @@ async function main() {
     };
     const placeCount = () => S('places ? Object.keys(WaypointDebug.S.places).length : 0');
     const nPlaces0 = await placeCount();
-    await click('.card.job .edit-btn');
+    await click('.card.job .job-main');
     await waitFor('document.querySelector(".sheet #jobDest")', 'the edit form');
     await click('#jobDest');
     await searchInPicker('bukit raja');
@@ -377,7 +377,7 @@ async function main() {
     check(JSON.stringify(before) === JSON.stringify(['ao', 'office']), 'planned: AO Advance then Office', before);
     check(await ev('!document.querySelector("#jobsChangedNote")'), 'no note straight after PLAN');
     await tab('plan');
-    await click('.card.job .box.collect');
+    await click('.card.job .job-main');
     await waitFor('document.querySelector(".sheet #jobDest")', 'the form');
     await click('#jobDest');
     await waitFor('document.querySelector(".picker-list .pick-row")', 'the picker rows');
@@ -403,12 +403,15 @@ async function main() {
     console.log('6. Urgent, hold and delete still work');
     await tab('plan');
     const j = (expr) => ev('(() => { const j = WaypointDebug.S.jobs[0]; return ' + expr + '; })()');
-    await click('.card.job .urgent-toggle');
+    await click('.card.job .job-main'); // block I: Urgent lives in the edit sheet; the URGENT badge tap clears it
+    await waitFor('document.querySelector(".sheet #jobDest")', 'the edit form');
+    await ev('[...document.querySelectorAll(".sheet label.toggle")].find((l) => /Urgent/.test(l.textContent)).querySelector("input").click(), true');
+    await sheetBtn('Save changes');
     await waitFor('WaypointDebug.S.jobs[0].urgent === true', 'urgent on');
-    check(await j('j.urgent === true && j.urgentRank === 1'), 'Urgent marks the job urgent (rank 1)');
-    await click('.card.job .urgent-toggle');
+    check(await j('j.urgent === true && j.urgentRank === 1'), 'Urgent (edit sheet) marks the job urgent (rank 1)');
+    await click('.card.job .urgent-label');
     await waitFor('WaypointDebug.S.jobs[0].urgent === false', 'urgent off');
-    check(await j('j.urgent === false'), 'Urgent again clears it');
+    check(await j('j.urgent === false'), 'the URGENT badge tap clears it');
     await click('.card.job [aria-label="Park job"]');
     await waitFor('WaypointDebug.S.jobs[0].status === "parked"', 'held');
     check(await ev('!!document.querySelector("details .card.job.parked")'), 'hold moves it to Parked');
@@ -445,7 +448,7 @@ async function main() {
     await waitFor('!document.querySelector(".sheet")', 'the form closes');
     const errandId = await S('jobs.find((j) => j.errandPlaceId === "office").id');
     check(await S('jobs.filter((j) => j.firstStop).length') === 1 && await S('jobs.find((j) => j.firstStop).errandPlaceId') === 'office', 'the Office errand has First stop on (the only one)');
-    check(await ev('[...document.querySelectorAll(".card.job")].filter((c) => c.querySelector(".pill.first")).map((c) => c.querySelector(".box.errand") ? "errand" : "other").join()') === 'errand', 'FIRST tag on the errand\'s Plan card only');
+    check(await ev('[...document.querySelectorAll(".card.job")].filter((c) => c.querySelector(".pill.first")).map((c) => c.querySelector(".job-l1").textContent === "ERRAND" ? "errand" : "other").join()') === 'errand', 'FIRST tag on the errand\'s Plan card only');
 
     await clickText('button', '+ Add job');
     await waitFor('document.querySelector(".sheet #jobDest")', 'the add-job form');
@@ -501,7 +504,7 @@ async function main() {
     check(!(await ev('window.__legs')).some((l) => { const [a, b] = l.split(':'); return a === b; }), 'no request for the Office -> Office pair');
     // A2: First stop on for another job -> it moves, with the toast naming both places (the route waits for PLAN)
     await tab('plan');
-    await ev('[...document.querySelectorAll(".card.job")].find((c) => /Compressor/.test(c.textContent)).querySelector(".edit-btn").click()');
+    await ev('[...document.querySelectorAll(".card.job")].find((c) => /Compressor/.test(c.textContent)).querySelector(".job-main").click()');
     await waitFor('document.querySelector(".sheet #firstStopToggle")', 'the edit form');
     check(await ev('document.querySelector("#firstStopToggle").checked === false'), 'the edit form shows First stop off for this job');
     await click('#firstStopToggle');
@@ -515,11 +518,31 @@ async function main() {
     check(await S('jobs.find((j) => j.id === "j6").status') === 'pending', 'DONE on stop 1 leaves the Carrier -> Office delivery open');
     check(await ev('WaypointDebug.S.plan.result.plans[0].stops.find((s) => s.placeId === "office#2").status') == null, 'the second Office card is still pending');
     check(await noJobIds(), 'no "job j_" text on screen');
+    // block I Part 41: DONE at Carrier (the Compressor collected) and on office#2 too (cards found by data-i); Asian stays open; then PLAN
+    const LETTER = { office: 'O', carrier: 'C', asian: 'A' };
+    const cardAt = (key) => '(() => { const i = WaypointDebug.S.plan.result.plans[0].stops.findIndex((s) => s.placeId === ' + JSON.stringify(key) + '); return document.querySelector(".timeline .card.stop[data-i=\\"" + i + "\\"]"); })()';
+    for (const key of ['carrier', 'office#2']) {
+      await ev('window.__pos = ' + JSON.stringify(LL[LETTER[String(key).split('#')[0]]]));
+      await ev(cardAt(key) + '.querySelector(".stop-btns button.ok").click()');
+      await waitFor(planStop(key) + '.reachedAt', 'Reached on ' + key);
+      await advanceMs(2000); await sleep(100);
+      if ((await ev('(() => { const b = ' + cardAt(key) + '.querySelector(".stop-btns button.ok"); b.click(); return b.textContent; })()')) === '📷 PROOF') await viaProof();
+      await waitFor(planStop(key) + '.status === "done"', 'Done on ' + key);
+      await sleep(200);
+    }
+    check(await ev('WaypointDebug.S.plan.result.plans[0].stops.find((s) => s.placeId === "office#2").status') === 'done', 'Part 41: DONE on office#2 too');
+    await tab('plan');
+    await click('#planBtn');
+    await waitFor('WaypointDebug.S.plan && WaypointDebug.S.tab === "route" && !WaypointDebug.S.busy', 'PLAN after office#2 is done', 30000);
+    await sleep(1500);
+    const p41 = await ev('(() => { const st = WaypointDebug.S.plan.result.plans[0].stops; return { n: st.length, missing: st.map((s, i) => (document.querySelector(".timeline .card.stop[data-i=\\"" + i + "\\"]") ? null : s.placeId)).filter(Boolean) }; })()');
+    check(p41.n > 0 && p41.missing.length === 0, 'Part 41: every plan stop has a Route card (by data-i) after PLAN', p41);
+    check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'Part 41: no page error', page.logs);
 
     console.log('10. the After rule (T2 data): the S job after A and C, through the edit form');
     await fresh('s3');
     await ev('window.__pos = ' + JSON.stringify(LL.O)); // start at the Office
-    await ev('[...document.querySelectorAll(".card.job")].find((c) => /HeveaPac/.test(c.textContent)).querySelector(".edit-btn").click()');
+    await ev('document.querySelector(".card.job[data-job=jS] .job-main").click()'); // block I: HeveaPac is the group header now
     await waitFor('document.querySelector(".sheet #afterList")', 'the After field in the edit form');
     const afterRows = () => ev('[...document.querySelectorAll("#afterList .after-opt")].map((b) => ({ t: b.querySelector(".title").textContent.replace("✓", "").trim(), on: b.getAttribute("aria-pressed") === "true" }))');
     const a0 = await afterRows();
@@ -533,13 +556,13 @@ async function main() {
     await sheetBtn('Save changes');
     await waitFor('!document.querySelector(".sheet")', 'the form closes');
     check(JSON.stringify(await S('jobs.find((j) => j.id === "jS").afterPlaces')) === '["asian","carrier"]', 'saved: afterPlaces = asian, carrier');
-    const afterLineOf = () => ev('(() => { const c = [...document.querySelectorAll(".card.job")].find((x) => /HeveaPac/.test(x.textContent)); const l = c && c.querySelector(".after-line"); return l ? l.textContent : null; })()');
-    check(await afterLineOf() === 'after Asian Automotive, Carrier', 'the Plan card line: "after Asian Automotive, Carrier"', await afterLineOf());
+    const afterLineOf = () => ev('(() => { const c = document.querySelector(".card.job[data-job=jS]"); const l = c && c.querySelector(".after-line"); return l ? l.textContent : null; })()');
+    check(await afterLineOf() === 'deliver after Asian Automotive, Carrier', 'the Plan row line: "deliver after Asian Automotive, Carrier" (in hand)', await afterLineOf());
     await planNow(4, 30000); // 4 stops = 20 live requests, 300 ms apart
     check(JSON.stringify(await stopNames()) === JSON.stringify(['asian', 'carrier', 'heveapac', 'eastern']), 'PLAN: Asian Automotive, Carrier, HeveaPac, Eastern Press (A, C, S, E)', await stopNames());
     check(await ev('!document.querySelector("#afterBanner")'), 'no red After banner');
     await tab('plan');
-    check(await afterLineOf() === 'after Asian Automotive, Carrier', 'the Plan card still shows the after line after PLAN', await afterLineOf());
+    check(await afterLineOf() === 'deliver after Asian Automotive, Carrier', 'the Plan row still shows the after line after PLAN', await afterLineOf());
 
     console.log('11. the contact name on Route cards (Part 4) and ▲ / ▼ (Part 6), world s4');
     await fresh('s4');

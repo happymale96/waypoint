@@ -77,7 +77,7 @@ function world() {
 {
   const w = world();
   ok(w.took, 'the delivered Hydroseal can be taken back (setup)');
-  const got = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose });
+  const got = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose }).map((l) => l.text).join('\n');
   const L = got.split('\n');
   const has = (line, name) => ok(L.indexOf(line) >= 0, name + ': "' + line + '"', L);
   has('• Panel → Carrier International', 'Delivered: "Carrier International Sdn Bhd" -> "Carrier International"');
@@ -96,7 +96,7 @@ function world() {
   const w2 = world();
   w2.jobs.find((x) => x.id === 'J4').inHandItem = 'Seal Bhd';
   (w2.day.jobsSnap || {}).J4 && (w2.day.jobsSnap.J4.inHandItem = 'Seal Bhd');
-  const t2 = Summary.text(w2.day, { jobs: w2.jobs, places, loose: w2.loose });
+  const t2 = Summary.lines(w2.day, { jobs: w2.jobs, places, loose: w2.loose }).map((l) => l.text).join('\n');
   ok(t2.split('\n').indexOf('• Seal Bhd → Kumpulan Jebco (M) (tomorrow)') >= 0, 'an item name keeps its words ("Seal Bhd")', t2.split('\n'));
 }
 

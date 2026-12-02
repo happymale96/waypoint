@@ -321,7 +321,7 @@ async function main() {
       await send('Page.navigate', { url: base + '/index.html?w=p' });
       await waitFor('document.querySelector("#planBtn") && window.WaypointDebug', 'world P');
       // Part 1 at 360 px: a Plan job card with a time window keeps its height
-      const chip = await ev('(() => { const c = [...document.querySelectorAll(".chip.win")][0]; if (!c) return null; const card = c.closest(".card"); const h1 = card.offsetHeight, t = c.textContent; c.textContent = "after 09:00 · before 18:00"; const h0 = card.offsetHeight; c.textContent = t; return { t, h1, h0 }; })()');
+      const chip = await ev('(() => { const c = [...document.querySelectorAll(".card.job .job-l2 .win")][0]; if (!c) return null; const card = c.closest(".card"); const h1 = card.offsetHeight, t = c.textContent; c.textContent = "after 09:00 · before 18:00"; const h0 = card.offsetHeight; c.textContent = t; return { t, h1, h0 }; })()');
       check(chip && chip.t === 'after 9:00 am · before 6:00 pm' && chip.h1 === chip.h0, 'Plan job card: "after 9:00 am · before 6:00 pm", the card keeps its height at 360 px', chip);
       await click('#tabs button[data-tab="places"]');
       await waitFor('document.querySelector(".place-closed")', 'the Places tab');

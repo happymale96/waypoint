@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '40be8ea7'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'f6979835'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -311,7 +311,13 @@
       saveSettings();
       if (!wasGuard && ttGuard()) ttRepaint();
     },
-    ok() { if (S.tt.down) { S.tt.down = false; ttRepaint(); } },
+    ok() {
+      // a request went through: the plan made without TomTom no longer counts as out (estimatedOrder stays: the #estHeader chip)
+      let changed = false;
+      if (S.plan && S.plan.provider && S.plan.provider.refused) { S.plan.provider.refused = false; changed = true; savePlan(); }
+      if (S.tt.down) { S.tt.down = false; changed = true; }
+      if (changed) ttRepaint();
+    },
     down(status) { S.tt.status = status != null ? status : null; if (!S.tt.down) { S.tt.down = true; ttRepaint(); } },
     bad() { S.tt.noRoute++; }, // a 400 (no route for that leg): that pair uses an estimate; the plan says so in the one notice
   });
@@ -319,7 +325,8 @@
   const ttOut = () => S.tt.down || !!(S.plan && S.plan.provider && S.plan.provider.refused && S.plan.provider.estimatedOrder);
   function ttNotice() { // the ONE TomTom notice (down wins over the guard); the guard one only on the Route tab
     const pv = S.plan && S.plan.provider;
-    if (ttOut()) return h('div', { class: 'tt-notice down', id: 'ttNotice', role: 'status' }, Budget.downNotice(S.tt.down ? S.tt.status : pv && pv.downStatus));
+    const finished = !!(S.plan && !hasPendingStop(curPlan())); // a plan with no open stop: no down notice
+    if (ttOut() && !finished) return h('div', { class: 'tt-notice down', id: 'ttNotice', role: 'status' }, Budget.downNotice(S.tt.down ? S.tt.status : pv && pv.downStatus));
     if (pv && pv.noRoute) return h('div', { class: 'tt-notice down', id: 'ttNotice', role: 'status' }, Budget.NO_ROUTE_MSG);
     if (S.tab === 'route' && ttGuard()) return h('div', { class: 'tt-notice', id: 'ttNotice', role: 'status' }, Budget.GUARD_MSG);
     return null;
@@ -842,7 +849,12 @@
 
     v.append(h('div', { class: 'row spread' }, h('h2', null, 'Jobs (' + pending.length + ')'), h('button', { class: 'primary', onclick: () => openJobSheet() }, '+ Add job')));
     if (!pending.length) v.append(h('div', { class: 'empty card' }, 'No pending jobs. Tap “Add job”.'));
-    pending.forEach((j) => v.append(jobCard(j, urgentList)));
+    // grouped by destination, in the order of the last plan's stops (JobEdit.planGroups); Just collect last
+    const cp = curPlan();
+    JobEdit.planGroups(pending, cp ? cp.stops : [], { baseOf: baseId }).forEach((g) => {
+      v.append(h('div', { class: 'job-group-h', 'data-place': g.place || '' }, (g.place == null ? 'Just collect — stays with you' : '→ ' + dName(pName(g.place))) + ' (' + g.jobs.length + ')'));
+      g.jobs.forEach((j) => v.append(jobCard(j, urgentList)));
+    });
     if (parked.length) v.append(h('details', null, h('summary', null, 'Parked (' + parked.length + ')'), parked.map((j) => jobCard(j, urgentList))));
     if (done.length) {
       v.append(h('details', null, h('summary', null, 'Done (' + done.length + ')'),
@@ -862,7 +874,6 @@
   }
   const ICON_PARK = 'M6 5h4v14H6zM14 5h4v14h-4z';
   const ICON_UNPARK = 'M7 4l13 8-13 8z';
-  const ICON_EDIT = 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z';
   const ICON_TRASH = 'M9 3h6l1 2h4v2H4V5h4l1-2zM6 9h12l-1 12H7L6 9z';
 
   // A job's stops on today's RUNNING plan (none otherwise; the fuel stop never): {open: [{stop, i}], skipped: [{stop, i}]}
@@ -877,58 +888,39 @@
     });
     return out;
   }
-  // Two-column card: COLLECT (amber) -> DELIVER (teal); errands get one full-width ERRAND box.
+  // One row per job (block I): .job-main (a tap edits the job) = line 1, bold, the pickup places joined " + " (a done one "✓ "),
+  // "IN HAND" or "ERRAND"; line 2, grey, the item(s) · the After line · the time window · notes · "Carried from …" (left out when
+  // empty). .job-actions = FIRST, Skipped today, the urgent badge (label tap clears it, the arrows move the rank; parked: no
+  // arrows), park, bin. The bin turns the whole row into "Delete this job?" Cancel Delete. The destination is the group header.
   function jobCard(j, urgentList) {
     const parked = j.status === 'parked';
-    const win = (j.arriveAfter || j.arriveBefore)
-      ? h('span', { class: 'chip win' }, [j.arriveAfter && 'after ' + Clock.hmText(j.arriveAfter), j.arriveBefore && 'before ' + Clock.hmText(j.arriveBefore)].filter(Boolean).join(' · ')) : null;
-    const editIt = () => openJobSheet(null, j); // a tap on either box (COLLECT / IN HAND, DELIVER) edits the job
-    // the FIRST tag sits on the box of the stop it pins: the errand, the first pickup, or the delivery of a deliver-only job
-    const firstTag = () => (j.firstStop ? [' ', h('span', { class: 'pill first first-tag' }, 'FIRST')] : null);
-    let grid;
-    if (j.errandPlaceId) {
-      const dw = j.dwellMin != null ? j.dwellMin : (S.places[j.errandPlaceId] || {}).dwellMin;
-      grid = h('div', { class: 'job-grid' }, h('div', { class: 'box errand tap', onclick: editIt },
-        h('div', { class: 'eyebrow' }, 'ERRAND', firstTag()),
-        h('div', { class: 'name' }, dName(pName(j.errandPlaceId))),
-        dw != null ? h('div', { class: 'muted sub' }, dw + ' min there') : null,
-        win));
-    } else {
-      const pk = j.pickups || [];
-      // no pickups = already in hand: green IN HAND box (not the amber COLLECT box)
-      const left = pk.length
-        ? h('div', { class: 'box collect tap', onclick: editIt },
-          h('div', { class: 'eyebrow' }, 'COLLECT', firstTag()),
-          pk.map((p) => h('div', { class: 'pick' + (p.done ? ' done' : '') },
-            h('div', { class: 'name' }, (p.done ? '✓ ' : '') + dName(pName(p.placeId))),
-            p.item ? h('div', { class: 'muted sub' }, p.item) : null)))
-        : h('div', { class: 'box inhand tap', onclick: editIt },
-          h('div', { class: 'eyebrow' }, 'IN HAND'),
-          j.inHandItem ? h('div', { class: 'muted sub' }, j.inHandItem) : null);
-      grid = h('div', { class: 'job-grid' },
-        left,
-        h('div', { class: 'arrow', 'aria-hidden': 'true' }, '→'),
-        h('div', { class: 'box deliver tap', onclick: editIt },
-          h('div', { class: 'eyebrow' }, 'DELIVER', pk.length ? null : firstTag()),
-          j.deliveryPlaceId ? h('div', { class: 'name' }, dName(pName(j.deliveryPlaceId))) : h('div', { class: 'muted' }, 'Just collect — stays with you'),
-          win));
-    }
+    const editIt = () => openJobSheet(null, j);
+    const pk = j.pickups || [];
+    const line1 = j.errandPlaceId ? 'ERRAND' : pk.length ? pk.map((p) => (p.done ? '✓ ' : '') + dName(pName(p.placeId))).join(' + ') : 'IN HAND';
+    const dw = j.errandPlaceId ? (j.dwellMin != null ? j.dwellMin : (S.places[j.errandPlaceId] || {}).dwellMin) : null;
+    const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? pk.map((p) => String(p.item || '').trim()).filter(Boolean).join(', ') : String(j.inHandItem || '').trim();
+    const win = [j.arriveAfter && 'after ' + Clock.hmText(j.arriveAfter), j.arriveBefore && 'before ' + Clock.hmText(j.arriveBefore)].filter(Boolean).join(' · ');
+    const aft = JobEdit.afterLine(j, (id) => dName(pName(id))); // "collect after Camozzi, Autolub"
+    const carried = j.carriedFrom ? 'Carried from ' + DayLog.fmtDate(j.carriedFrom) + (j.carryReason ? ' · ' + j.carryReason : '') : '';
+    const bits = [[items, 'items'], [aft, 'after-line'], [win, 'win'], [j.notes, 'job-notes'], [carried, 'job-notes carried']].filter((x) => x[0]);
+    const line2 = [];
+    bits.forEach(([t, c], n) => { if (n) line2.push(' · '); line2.push(h('span', { class: c }, t)); });
+    const main = h('div', { class: 'job-main', role: 'button', tabindex: '0', onclick: editIt, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editIt(); } } },
+      h('div', { class: 'job-l1' }, line1),
+      line2.length ? h('div', { class: 'job-l2' }, line2) : null);
     const idx = urgentList.indexOf(j);
     // tapping the badge clears urgent; the arrows (stopPropagation) change the rank instead
-    const head = j.urgent ? h('div', { class: 'job-head' }, h('div', { class: 'urgent-badge', onclick: () => setUrgent(j, false) },
+    const badge = j.urgent ? h('div', { class: 'urgent-badge', onclick: () => setUrgent(j, false) },
       parked ? null : h('button', { 'aria-label': 'Raise urgent rank', onclick: (e) => { e.stopPropagation(); moveUrgent(j, -1); } }, '▲'),
       h('button', { class: 'urgent-label', 'aria-label': 'Urgent ' + (idx >= 0 ? idx + 1 : '') + ', tap to clear', title: 'Tap to clear urgent' }, 'URGENT ' + (idx >= 0 ? idx + 1 : '–')),
-      parked ? null : h('button', { 'aria-label': 'Lower urgent rank', onclick: (e) => { e.stopPropagation(); moveUrgent(j, 1); } }, '▼'))) : null;
-
-    const foot = h('div', { class: 'job-foot' });
+      parked ? null : h('button', { 'aria-label': 'Lower urgent rank', onclick: (e) => { e.stopPropagation(); moveUrgent(j, 1); } }, '▼')) : null;
     const skippedToday = !parked && (!j.status || j.status === 'pending') && jobStopsToday(j).skipped.length > 0; // running day only
-    function drawFoot(confirming) {
-      const park = h('button', { class: 'icon-btn', 'aria-label': parked ? 'Unpark job' : 'Park job', title: parked ? 'Unpark' : 'Park',
-        onclick: async () => { j.status = parked ? 'pending' : 'parked'; await saveJob(j); render(); } }, svgIcon(parked ? ICON_UNPARK : ICON_PARK));
-      const del = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete job', title: 'Delete', onclick: () => drawFoot(true) }, svgIcon(ICON_TRASH));
-      const actions = confirming
-        ? h('div', { class: 'job-actions' }, h('span', { class: 'sub' }, 'Delete this job?'),
-          h('button', { class: 'small', onclick: () => drawFoot(false) }, 'Cancel'),
+    const row = h('div', { class: 'card job' + (parked ? ' parked' : '') + (j.urgent ? ' urgent' : ''), 'data-job': j.id });
+    function draw(confirming) {
+      if (confirming) {
+        row.classList.add('confirming');
+        row.replaceChildren(h('div', { class: 'job-actions job-confirm' }, h('span', { class: 'sub' }, 'Delete this job?'),
+          h('button', { class: 'small', onclick: () => draw(false) }, 'Cancel'),
           h('button', { class: 'small danger', onclick: async () => {
             // deleted while the day runs and the job was in today's plan: the day log records it like Route -> Cancel job (status
             // "cancelled", no reason; never carried). No day running: simply deleted (OnBoard.cancelOnDelete says which).
@@ -940,17 +932,20 @@
             await WPStore.remove('jobs', j.id); S.jobs = S.jobs.filter((x) => x !== j);
             if (S.plan && dayRunning()) { S.plan.jobsChanged = true; await savePlan(); } // the Route is NOT changed: the "tap PLAN" notice
             render();
-          } }, 'Delete'))
-        : h('div', { class: 'job-actions' },
-          skippedToday ? h('span', { class: 'pill skipped-today', title: 'Skipped today' }, 'Skipped today') : null, // on the actions line: no new row
-          j.errandPlaceId ? null : h('button', { class: 'small urgent-toggle', 'aria-pressed': j.urgent ? 'true' : 'false', title: j.urgent ? 'Clear urgent' : 'Mark urgent', onclick: () => setUrgent(j, !j.urgent) }, 'Urgent'),
-          h('button', { class: 'icon-btn edit-btn', 'aria-label': 'Edit job', title: 'Edit', onclick: editIt }, svgIcon(ICON_EDIT)), park, del);
-      const aft = JobEdit.afterLine(j, (id) => dName(pName(id))); // the After rule: "after Asian Automotive, Carrier"
-      foot.replaceChildren(...[aft ? h('div', { class: 'job-notes after-line' }, aft) : null, j.notes ? h('div', { class: 'job-notes' }, j.notes) : null,
-        j.carriedFrom ? h('div', { class: 'job-notes carried' }, 'Carried from ' + DayLog.fmtDate(j.carriedFrom) + (j.carryReason ? ' · ' + j.carryReason : '')) : null, actions].filter(Boolean));
+          } }, 'Delete')));
+        return;
+      }
+      row.classList.remove('confirming');
+      const park = h('button', { class: 'icon-btn', 'aria-label': parked ? 'Unpark job' : 'Park job', title: parked ? 'Unpark' : 'Park',
+        onclick: async () => { j.status = parked ? 'pending' : 'parked'; await saveJob(j); render(); } }, svgIcon(parked ? ICON_UNPARK : ICON_PARK));
+      const del = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete job', title: 'Delete', onclick: () => draw(true) }, svgIcon(ICON_TRASH));
+      row.replaceChildren(main, h('div', { class: 'job-actions' },
+        j.firstStop ? h('span', { class: 'pill first first-tag' }, 'FIRST') : null,
+        skippedToday ? h('span', { class: 'pill skipped-today', title: 'Skipped today' }, 'Skipped today') : null,
+        badge, park, del));
     }
-    drawFoot(false);
-    return h('div', { class: 'card job' + (parked ? ' parked' : '') + (j.urgent ? ' urgent' : '') }, head, grid, foot);
+    draw(false);
+    return row;
   }
 
   // ---------- Add job sheet ----------
@@ -963,13 +958,13 @@
     const f0 = edit ? JobEdit.formOf(edit) : null;
     let mode = f0 ? f0.mode : 'delivery';
     const st = f0
-      ? { pickups: f0.pickups, deliveryPlaceId: f0.deliveryPlaceId, errandPlaceId: f0.errandPlaceId, dwellMin: f0.dwellMin, notes: f0.notes, urgent: f0.urgent, after: f0.after, before: f0.before, inHandItem: f0.inHandItem, firstStop: f0.firstStop, afterPlaces: f0.afterPlaces.slice() }
-      : { pickups: [{ placeId: null, item: '' }], deliveryPlaceId: null, errandPlaceId: null, dwellMin: '', notes: pre ? pre.notes || '' : '', urgent: false, after: '', before: '', inHandItem: pre ? pre.item || '' : '', firstStop: false, afterPlaces: [] };
+      ? { pickups: f0.pickups, deliveryPlaceId: f0.deliveryPlaceId, errandPlaceId: f0.errandPlaceId, dwellMin: f0.dwellMin, notes: f0.notes, urgent: f0.urgent, after: f0.after, before: f0.before, inHandItem: f0.inHandItem, firstStop: f0.firstStop, afterPlaces: f0.afterPlaces.slice(), afterWhich: f0.afterWhich }
+      : { pickups: [{ placeId: null, item: '' }], deliveryPlaceId: null, errandPlaceId: null, dwellMin: '', notes: pre ? pre.notes || '' : '', urgent: false, after: '', before: '', inHandItem: pre ? pre.item || '' : '', firstStop: false, afterPlaces: [], afterWhich: 'collect' };
     const hasDone = !!(edit && JobEdit.donePickups(edit).length);
     const sh = openSheet(edit ? 'Edit job' : 'Add job');
     if (edit) sh.sheet.id = 'editJobSheet';
     const formNow = () => ({ mode, pickups: st.pickups.map((p) => ({ ref: p.ref, placeId: p.placeId, item: p.item })), deliveryPlaceId: st.deliveryPlaceId, inHandItem: st.inHandItem,
-      errandPlaceId: st.errandPlaceId, dwellMin: st.dwellMin, notes: st.notes, urgent: st.urgent, after: st.after, before: st.before, firstStop: !!st.firstStop, afterPlaces: st.afterPlaces.slice() });
+      errandPlaceId: st.errandPlaceId, dwellMin: st.dwellMin, notes: st.notes, urgent: st.urgent, after: st.after, before: st.before, firstStop: !!st.firstStop, afterPlaces: st.afterPlaces.slice(), afterWhich: st.afterWhich === 'deliver' ? 'deliver' : 'collect' });
     // After (today only): a multi-select of the places with an open job or errand today, not this entry's own place; empty = none
     function afterField() {
       const choices = JobEdit.afterChoices(S.jobs, formNow(), edit ? edit.id : null);
@@ -979,7 +974,11 @@
           onclick: () => { st.afterPlaces = on ? st.afterPlaces.filter((x) => x !== pid) : st.afterPlaces.concat([pid]); draw(); } },
         h('span', { class: 'title' }, (on ? '✓ ' : '') + dName(pName(pid))), h('span', { class: 'muted' }, pl ? Messages.typeLabel(pl.type) : ''));
       };
-      return [h('label', { class: 'field' }, 'After (optional) — this stop comes after these places'),
+      // Collect | Deliver: which of this job's stops the rule moves; only with a place ticked and both a pickup and a delivery place
+      const both = mode === 'delivery' && st.afterPlaces.length > 0 && !!st.deliveryPlaceId && st.pickups.some((p) => p.placeId);
+      const which = (v, t) => h('button', { type: 'button', class: (st.afterWhich === 'deliver') === (v === 'deliver') ? 'on' : '', 'data-which': v, onclick: () => { st.afterWhich = v; draw(); } }, t);
+      return [h('label', { class: 'field' }, 'After (optional) — comes after these places'),
+        both ? h('div', { class: 'seg', id: 'afterWhich' }, which('collect', 'Collect'), which('deliver', 'Deliver')) : null,
         choices.length ? h('div', { class: 'after-list', id: 'afterList' }, choices.map(row)) : h('div', { class: 'muted', id: 'afterNone' }, 'No other place has an open job today')];
     }
     function placeBtn(id, placeholder, onPick, btnId) {
@@ -1086,6 +1085,7 @@
       }
       const aft = JobEdit.afterToSave(Object.assign(formNow(), { mode })); // After (today only): stored only when chosen
       if (aft.length) j.afterPlaces = aft;
+      if (JobEdit.afterWhichToSave(Object.assign(formNow(), { mode })) === 'deliver') j.afterWhich = 'deliver'; // Collect = no field
       S.jobs.push(j);
       let moved = null;
       if (st.firstStop) { // one First stop at a time: it leaves the entry that had it
@@ -1988,7 +1988,7 @@
       // SEND TO GROUP shares (navigator.share({text}); nothing is recorded as sent). It replaces the old Collected / Delivered / Still
       // with you / Cancelled lists (and the recap End day used to put on top).
       const sumLines = Summary.lines(day, { jobs: S.jobs, places: S.places, loose: S.loose, sum: s, nowMs: Date.now() });
-      const sumText = sumLines.map((l) => l.text).join('\n');
+      const sumText = Summary.text(day, { jobs: S.jobs, places: S.places, loose: S.loose, sum: s, nowMs: Date.now() }); // the group text (no Not accepted / Cancelled / Invoice lines); the screen keeps them
       // a Still with me line whose item is in With you right now (and has buttons there) opens those same buttons; the rest is plain
       const nowBoard = onBoardNow();
       const tapRow = (ref) => (ref && ref.looseId ? nowBoard.find((x) => x.kind === 'loose' && x.looseId === ref.looseId) || null : null);
@@ -2167,27 +2167,26 @@
     // estimated times (TomTom was out at PLAN): which ETAs depend on an estimated leg carry "est."
     curEst = Budget.estStops(plan, lastDoneIdx(plan), S.timesFrom != null);
     const estimated = curEst.stops.size > 0 || curEst.end || !!(P.provider && P.provider.estimated);
-    // the pinned strip under the app header: the same three totals as the card below (#stopsLeft, #minLeft, #endArrive)
-    if (view.left > 0) {
+    // the pinned strip under the app header (block I: the totals card is gone): "6 stops · 3 h 10 min · arrive 5:40 pm" and under it
+    // "Departed 8:05 am · Home"; drawn whenever the live route shows, 0 stops left included
+    {
       const hd = document.querySelector('.topbar');
       if (hd) document.documentElement.style.setProperty('--topbar-h', Math.round(hd.getBoundingClientRect().height) + 'px');
       v.prepend(h('div', { class: 'route-strip', id: 'routeStrip' },
-        view.left + (view.left === 1 ? ' stop' : ' stops') + ' · ' + Solver.formatDuration(view.leftSec) + ' · arrive ' + fmt(view.endArrival) + estMark(curEst.end)));
+        h('div', { class: 'strip-main' }, h('span', { id: 'stopsLeft' }, String(view.left)), view.left === 1 ? ' stop · ' : ' stops · ',
+          h('span', { id: 'minLeft' }, Solver.formatDuration(view.leftSec)), ' · arrive ', h('span', { id: 'endArrive' }, fmt(view.endArrival) + estMark(curEst.end))),
+        h('div', { class: 'strip-sub' }, h('span', { id: 'departedAt' }, departText), ' · ', h('span', { id: 'endName' }, ctx.end && ctx.end.name ? dName(ctx.end.name) : 'end'))));
     }
 
     // which anchor the times come from (and why not the phone's location); a tap retries at once, bypassing the throttle
     v.append(h('button', { class: 'times-from', id: 'timesFrom', type: 'button', onclick: () => { if (S.loc.busy) toast('Checking your location…'); else refreshFromLocation({ trigger: 'tap', prompt: true }); } },
       timesLineFor(plan)));
+    // right after #timesFrom, each on its own line and only when it applies (no card around them): the estimated chip, the
+    // "Running N min behind plan" chip, the lunch-skipped line
+    [P.provider && P.provider.estimatedOrder ? h('div', { class: 'chip est', id: 'estHeader' }, Budget.ESTIMATED_ORDER) : estimated ? h('div', { class: 'chip est', id: 'estHeader' }, 'Estimated times') : null,
+      P.shiftMs > 60000 ? h('div', { class: 'chip detour' }, 'Running ' + Math.round(P.shiftMs / 60000) + ' min behind plan') : null,
+      lunchSkippedLine()].forEach((x) => { if (x) { x.classList.add('route-line'); v.append(x); } });
     v.append(
-      h('div', { class: 'card' },
-        h('div', { class: 'totals', id: 'routeTotals' },
-          h('div', null, h('b', { id: 'stopsLeft' }, view.left), h('span', { class: 'muted' }, 'stops left')),
-          h('div', null, h('b', { id: 'minLeft' }, Solver.formatDuration(view.leftSec)), h('span', { class: 'muted' }, 'left')),
-          h('div', null, h('b', { id: 'endArrive' }, fmt(view.endArrival) + estMark(curEst.end)), h('span', { class: 'muted' }, 'arrive ' + (ctx.end.name || 'end')))),
-        P.provider && P.provider.estimatedOrder ? h('div', { class: 'chip est', id: 'estHeader' }, Budget.ESTIMATED_ORDER) : estimated ? h('div', { class: 'chip est', id: 'estHeader' }, 'Estimated times') : null,
-        h('div', { class: 'muted', id: 'departedAt', style: 'margin-top:8px' }, departText),
-        P.shiftMs > 60000 ? h('div', { class: 'chip detour' }, 'Running ' + Math.round(P.shiftMs / 60000) + ' min behind plan') : null,
-        lunchSkippedLine()),
       manualOrderNote() || '',
       h('label', { class: 'toggle card' }, h('input', { type: 'checkbox', checked: P.noDetour, onchange: (e) => { P.noDetour = e.target.checked; reSolveFromCache(); } }), 'No detour (urgent deliveries first, nothing else in between)'));
 
@@ -2485,9 +2484,15 @@
     btns.push(h('button', { class: 'small', onclick: () => openSkipSheet(stop, i) }, 'SKIP')); // Skip for today / Cancel job
     const rin = reachedInline(stop, i); // "Reached 14:10 · auto  Undo" at the end of the card's action lines (no extra row)
     const keptSend = rin && keptProof(stop) ? sendButton(stop, true) : null; // Save & send, still here: SEND / SEND REST / SENT ✓ on that same line
+    // ... and "Add photos" after it (the proof sheet in add mode for that proof): same line, no new row
+    const addLink = rin && keptProof(stop) ? h('button', { class: 'link-undo add-photos', id: 'addPhotos-' + i, type: 'button', onclick: () => { const m = keptProof(stop); if (m) openProofSheet(stop, i, null, m); } }, 'Add photos') : null;
     return h('div', { class: 'card stop ' + (st || '') + (stop.detour ? ' detour' : '') + (rin ? ' reached' : '') },
       head, more,
-      lines.length || rin ? h('div', { class: 'stop-acts' }, lines, rin ? h('div', { class: 'muted reached-line' }, rin, keptSend ? ' · ' : null, keptSend) : null) : null,
+      lines.length || rin ? h('div', { class: 'stop-acts' }, lines, rin ? (addLink
+        // with Add photos the line stays ONE line: only the "Reached …" words shrink (ellipsis); Undo, SEND and Add photos stay whole
+        ? h('div', { class: 'muted reached-line has-add' }, h('span', { class: 'rl-text' }, rin[0]), h('span', { class: 'rl-sep' }, ' '), rin.slice(2),
+          keptSend ? [h('span', { class: 'rl-sep' }, ' · '), keptSend] : null, h('span', { class: 'rl-sep' }, ' · '), addLink)
+        : h('div', { class: 'muted reached-line' }, rin, keptSend ? ' · ' : null, keptSend)) : null) : null,
       h('div', { class: 'stop-btns' }, btns));
   }
 
@@ -2892,7 +2897,7 @@
     // a proof with photos not yet fully sent: the send sheet for it at once (nothing is shared until he taps; closing it leaves the
     // SEND link on the done card). Not after No photo (no photos).
     const pm = proof ? PF.meta.get(proof.id) || proof : null;
-    if (pm && pm.state === 'done' && (pm.photoIds || []).length && !pm.sentAt && !PF.sendSheet) openSendSheet(pm.id);
+    if (pm && pm.state === 'done' && (pm.photoIds || []).length && (!pm.sentAt || Proof.extrasDue(pm)) && !PF.sendSheet) openSendSheet(pm.id);
   }
 
   // ---------- PROOF OF DELIVERY (proof.js) ----------
@@ -2900,7 +2905,7 @@
   // each saved to IndexedDB under a draft the moment it is taken; a DO shot goes through the corner screen, scan.js, first),
   // "Received by", Save & done (item photos stamped, DO photos re-encoded without a band, then markDone with the proof), No photo
   // (a reason chip, then markDone), Cancel (deletes the draft). A done card with an unsent proof shows SEND TO GROUP.
-  const PF = { meta: new Map(), files: new Map(), sheet: null, sendSheet: null }; // meta: proofId -> record (no blobs); files: proofId -> [File] (today's unsent); sendSheet: {sh, id}
+  const PF = { meta: new Map(), files: new Map(), extra: new Map(), sheet: null, sendSheet: null }; // extra: proofId -> [File] (Add photos after the send) // meta: proofId -> record (no blobs); files: proofId -> [File] (today's unsent); sendSheet: {sh, id}
   const WA_GLYPH = 'whatsapp-glyph.svg'; // copied byte-for-byte from the brand pack (README); never drawn by the app
   const proofDayKey = () => DL.dateKey(Date.now());
   const stopItems = (split, coll) => (coll ? Proof.proofPickups(split).map((a) => a.item || 'Item') : Proof.proofDeliveries(split).map((a) => deliverItem(a) || 'Item'));
@@ -2918,9 +2923,7 @@
   // due), 'sent' (SENT ✓), or null (no proof, or not a done one: no send control)
   function sendStateOf(stop) {
     const m = stop.proofId && PF.meta.get(stop.proofId);
-    if (!m || m.state !== 'done') return null;
-    const label = Proof.sendLabel((m.photoIds || []).length, !!S.settings.proofCaptionFirst, m.sendStep === 1 ? 1 : 0, m.sentAt);
-    return label === 'SENT ✓' ? 'sent' : label === 'SEND THE REST' ? 'rest' : 'to-send';
+    return m ? Proof.sendStateOf(m, !!S.settings.proofCaptionFirst) : null; // photos added after the send (extraIds): 'to-send'
   }
   // inline: the link with its words; the done card's lead slot (block H): a 36 px button, the WhatsApp glyph only ('to-send' /
   // 'rest', green) or a grey ✓ ('sent'); data-send carries the state
@@ -3000,6 +3003,7 @@
   function sendTap(id) {
     const m = PF.meta.get(id);
     if (!m) return;
+    if (Proof.extrasDue(m)) { sendExtras(m); return; } // Add photos after the send: only those files go
     const text = Proof.caption(m);
     const cached = PF.files.get(id);
     const two = !!S.settings.proofCaptionFirst;
@@ -3034,6 +3038,27 @@
     };
     if (cached || !(m.photoIds || []).length) { go(cached || []); return; } // inside the tap: share() runs before any await
     proofFiles(m).then(go).catch(() => banner('Could not read the photos on this phone', 'error'));
+  }
+  // Photos added to a proof already sent (Add photos -> proof.extraIds): ONLY those files are shared - no text, no clipboard copy, no
+  // two steps, no notification. Resolved: extraIds cleared and sentAt = now (SENT ✓). Backed out: nothing changes.
+  function sendExtras(m) {
+    const id = m.id;
+    const go = (files) => {
+      const data = { files };
+      if (!files.length || !navigator.share || !navigator.canShare || !navigator.canShare(data)) { banner('This browser cannot share photos', 'info'); return; }
+      navigator.share(data).then(async () => {
+        const at = new Date().toISOString();
+        const p = Proof.extrasSent((await Proof.getProof(id).catch(() => null)) || m, at);
+        m.extraIds = []; m.sentAt = at; PF.extra.delete(id);
+        await Proof.putProof(p).catch(() => {});
+        quietTaps();
+        if (PF.sendSheet && PF.sendSheet.id === id) closeSendSheet();
+        if (S.tab === 'route') render();
+      }).catch(() => { /* backed out: nothing changes */ });
+    };
+    const cached = PF.extra.get(id);
+    if (cached) { go(cached); return; } // inside the tap: share() runs before any await
+    Proof.photosOf(id).then((phs) => go(filesOf(m, phs.filter((ph) => m.extraIds.indexOf(ph.id) >= 0)))).catch(() => banner('Could not read the photos on this phone', 'error'));
   }
   // ---------- "Send the rest" notification (notify.js) ----------
   // Posted just before step 1 of a two-step send (notifications allowed): a tap on it brings the app back with the Step 2 of 2 sheet
@@ -3095,21 +3120,28 @@
     const all = await Proof.listProofs();
     return all.filter((p) => p.state === 'draft' && p.stopKey === stopKey && p.dayKey === proofDayKey()).sort((a, b) => (b.photoIds || []).length - (a.photoIds || []).length)[0] || null;
   }
-  async function openProofSheet(stop0, i0, draft0) {
+  // addTo (Add photos): a proof kept with "Save & send, still here" - the sheet in add mode: the two photo buttons, thumbnails of the
+  // NEW photos only (the per-kind limit counts old + new), no Received by, no No photo; Cancel / Save & send, still here / Save & done
+  async function openProofSheet(stop0, i0, draft0, addTo) {
     if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
     const ls = liveStop(stop0, i0);
     if (!ls || PF.sheet) return;
     const stop = ls.stop, split = OnBoard.doneSplit(stop, S.jobs, placeNameOf);
-    const pkind = Proof.proofKindOf(stop, split, stopPlaceType(stop));
+    const pkind = addTo ? (Proof.isCollection(addTo) ? 'collect' : 'deliver') : Proof.proofKindOf(stop, split, stopPlaceType(stop));
     if (!pkind) return;
     const coll = pkind === 'collect'; // a collection at a supplier: Item photo + Invoice / DO photo, no Received by, No photo = done
+    const adding = !!addTo;
     let draft = draft0 || null;
-    if (!draft) { try { draft = await findDraft(stop.placeId); } catch (e) { draft = null; } }
+    if (!draft && !adding) { try { draft = await findDraft(stop.placeId); } catch (e) { draft = null; } }
+    let oldPh = []; // add mode: the proof's saved photos (counted for the limit, never shown or changed)
+    if (adding) { try { oldPh = (await Proof.photosOf(addTo.id)).filter((ph) => (addTo.photoIds || []).indexOf(ph.id) >= 0); } catch (e) { oldPh = []; } }
     if (PF.sheet) return;
-    const proof = draft || newDraft(stop, split, coll);
-    if (coll) proof.kind = 'collect'; else delete proof.kind;
-    proof.items = stopItems(split, coll); proof.jobIds = stopJobIds(split, coll);
+    const proof = adding ? Object.assign({}, addTo) : draft || newDraft(stop, split, coll);
+    if (!adding) {
+      if (coll) proof.kind = 'collect'; else delete proof.kind;
+      proof.items = stopItems(split, coll); proof.jobIds = stopJobIds(split, coll);
+    }
     let photos = [];
     if (draft) { try { photos = (await Proof.photosOf(draft.id)).sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0)); } catch (e) { photos = []; } }
     const urls = [];
@@ -3122,7 +3154,7 @@
     sh.sheet.id = 'proofSheet'; sh.sheet.classList.add('proof-sheet'); sh.back.classList.add('proof-back'); // full screen: Cancel / Save / No photo close it
     const close = () => sh.close();
     const MAXK = Proof.MAX_PER_KIND;
-    const nOf = (k) => photos.filter((p) => Proof.kindOf(p) === k).length;
+    const nOf = (k) => photos.filter((p) => Proof.kindOf(p) === k).length + oldPh.filter((p) => Proof.kindOf(p) === k).length; // add mode: old + new
     // the phone's own camera app (the in-app camera's fallback when it cannot open): one shot per pick
     const fileIn = h('input', { type: 'file', id: 'proofFile', accept: 'image/*', capture: 'environment', hidden: true });
     // "From gallery" in the DO camera view: already-scanned pages (no capture attribute; several at once, up to the DO limit).
@@ -3152,7 +3184,12 @@
       try { if (draft || photos.length) await Proof.deleteProof(proof.id); } catch (e) { /* ignore */ }
       await markDone(stop0, i0, { noProof: true });
     }
-    const cancelBtn = h('button', { id: 'proofCancel', type: 'button', onclick: async () => { if (busy) return; close(); try { if (draft || photos.length) await Proof.deleteProof(proof.id); } catch (e) { /* ignore */ } } }, 'Cancel');
+    const cancelBtn = h('button', { id: 'proofCancel', type: 'button', onclick: async () => {
+      if (busy) return;
+      close();
+      if (adding) { for (const ph of photos) await Proof.deletePhoto(ph.id).catch(() => {}); return; } // add mode: only the new photos go
+      try { if (draft || photos.length) await Proof.deleteProof(proof.id); } catch (e) { /* ignore */ }
+    } }, 'Cancel');
     function paint() {
       urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
       const thumb = (ph) => {
@@ -3176,7 +3213,8 @@
     // size of the still the camera (or the picked file) gave
     async function addPhoto(blob, k, at, src, copy) {
       if (!blob || nOf(k) >= MAXK || !PF.sheet) return null;
-      const ph = { id: uid('ph'), proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: at, gps: proofFix(at), srcW: (src && src.srcW) || null, srcH: (src && src.srcH) || null };
+      // add mode: the raw photo waits under "<proofId>:add" (never in the proof's own photos) until Save replaces it with the stamped one
+      const ph = { id: uid('ph'), proofId: adding ? proof.id + ':add' : proof.id, kind: k, blob, bytes: blob.size, takenAt: at, gps: proofFix(at), srcW: (src && src.srcW) || null, srcH: (src && src.srcH) || null };
       if (ph.gps) proof.gps = ph.gps;
       photos.push(ph);
       paint();
@@ -3227,6 +3265,7 @@
       if (added < fs.length) status.textContent = 'DO photos: ' + MAXK + ' max - ' + (fs.length - added) + ' not added';
     });
     async function saveDraft() {
+      if (adding) return; // add mode: the kept proof changes only at Save
       proof.photoIds = photos.map((p) => p.id);
       proof.receiver = coll ? '' : rcv.value.trim().slice(0, Proof.RECEIVER_MAX);
       await Proof.putProof(proof);
@@ -3255,7 +3294,43 @@
     // Save & done (reason null) or No photo (a reason): the stamped photos replace the raw ones, state "done", then the stop is
     // completed through markDone, the one path the DONE tap uses. stay (Save & send, still here): the same save, then the share
     // opens (sendTap: the one SEND TO GROUP path) and the stop stays open with this proof on it.
+    // Add photos: the new photos stamped exactly as below, added with saveStamped (old photos stay), the record from Proof.addPhotos
+    // (photoIds old + new, counts over all; sent already -> extraIds). Save & send, still here: the share (only the extras when it
+    // was sent), the stop stays open; Save & done: markDone with this proof (the kept one), the send sheet follows.
+    async function finishAdd(stay) {
+      if (busy || !photos.length) return;
+      busy = true; paint();
+      status.textContent = 'Stamping photos…';
+      let rec;
+      try {
+        const stamped = [];
+        for (const ph of photos) {
+          const k = Proof.kindOf(ph);
+          let blob;
+          try { blob = k === 'do' ? await Proof.composeDo(ph.blob) : coll ? await Proof.composePlain(ph.blob) : await Proof.compose(ph.blob, proof, { takenAt: ph.takenAt, gps: ph.gps || null }); } catch (e) { blob = ph.blob; }
+          stamped.push({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null });
+        }
+        const base = (await Proof.getProof(addTo.id).catch(() => null)) || addTo;
+        rec = Proof.addPhotos(base, oldPh, stamped);
+        await Proof.saveStamped(rec, stamped);
+        PF.meta.set(rec.id, Object.assign({}, rec));
+        const all = oldPh.concat(stamped);
+        if (Proof.extrasDue(rec)) PF.extra.set(rec.id, filesOf(rec, all.filter((x) => rec.extraIds.indexOf(x.id) >= 0)));
+        else PF.files.set(rec.id, filesOf(rec, all));
+      } catch (e) {
+        busy = false; paint();
+        status.textContent = 'Could not save the proof on this phone - try again';
+        return;
+      }
+      close();
+      if (stay) sendTap(rec.id); // the share first, while the tap still counts as the user's gesture
+      // a first DO / invoice photo: the one Signed DO / Invoice entry (addSignedDo / addInvoice never add a second)
+      if (!((addTo.counts || {}).do > 0) && rec.counts.do > 0) { try { await setLoose(coll ? OnBoard.addInvoice(S.loose, { proofId: rec.id, supplier: rec.placeName, at: Date.parse(rec.doneAt) || Date.now() }) : OnBoard.addSignedDo(S.loose, { proofId: rec.id, customer: rec.placeName, at: Date.parse(rec.doneAt) || Date.now() })); } catch (e) { /* never block the proof */ } }
+      if (stay) { if (S.tab === 'route') render(); return; }
+      await markDone(stop0, i0); // the kept proof (now with the new photos) completes the stop
+    }
     async function finish(reason, stay) {
+      if (adding) return finishAdd(stay);
       if (busy) return;
       if (reason == null && !photos.length) return;
       busy = true; paint();
@@ -3302,9 +3377,9 @@
     sh.body.replaceChildren(...[ // (replaceChildren turns a null into the text "null": only real nodes go in)
       h('div', { class: 'proof-items', id: 'proofItems' }, proof.items.map((t) => h('div', { class: coll ? 'act collect' : 'act deliver' }, t))),
       h('div', { class: 'proof-take' }, itemBtn, doBtn), fileIn, galleryIn, thumbs,
-      coll ? null : h('label', { class: 'field', for: 'proofReceiver' }, 'Received by'), coll ? null : rcv,
-      status, reasons,
-      h('div', { class: 'proof-foot' }, noPhoto),
+      coll || adding ? null : h('label', { class: 'field', for: 'proofReceiver' }, 'Received by'), coll || adding ? null : rcv,
+      status, adding ? null : reasons,
+      adding ? null : h('div', { class: 'proof-foot' }, noPhoto),
       h('div', { class: 'sticky-actions proof-actions' }, cancelBtn, stayBtn, saveBtn)].filter(Boolean));
     paint();
   }
@@ -3428,7 +3503,25 @@
       h('div', { class: 'muted', id: 'scanModelLine' }, scanModelText()),
       h('label', { class: 'check-row' },
         h('input', { type: 'checkbox', id: 'proofCaptionFirst', checked: !!s.proofCaptionFirst, style: 'width:auto;min-height:0', onchange: (e) => { s.proofCaptionFirst = e.target.checked; saveSettings(); } }),
-        ' Send caption with first photo (2 steps)'));
+        ' Send caption with first photo (2 steps)'),
+      notifyRow());
+  }
+  // "Notifications: allowed / blocked / not asked yet / not available here" (Notify.state) and Test: not asked yet -> ask the phone
+  // from this tap, then post if allowed; allowed -> post; blocked / not available -> the button is off. The line is repainted after.
+  function notifyRow() {
+    const line = h('span', { id: 'notifyLine' });
+    const btn = h('button', { class: 'small', id: 'notifyTest', type: 'button' }, 'Test');
+    const paint = () => { const st = Notify.state(); line.textContent = Notify.stateText(st); btn.disabled = st === 'denied' || st === 'unsupported'; return st; };
+    btn.onclick = () => {
+      const st = paint();
+      if (st === 'granted') { Notify.postTest(Notify.registration()).then(paint, paint); return; }
+      if (st !== 'default') return;
+      let asked;
+      try { asked = Promise.resolve(window.Notification.requestPermission()); } catch (e) { asked = Promise.resolve('default'); }
+      asked.catch(() => 'default').then((ans) => (ans === 'granted' ? Notify.postTest(Notify.registration()) : false)).then(paint, paint);
+    };
+    paint();
+    return h('div', { class: 'row notify-row', style: 'align-items:center;gap:8px;margin-top:8px' }, line, btn);
   }
 
   // ---------- SKIP: "Skip for today" or "Cancel job" ----------
@@ -4285,6 +4378,7 @@
       for (const j of data.jobs) {
         if (j && j.firstStop === true && !firstSeen && j.status !== 'done') firstSeen = true; else if (j) delete j.firstStop;
         if (j) { const a = JobEdit.afterOf(j); if (a.length) j.afterPlaces = a; else delete j.afterPlaces; } // After: older exports have none = none
+        if (j && (!j.afterPlaces || j.afterWhich !== 'deliver')) delete j.afterWhich; // Collect / Deliver: kept only as 'deliver'
         S.jobs.push(j); await saveJob(j);
       }
       if (dl.present) {
@@ -4345,6 +4439,8 @@
 
   // Back in the foreground: re-time what is left from the last done stop (or the start) at the current time.
   // Hidden: the GPS watch stops. Visible: the watch starts again and one fresh fix is requested (auto-reach on it).
+  // the signal is back: a plan made while TomTom was out is re-timed at once (the throttled 'visible' trigger: one request at most)
+  window.addEventListener('online', () => { if (S.plan && ttOut()) refreshFromLocation({ trigger: 'visible' }); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') { stopWatch(); return; }
     quietTaps(); // back from WhatsApp / the share sheet: no Dropped off from a stray tap while the page settles

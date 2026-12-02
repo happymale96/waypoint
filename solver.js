@@ -76,7 +76,7 @@
     const alias = {};
     active.forEach((j) => { if (j.visit2 && j.visit2 !== first) alias[j.visit2] = j.visit2 + VISIT2; });
     const keyOf = (pid) => (pid === first ? pid : alias[pid] || pid);
-    const entry = {}; // jobId -> the stop key of "this entry's stop" (the After rule): its delivery, else its last pending pickup, else the errand
+    const dkey = {}; // jobId -> its delivery stop key (the After rule: afterStopsOf)
     const get = (key) => {
       if (!map[key]) {
         map[key] = { placeId: baseId(key), pickups: [], deliveries: [], errands: [], errandDwell: null };
@@ -87,7 +87,6 @@
     active.forEach((j) => {
       if (isErrand(j)) {
         const s = get(keyOf(j.errandPlaceId));
-        entry[j.id] = keyOf(j.errandPlaceId);
         s.errands.push({ jobId: j.id, kind: 'errand', item: j.notes || 'Errand' });
         if (j.dwellMin != null && j.dwellMin !== '') {
           s.errandDwell = Math.max(s.errandDwell || 0, Number(j.dwellMin));
@@ -98,21 +97,36 @@
       const items = pk.map((p) => p.item).filter(Boolean).join(', ');
       pk.filter((p) => !p.done).forEach((p) => {
         get(keyOf(p.placeId)).pickups.push({ jobId: j.id, kind: 'pickup', item: p.item || '' });
-        entry[j.id] = keyOf(p.placeId);
       });
       if (j.deliveryPlaceId) {
         const d = j.deliveryPlaceId;
         const later = d === first && pk.some((p) => !p.done && p.placeId !== d); // collected elsewhere today: the second visit
         const dk = later ? d + VISIT2 : keyOf(d);
         get(dk).deliveries.push({ jobId: j.id, kind: 'deliver', item: items });
-        entry[j.id] = dk;
+        dkey[j.id] = dk;
       }
     });
-    return { stopIds: order, stops: map, jobs: active, first: first != null && map[first] ? first : null, keyOf, entry };
+    const bs = { stopIds: order, stops: map, jobs: active, first: first != null && map[first] ? first : null, keyOf, dkey, afterStops: {} };
+    active.forEach((j) => { bs.afterStops[j.id] = afterStopsOf(bs, j); });
+    return bs;
+  }
+  // The stops an After rule moves (job.afterWhich: absent = Collect, 'deliver' = Deliver): an errand -> its errand stop; in hand (no
+  // pickups) -> its delivery; Deliver with a delivery -> its delivery; otherwise every PENDING pickup (Collect with every pickup
+  // already collected -> none: the rule is satisfied). -> [stop key]
+  function afterStopsOf(bs, j) {
+    if (!j) return [];
+    if (isErrand(j)) return [bs.keyOf(j.errandPlaceId)];
+    const pk = j.pickups || [];
+    const dk = j.deliveryPlaceId ? (bs.dkey && bs.dkey[j.id]) || bs.keyOf(j.deliveryPlaceId) : null;
+    if (!pk.length) return dk ? [dk] : [];
+    if (j.afterWhich === 'deliver' && dk) return [dk];
+    const out = [];
+    pk.forEach((p) => { if (!p.done) { const k = bs.keyOf(p.placeId); if (out.indexOf(k) < 0) out.push(k); } });
+    return out;
   }
 
   // ---------- the "After" rule (one day only; job.afterPlaces = [placeId]) ----------
-  // "This entry's stop" (its delivery, else its last pending pickup, else the errand place) comes after the LAST visit today to each
+  // The stops the rule moves (afterStopsOf: Collect = its pending pickups, Deliver / in hand = its delivery, an errand = its place) come after the LAST visit today to each
   // chosen place: a hard "must come before" edge from every pending stop of that place, like collect-before-deliver. A chosen place with
   // nothing pending today (done, skipped, cancelled) is satisfied. An impossible rule (on the First stop, or a cycle through other After
   // rules or collect-before-deliver) is left out, never silently: one text per impossible group, "Can't put X after Y: ... Remove one of
@@ -136,15 +150,17 @@
     const kept = new Array(k).fill(0), conflicts = [], edges = [];
     bs.jobs.forEach((j) => {
       const list = Array.isArray(j.afterPlaces) ? j.afterPlaces.filter((p, n, a) => typeof p === 'string' && a.indexOf(p) === n) : [];
-      const ek = bs.entry[j.id];
-      if (!list.length || ek == null || idx[ek] == null) return;
-      const e = idx[ek];
-      list.forEach((p) => {
-        const ts = [];
-        bs.stopIds.forEach((key, i) => { if (i !== e && baseId(key) === p) ts.push(i); });
-        if (!ts.length) return; // nothing pending there today: satisfied
-        if (e === firstIdx) { conflicts.push(cantText(nameOf(ek), nameOf(p), nameOf(ek) + ' is the First stop')); return; }
-        edges.push({ e, ts, ek, p });
+      if (!list.length) return;
+      ((bs.afterStops && bs.afterStops[j.id]) || afterStopsOf(bs, j)).forEach((ek) => { // one edge per stop the rule moves
+        if (idx[ek] == null) return;
+        const e = idx[ek];
+        list.forEach((p) => {
+          const ts = [];
+          bs.stopIds.forEach((key, i) => { if (i !== e && baseId(key) === p) ts.push(i); });
+          if (!ts.length) return; // nothing pending there today: satisfied
+          if (e === firstIdx) { conflicts.push(cantText(nameOf(ek), nameOf(p), nameOf(ek) + ' is the First stop')); return; }
+          edges.push({ e, ts, ek, p });
+        });
       });
     });
     if (!edges.length) return { kept, conflicts };
@@ -783,5 +799,5 @@
     return { stopIds: bs.stopIds, before };
   }
 
-  return { VISIT2, baseId, isVisit2, placeOf, firstStopPlace, linksOf, missedText, solve, evaluate, precedence, retime, markLate, normWindows, pushPastClosed, reindexMatrices, distanceM, refreshDue, judgeFix, originFresh, liveView, timesLine, LOC, isClosedAt, buildStops, pointsFor, formatETA, formatDuration, hmToSec, MAX_STOPS, DEFAULT_DWELL };
+  return { VISIT2, baseId, isVisit2, placeOf, firstStopPlace, linksOf, missedText, solve, evaluate, precedence, retime, markLate, normWindows, pushPastClosed, reindexMatrices, distanceM, refreshDue, judgeFix, originFresh, liveView, timesLine, LOC, isClosedAt, buildStops, afterStopsOf, pointsFor, formatETA, formatDuration, hmToSec, MAX_STOPS, DEFAULT_DWELL };
 });

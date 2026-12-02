@@ -284,7 +284,7 @@ async function main() {
     await waitFor('document.querySelector("#dayClosedCard")', 'the Day closed card');
     const card = await ev('({ t: document.querySelector("#dayClosedCard").textContent, kids: document.getElementById("view").children.length, has: (s) => 0 })');
     check(/^Day closed \d{1,2}:\d\d [ap]m.*View summary$/.test(card.t), 'one card: "Day closed HH:MM" with "View summary"', card.t);
-    const gone = await ev('({ endDay: !!document.querySelector("#routeEndDay"), fuel: !!document.querySelector("#fuelBtn"), times: !!document.querySelector("#timesFrom"), totals: !!document.querySelector("#routeTotals"), stops: document.querySelectorAll(".card.stop").length, btns: [...document.querySelectorAll("#view button")].map((b) => b.textContent) })');
+    const gone = await ev('({ endDay: !!document.querySelector("#routeEndDay"), fuel: !!document.querySelector("#fuelBtn"), times: !!document.querySelector("#timesFrom"), totals: !!document.querySelector("#routeStrip") || !!document.querySelector("#routeTotals"), stops: document.querySelectorAll(".card.stop").length, btns: [...document.querySelectorAll("#view button")].map((b) => b.textContent) })');
     check(!gone.endDay && !gone.fuel && !gone.times && !gone.totals && gone.stops === 0 && card.kids === 1,'nothing else: no End day, fuel button, "Times from", ETA header or stop buttons', gone);
     check(JSON.stringify(gone.btns) === JSON.stringify(['View summary']), 'the only button is "View summary"', gone.btns);
     await click('#viewSummary');

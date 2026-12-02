@@ -51,6 +51,16 @@
         .then(() => true, () => false);
     } catch (e) { return Promise.resolve(false); }
   }
+  // Settings -> Proof of delivery: "Notifications: allowed" (a diagnostic line) and its Test button
+  const TEST_TITLE = 'Test notification';
+  const TEST_TAG = 'waypoint-test';
+  const STATE_TEXT = { granted: 'Notifications: allowed', denied: 'Notifications: blocked', default: 'Notifications: not asked yet', unsupported: 'Notifications: not available here' };
+  const stateText = (st) => STATE_TEXT[st] || STATE_TEXT.unsupported;
+  // post the test notification -> true / false
+  function postTest(reg) {
+    if (!reg || typeof reg.showNotification !== 'function') return Promise.resolve(false);
+    try { return Promise.resolve(reg.showNotification(TEST_TITLE, { tag: TEST_TAG, icon: ICON })).then(() => true, () => false); } catch (e) { return Promise.resolve(false); }
+  }
   const listOf = (reg, opts) => {
     if (!reg || typeof reg.getNotifications !== 'function') return Promise.resolve([]);
     try { return Promise.resolve(reg.getNotifications(opts)).catch(() => []); } catch (e) { return Promise.resolve([]); }
@@ -84,5 +94,5 @@
   }
   // (a tap on the notification: sw.js's notificationclick)
 
-  return { TITLE, LINE, TAG_PREFIX, MSG_TYPE, ICON, setRegistration, registration, state, flow, isTwoStep, tagOf, post, clearStep2, clearSent, fromHash };
+  return { TITLE, LINE, TAG_PREFIX, MSG_TYPE, ICON, TEST_TITLE, TEST_TAG, stateText, postTest, setRegistration, registration, state, flow, isTwoStep, tagOf, post, clearStep2, clearSent, fromHash };
 });

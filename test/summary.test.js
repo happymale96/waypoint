@@ -64,7 +64,7 @@ const EXPECTED = [
   '• Delta servo → Eastern Press',
   '• Supmea Flowmeter → Eastern Press',
   '• Hydroseal → Carrier International',
-  '• (item) → Carrier International',
+  '• item from CL Hardware → Carrier International',
   '',
   'Collected only',
   '• Collect belt sample from Eastern Press',
@@ -79,13 +79,13 @@ const EXPECTED = [
 {
   const w = world();
   ok(w.loose.length === 1 && w.loose[0].item === 'Collect belt sample', 'world: the just-collect item is a loose item with him');
-  const got = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
+  const got = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) }).map((l) => l.text).join('\n');
   ok(got === EXPECTED, 'worked example: the whole text', got.split('\n'));
 }
 // ---------- km blank: the totals line is no longer in the text (block G), so nothing changes ----------
 {
   const w = world();
-  const got = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, null) });
+  const got = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, null) }).map((l) => l.text).join('\n');
   ok(got.split('\n')[1] === '' && !/ stops · | min out/.test(got), 'no "N stops · N km · H h MM min out" line', got.split('\n')[1]);
   ok(got === EXPECTED, 'km blank: the text unchanged');
 }
@@ -100,7 +100,7 @@ const EXPECTED = [
   ok(!b.groups.Delivered.some((l) => /Hydroseal/.test(l)) && b.groups.Delivered.length === 4, 'taken back: not under Delivered', b.groups.Delivered);
   ok(JSON.stringify(b.groups['Not accepted']) === JSON.stringify(['• Hydroseal → Carrier International']), 'taken back: "• Hydroseal → Carrier International" under Not accepted', b.groups['Not accepted']);
   ok(JSON.stringify(b.groups['Still with me']) === JSON.stringify(['• Hydroseal', '• 3 invoice do, to sign only → Futuristic Store Fixtures (tomorrow)', '• Ball → CL Hardware (tomorrow)']), 'taken back: "• Hydroseal" under Still with me (collected first)', b.groups['Still with me']);
-  const txt = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
+  const txt = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) }).map((l) => l.text).join('\n');
   ok(txt.indexOf('\n\nNot accepted\n') > txt.indexOf('\n\nStill with me\n') && txt.indexOf('\n\nCancelled\n') > txt.indexOf('\n\nNot accepted\n'), 'group order: Delivered, Collected only, Still with me, Not accepted, Cancelled');
 }
 // ---------- a Signed DO, an item dropped off, empty groups left out ----------
@@ -111,7 +111,7 @@ const EXPECTED = [
   const b = Summary.build(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
   ok(b.groups['Collected only'].length === 0, 'a just-collect item dropped off before End day is not "with me"', b.groups['Collected only']);
   ok(b.groups['Still with me'][b.groups['Still with me'].length - 1] === '• Signed DO: Kumpulan Jebco (M)', 'Signed DOs last: "• Signed DO: Kumpulan Jebco (M)"', b.groups['Still with me']);
-  const txt = Summary.text(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
+  const txt = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) }).map((l) => l.text).join('\n');
   ok(txt.indexOf('Collected only') < 0 && txt.indexOf('Not accepted') < 0, 'empty groups are omitted (no header)');
 }
 // ---------- one stop, under an hour ----------

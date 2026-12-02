@@ -146,7 +146,7 @@ console.log('More: cycle through collect-before-deliver; satisfied; form; export
   form.afterPlaces = ['A', 'C', 'S'];
   const u = JobEdit.updateJob(js, 'jS', form, {});
   eq(u.job.afterPlaces, ['A', 'C'], 'saved: A and C (its own place never)');
-  eq(JobEdit.afterLine(u.job, (id) => NAMES[id]), 'after Asian Automotive, Carrier', 'the Plan card line');
+  eq(JobEdit.afterLine(u.job, (id) => NAMES[id]), 'deliver after Asian Automotive, Carrier', 'the Plan row line (in hand: deliver after)');
   const f2 = JobEdit.formOf(u.job); f2.afterPlaces = [];
   ok(JobEdit.updateJob(u.jobs, 'jS', f2, {}).job.afterPlaces === undefined, 'cleared: no field kept');
   eq(JobEdit.afterOf({ id: 'old' }), [], 'old data without the field = none');

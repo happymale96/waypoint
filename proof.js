@@ -161,9 +161,34 @@
     return sendStep(n, twoStep, s).last ? { step: 0, sent: true } : { step: 1, sent: false };
   }
   // the button text: "SEND THE REST" while step 2 is due (every send control of that stop), else SENT ✓ once sent, else SEND TO GROUP
-  function sendLabel(n, twoStep, step, sentAt) {
+  function sendLabel(n, twoStep, step, sentAt, extras) {
+    if (extras) return 'SEND TO GROUP'; // photos added after the send (proof.extraIds): they go next
     if (restDue(n, twoStep, step, sentAt)) return 'SEND THE REST';
     return sentAt ? 'SENT ✓' : 'SEND TO GROUP';
+  }
+  // ---------- Add photos (block I): more photos on a proof kept with "Save & send, still here" ----------
+  // extrasDue(proof): photos added after the proof was fully sent wait in proof.extraIds (shared alone: no text, no clipboard copy,
+  // no two steps, no notification)
+  const extrasDue = (proof) => !!(proof && Array.isArray(proof.extraIds) && proof.extraIds.length);
+  // addPhotos(proof, oldPhotos, newPhotos) -> the new record: photoIds = old + new, counts over all of them; receiver, doneAt and
+  // the caption unchanged. Already fully sent (sentAt): the new ids wait in extraIds; not sent yet (or step 2 still due): they
+  // simply join and the normal send carries them.
+  function addPhotos(proof, oldPhotos, newPhotos) {
+    const p = Object.assign({}, proof);
+    const ids = (newPhotos || []).map((ph) => ph.id);
+    p.photoIds = (proof.photoIds || []).concat(ids.filter((id) => (proof.photoIds || []).indexOf(id) < 0));
+    p.counts = countKinds((oldPhotos || []).concat(newPhotos || []));
+    if (proof.sentAt) p.extraIds = (proof.extraIds || []).concat(ids);
+    return p;
+  }
+  // the extras' share settled -> the record: extraIds cleared, sentAt = now
+  const extrasSent = (proof, atIso) => Object.assign({}, proof, { extraIds: [], sentAt: atIso || new Date().toISOString() });
+  // the send state of a proof (the one place this is decided): 'to-send' (SEND TO GROUP; extras waiting included), 'rest' (SEND
+  // THE REST: step 2 due), 'sent' (SENT ✓), or null (no proof, or not a done one: no send control)
+  function sendStateOf(proof, twoStep) {
+    if (!proof || proof.state !== 'done') return null;
+    const label = sendLabel((proof.photoIds || []).length, twoStep, proof.sendStep === 1 ? 1 : 0, proof.sentAt, extrasDue(proof));
+    return label === 'SENT ✓' ? 'sent' : label === 'SEND THE REST' ? 'rest' : 'to-send';
   }
   // step 2 is due: step 1 went (step 1 stored), two steps on, 2+ files
   function restDue(n, twoStep, step) {
@@ -400,7 +425,7 @@
 
   return {
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
-    isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
+    isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, extrasDue, addPhotos, extrasSent, sendStateOf, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
     open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, voidAndPurge, saveStamped, usage, runRetention, persistOnce, persisted,
     compose, composeDo, composePlain, loadLogo,
   };

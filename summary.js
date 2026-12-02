@@ -14,8 +14,11 @@
  *                        first, then in-hand items in the order added, then Signed DOs, then invoices oldest first
  *   Not accepted         taken-back items: "• <item> → <place>" (the item is also under Still with me)
  *   Cancelled            jobs cancelled that day: "• <item> → <to>"; a job with an active deliver event that day is never listed
- * A line with no destination is just "• <item>". Empty groups are left out. Errands are not listed. A blank item reads "(item)".
- * lines() gives the same text one line at a time; a Still with me line carries ref {looseId | jobId} (the With you row it came from).
+ * A line with no destination is just "• <item>". Empty groups are left out. Errands are not listed. A blank item reads "item from
+ * <pickup place>" (a collected item), "item" (in hand; and on a Collected only line, which already says " from <place>").
+ * lines() gives the screen text one line at a time (every group); a Still with me line carries ref {looseId | jobId} (the With you
+ * row it came from). text() is what SEND TO GROUP shares and Copy summary copies: the same, without the Not accepted and Cancelled
+ * groups and without the "• Invoice: ..." lines.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./daylog.js'), require('./onboard.js'), require('./clock.js'));
@@ -37,7 +40,9 @@
   const SUFFIX_RE = /[\s,]+(?:sdn\.?\s*bhd\.?|s\/b\.?|bhd\.?)\s*$/i;
   const ONLY_SUFFIX_RE = /^\s*(?:sdn\.?\s*bhd\.?|s\/b\.?|bhd\.?)\s*$/i;
   const pName = (n) => { const s = String(n == null ? '' : n); if (ONLY_SUFFIX_RE.test(s)) return s; const t = s.replace(SUFFIX_RE, '').trim(); return t || s; };
-  const toLine = (item, to) => '• ' + itemText(item) + (to ? ' → ' + pName(to) : '');
+  // an item's words: its name, else "item from <place>" (a collected item: from = its pickup place's name), else "item"
+  const named = (item, from) => (String(item == null ? '' : item).trim() ? String(item).trim() : from ? 'item from ' + pName(from) : 'item');
+  const toLine = (item, to, from) => '• ' + named(item, from) + (to ? ' → ' + pName(to) : '');
 
   // "Day done 5:54 pm · 1 Dec" (the record's end time, Malaysia / device-local time like every day key)
   function headLine(endMs) {
@@ -78,7 +83,7 @@
     const itemsOf = (jobId) => {
       const sn = snapOf(jobId);
       if (!sn) return [];
-      if ((sn.pickups || []).length) return sn.pickups.map((p, i) => ({ jobId, idx: i, item: p.item, inHand: false, collectedMs: collectedMsOf(jobId, p), to: sn.deliveryPlaceId ? nameOf(sn.deliveryPlaceId) : '' }));
+      if ((sn.pickups || []).length) return sn.pickups.map((p, i) => ({ jobId, idx: i, item: p.item, inHand: false, collectedMs: collectedMsOf(jobId, p), to: sn.deliveryPlaceId ? nameOf(sn.deliveryPlaceId) : '', from: p.placeId ? nameOf(p.placeId) : '' }));
       return [{ jobId, idx: 'inhand', item: sn.inHandItem, inHand: true, collectedMs: null, to: sn.deliveryPlaceId ? nameOf(sn.deliveryPlaceId) : '' }];
     };
     const takenBack = (it) => takeBacks.some((t) => t.jobId === it.jobId && (t.looseId ? t.looseId === OnBoard.takeBackId(it.jobId, it.idx) : (t.item || '') === (it.item || '')));
@@ -127,7 +132,7 @@
     const byFrom = (a, b) => ((ms(a.fromAt) == null ? Infinity : ms(a.fromAt)) - (ms(b.fromAt) == null ? Infinity : ms(b.fromAt)));
     collected.sort(byFrom); signed.sort(byFrom); invoices.sort(byFrom);
     inHand.sort((a, b) => createdOf(a.jobId).localeCompare(createdOf(b.jobId)) || jobIndex(a.jobId) - jobIndex(b.jobId));
-    const withLine = (r) => '• ' + itemText(r.item) + (r.to ? ' → ' + pName(r.to) + ' (tomorrow)' : '');
+    const withLine = (r) => '• ' + named(r.item, r.kind === 'inhand' ? '' : r.from) + (r.to ? ' → ' + pName(r.to) + ' (tomorrow)' : '');
     const signedLine = (r) => { const lo = looseById[r.looseId] || {}; const c = String(r.item || '').replace(SIGNED_PREFIX, '').trim() || String(lo.collectedFrom || '').trim(); return '• Signed DO: ' + pName(c); };
     const invoiceLine = (r) => { const lo = looseById[r.looseId] || {}; const s = String(lo.collectedFrom || '').trim() || String(r.item || '').replace(INVOICE_PREFIX, '').trim(); return '• Invoice: ' + pName(s); };
     const stillRows = collected.concat(inHand, signed, invoices);
@@ -137,21 +142,21 @@
     const notAccepted = takeBacks.map((t) => {
       const it = itemsOf(t.jobId).find((x) => (t.looseId ? OnBoard.takeBackId(t.jobId, x.idx) === t.looseId : (x.item || '') === (t.item || ''))) || { item: t.item };
       const sn = snapOf(t.jobId);
-      return toLine(t.item || it.item, sn && sn.deliveryPlaceId ? nameOf(sn.deliveryPlaceId) : t.place);
+      return toLine(t.item || it.item, sn && sn.deliveryPlaceId ? nameOf(sn.deliveryPlaceId) : t.place, it.from);
     });
     const cancelled = [];
     (sum.cancelledRows || []).forEach((r) => {
       if (r.type === 'errand' || dlEv[r.jobId]) return; // a job delivered that day is never cancelled
       const its = itemsOf(r.jobId);
       if (!its.length) { cancelled.push(toLine(r.item, r.to || '')); return; }
-      its.forEach((it) => cancelled.push(toLine(it.item, it.to)));
+      its.forEach((it) => cancelled.push(toLine(it.item, it.to, it.from)));
     });
 
     return {
       endMs, stops, km, outMin: sum.hoursOutMin,
       groups: {
-        Delivered: delivered.map((d) => toLine(d.item, d.to)),
-        'Collected only': collectedOnly.map((c) => '• ' + itemText(c.item) + (c.from ? ' from ' + pName(c.from) : '')),
+        Delivered: delivered.map((d) => toLine(d.item, d.to, d.from)),
+        'Collected only': collectedOnly.map((c) => '• ' + named(c.item, '') + (c.from ? ' from ' + pName(c.from) : '')),
         'Still with me': stillText,
         'Not accepted': notAccepted,
         Cancelled: cancelled,
@@ -161,16 +166,22 @@
   }
   // the whole text one line at a time: [{text, group?, ref?}] - the head line, a blank line, then each non-empty group (header + its
   // lines), groups apart by a blank line
-  function lines(day, o) {
+  // forGroup (text()): the Not accepted and Cancelled groups and the "• Invoice: ..." lines are left out
+  const TEXT_LEFT_OUT = ['Not accepted', 'Cancelled'];
+  const isInvoiceLine = (t) => /^• Invoice: /.test(t);
+  function linesOf(day, o, forGroup) {
     const b = build(day, o);
     const out = [{ text: headLine(b.endMs) }];
-    GROUPS.filter((g) => b.groups[g].length).forEach((g) => {
+    GROUPS.filter((g) => !(forGroup && TEXT_LEFT_OUT.indexOf(g) >= 0)).forEach((g) => {
+      const rows = b.groups[g].map((t, i) => ({ text: t, group: g, ref: (b.refs[g] && b.refs[g][i]) || null })).filter((r) => !(forGroup && isInvoiceLine(r.text)));
+      if (!rows.length) return;
       out.push({ text: '' }, { text: g, group: g });
-      b.groups[g].forEach((t, i) => out.push({ text: t, group: g, ref: (b.refs[g] && b.refs[g][i]) || null }));
+      rows.forEach((r) => out.push(r));
     });
     return out;
   }
-  function text(day, o) { return lines(day, o).map((l) => l.text).join('\n'); }
+  const lines = (day, o) => linesOf(day, o, false);
+  function text(day, o) { return linesOf(day, o, true).map((l) => l.text).join('\n'); }
 
   return { GROUPS, headLine, totalsLine, build, lines, text };
 });
