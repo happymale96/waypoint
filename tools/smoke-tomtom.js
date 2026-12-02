@@ -266,10 +266,13 @@ async function main() {
     check(await ev('new Date().toISOString()').then((t) => t.startsWith('2026-11-24T02:0')), 'the clock is pinned to 24 Nov 2026 10:00 MYT');
     await plan(6);
     const c1 = await ev('window.__rt.map((c) => c.departAt)');
-    check(c1.length === 48 && await ev('window.__mx') === 0, 'exactly 48 Routing calls (42 table + 7 check legs, the first one answered from memory) and 0 Matrix calls', { routing: c1.length, matrix: await ev('window.__mx') });
-    check(c1.slice(0, 42).every((d) => d === 'now') && c1.slice(42).every((d) => /^2026-11-24T1[0-3]:[0-5][0-9]:00\+08:00$/.test(d)), 'the table departs now (10:00 is inside its Day bucket); the check legs after the first at their planned departures (+08:00)', [c1[0], c1[41], c1[42], c1[47]]);
+    const split = () => ev('WaypointDebug.lastRouted');
+    const sp1 = await split();
+    check(c1.length === 51 && await ev('window.__mx') === 0, 'exactly 51 Routing calls (42 table + 7 check legs + 3 runner-up legs, the first check leg answered from memory) and 0 Matrix calls', { routing: c1.length, matrix: await ev('window.__mx') });
+    check(sp1 && sp1.table === 42 && sp1.check === 7 && sp1.runnerUp.requests === 3 && sp1.reused === 1 && sp1.table + sp1.check + sp1.runnerUp.requests - sp1.reused === c1.length, 'the split: table 42 + check 7 + runner-up 3 - 1 answered from memory = the mock\'s 51', sp1);
+    check(c1.slice(0, 42).every((d) => d === 'now') && c1.slice(42).every((d) => /^2026-11-24T1[0-3]:[0-5][0-9]:00\+08:00$/.test(d)), 'the table departs now (10:00 is inside its Day bucket); the check legs after the first and the runner-up legs at their planned departures (+08:00)', [c1[0], c1[41], c1[42], c1[50]]);
     const banners = await ev('window.__banners');
-    check(banners.filter((b) => /^Travel times/.test(b)).slice(-1)[0] === 'Travel times: TomTom Routing — 48 requests (route checked).OK', 'the banner says 48 requests (route checked)', banners.filter((b) => /^Travel times/.test(b)).slice(-1));
+    check(banners.filter((b) => /^Travel times/.test(b)).slice(-1)[0] === 'Travel times: TomTom Routing — 51 requests (route checked).OK', 'the banner says 51 requests (route checked)', banners.filter((b) => /^Travel times/.test(b)).slice(-1));
     check(banners.some((b) => /^Getting travel times \d+ of \d+…/.test(b)), 'the progress text "Getting travel times n of N…" appears', banners.filter((b) => /Getting/.test(b)).slice(-2));
     check(banners.some((b) => /Getting travel times 42 of 42…/.test(b)), '... counting up to 42 of 42 for the table');
     const etas = await etaTexts();
@@ -280,7 +283,8 @@ async function main() {
     console.log('2. PLAN again');
     let n0 = await rt();
     await plan(6);
-    check((await rt()) - n0 === 7, 'PLAN again: 7 Routing calls (the learned table + one check per leg)', (await rt()) - n0);
+    const sp2 = await split();
+    check((await rt()) - n0 === 0 && sp2.table === 0 && sp2.check === 7 && sp2.reused === sp2.check + sp2.runnerUp.requests, 'PLAN again seconds later: 0 Routing calls (the learned table; the 7 check legs and the runner-up\'s legs were answered within the last 10 min: reused, block K)', { fetched: (await rt()) - n0, split: sp2 });
 
     console.log('3. 60 watch updates over a mocked 10 minutes');
     await waitFor('Object.keys(window.__watches).length === 1', 'the GPS watch');
@@ -329,7 +333,7 @@ async function main() {
     const rp1 = await replans();
     await reachDone(ordA[0]);
     await settle();
-    check((await rt()) - n0 === 20, '4 pending: 4 + 12 + 4 = 20 Routing calls', (await rt()) - n0);
+    check((await rt()) - n0 === 0, '4 pending: the 4 + 12 + 4 = 20 pairs were all fetched for now by the DONE seconds ago: 0 Routing calls (reused, block K)', (await rt()) - n0);
     check(await ev('!!document.getElementById("reorderCard") && !!document.getElementById("reorderSwitch") && !!document.getElementById("reorderKeep")'), 'the card with Switch / Keep mine appears');
     check((await pending()).join() === ordA.slice(1).join(), 'nothing changes before Switch', await pending());
     await click('#reorderSwitch');
@@ -391,8 +395,9 @@ async function main() {
     const wait3 = Date.now() - tp;
     await sleep(500); await settle();
     const f3 = await rt(), u3 = await usedN(), b3 = await bannerNum();
-    check(f3 === 12 && (await rl429()) === 0 && (await ev('window.__rt.length')) === 12, '3 stops + end from a GPS origin: 12 fetches, 0 responses with 429', { fetched: f3, rl429: await rl429(), startsMs: await ev('window.__rlT.map((x, i, a) => Math.round(x - a[0]))'), departAt: await ev('window.__rt.map((c) => c.departAt.slice(11, 16))') });
-    check(b3 === 12 && u3 === 12, 'banner 12, Usage counter +12', { banner: b3, counter: u3 });
+    const sp3 = await split();
+    check(f3 === 18 && sp3.table === 12 && sp3.check === 4 && sp3.runnerUp.requests === 4 && sp3.reused === 2 && (await rl429()) === 0 && (await ev('window.__rt.length')) === 18, '3 stops + end from a GPS origin: 18 fetches = table 12 + check 4 + runner-up 4 - 2 answered from memory (block K), 0 responses with 429', { fetched: f3, rl429: await rl429(), startsMs: await ev('window.__rlT.map((x, i, a) => Math.round(x - a[0]))'), departAt: await ev('window.__rt.map((c) => c.departAt.slice(11, 16))') });
+    check(b3 === 18 && u3 === 18, 'banner 18, Usage counter +18', { banner: b3, counter: u3, split: sp3 });
     check((await minGap()) >= 299, 'no two request starts closer than 300 ms (smallest gap: ' + Math.round(await minGap()) + ' ms)', await minGap());
     check((await etaTexts()).every((t) => !/est\./.test(t)), 'every ETA is a real time (no "est.")', await etaTexts());
     console.log('   ... the 3-stop PLAN waited ' + wait3 + ' ms in all (table + check legs, paced)');
@@ -429,21 +434,22 @@ async function main() {
     await plan(3);
     await sleep(500); await settle();
     let f = (await rt()) - f0, u = (await used()) - u0, bn = await bannerN();
-    check(f === 13 && bn === f && u === f, 'mocked fetches == banner number == Usage counter rise (12 pairs + the 429 and its retry = 13)', { fetched: f, banner: bn, counter: u });
-    check(await lastBanner() === 'Travel times: TomTom Routing — 13 requests (live).OK', 'the banner wording is unchanged, only the number', await lastBanner());
+    const sp9 = await split();
+    check(f === 19 && bn === f && u === f && sp9.table + sp9.check + sp9.runnerUp.requests - sp9.reused + 1 === f, 'mocked fetches == banner number == Usage counter rise (12 pairs + the 429 and its retry + check 4 + runner-up 4 - 2 from memory = 19)', { fetched: f, banner: bn, counter: u, split: sp9 });
+    check(await lastBanner() === 'Travel times: TomTom Routing — 19 requests (live).OK', 'the banner wording is unchanged, only the number', await lastBanner());
     await tab('plan'); await sleep(300); await tab('route'); await sleep(1500); await settle();
     f = (await rt()) - f0; u = (await used()) - u0;
-    check(f === 13 && u === 13 && (await bannerN()) === 13, 'after opening the Route tab again: still 13 fetched == 13 counted == banner 13', { fetched: f, counter: u });
+    check(f === 19 && u === 19 && (await bannerN()) === 19, 'after opening the Route tab again: still 19 fetched == 19 counted == banner 19', { fetched: f, counter: u });
     console.log('   ... PLAN again from the Office place: the Route tab\'s first re-time (from the GPS fix) belongs to the PLAN');
     await ev('(() => { WaypointDebug.S.startSel = "pO"; return true; })()');
     u0 = await used(); f0 = await rt();
     await plan(3);
     await sleep(800); await settle();
     f = (await rt()) - f0; u = (await used()) - u0; bn = await bannerN();
-    check(f === 13 && bn === f && u === f, 'from Office: 12 pairs + 1 first re-time = 13 fetched == banner == counter', { fetched: f, banner: bn, counter: u });
-    check(/^Travel times: TomTom Routing — 13 requests \(live\)\.OK$/.test(await shown()), 'the banner on screen was updated to 13', await shown());
+    check(f === 4 && bn === f && u === f, 'from Office seconds later: 3 new pairs (Office -> each stop) + 1 first re-time = 4 fetched == banner == counter; the other pairs, the check and the runner-up reused (block K)', { fetched: f, banner: bn, counter: u, split: await split() });
+    check(await lastBanner() === 'Travel times: TomTom Routing — 4 requests (live).OK', 'the banner was updated to 4 (it closes itself 3 s after that, block K)', await lastBanner());
     await tab('plan'); await sleep(300); await tab('route'); await sleep(1500); await settle();
-    check((await rt()) - f0 === 13 && (await used()) - u0 === 13, 'after opening the Route tab again: still 13 and 13', { fetched: (await rt()) - f0, counter: (await used()) - u0 });
+    check((await rt()) - f0 === 4 && (await used()) - u0 === 4, 'after opening the Route tab again: still 4 and 4', { fetched: (await rt()) - f0, counter: (await used()) - u0 });
     check(await ev('window.__other') === 0, 'no other network calls left the page (world 2)');
 
     console.log('10. End day with stops remaining, then PLAN again the same date: the km');

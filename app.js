@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '06cb8647'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '49571239'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -37,7 +37,7 @@
     fuelStations: [], // permanent station memory (see FUEL STOP below); in Export / Import, never shown in the Places tab
     lunch: null, // today's lunch-break state {date, startedAt, endedAt, skipped} (LUNCH BREAK below); stored as meta:lunchBreak
     loose: [], // items collected by a collect-only job, still with the driver (ITEMS WITH YOU below); collection "loose", in Export / Import
-    tt: { down: false, lastLiveAt: null, status: null, noRoute: 0, planSess: null }, // status: the last failed answer's HTTP status; noRoute: 400 answers seen // TomTom: out (limit / unavailable) since the last failed call; the last live re-time (TOMTOM below)
+    tt: { down: false, lastLiveAt: null, status: null, noRoute: 0, planSess: null, recent: TravelTimes.recentStore() }, // recent: answers of the last 10 min (memory only, never saved) // status: the last failed answer's HTTP status; noRoute: 400 answers seen // TomTom: out (limit / unavailable) since the last failed call; the last live re-time (TOMTOM below)
     mem: null, // the learned travel times (TravelTimes pair memory), meta:travelMemory, in Export / Import
     preview: null, // Plan for tomorrow (preview.js): meta/planPreview, never a day record, not in Export JSON
   };
@@ -243,7 +243,7 @@
     const t = document.getElementById('toast');
     t.textContent = msg; t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 3000); // every plain toast closes after 3 s (Undo's toast: 8 s)
   }
   // opts.autoCloseMs (only the PLAN's "Travel times: …" info banners use it): the banner closes itself that long after its latest
   // text change (a repaint with the same text keeps the timer). Any other banner, OK, or banner(null) cancels the timer.
@@ -344,8 +344,9 @@
   // ONE PLAN's TomTom requests, from the PLAN tap to the end of the Route tab's first re-time (TT.planSession): the banner
   // number is every request it sent (a 429's retry included, as the Usage counter counts it), an identical request is
   // answered from memory, a learned sample is kept once per pair.
-  const planFetch = (sess) => TT.sessionFetch(sess, ttLeg, Providers.legKey);
-  const TT_BANNER_MS = 5000; // the PLAN's "Travel times: …" banner closes itself 5 s after its latest text change
+  // S.tt.recent: an answer another PLAN fetched 10 min ago or less, for a departure within 10 min, is reused (memory only).
+  const planFetch = (sess) => TT.sessionFetch(sess, ttLeg, Providers.legKey, null, S.tt.recent);
+  const TT_BANNER_MS = 3000; // the PLAN's "Travel times: …" banner closes itself 3 s after its latest text change
   function planBannerShow() { // (re)paint the PLAN banner with the session's count, only while it is still the one shown
     const pb = S.planBanner;
     if (!pb) return;
@@ -1219,7 +1220,8 @@
       }
       if (got.estimated) banner(null); // the one TomTom notice / the "Estimated order" header say it; no second banner
       else if (routed) { S.planBanner = { sess: S.tt.planSess, live: !!routed.live, checked: !!routed.checks, text: null }; planBannerShow(); }
-      else banner('Travel times: TomTom Matrix — ' + (got.fromCache ? 'from session cache (0 calls)' : got.calls + ' calls') + (got.partial ? ' · some legs missing, treated as very long' : '') + '.', 'info', null, { autoCloseMs: TT_BANNER_MS });
+      if (routed && routed.runnerUp && routed.runnerUp.switched) toast(TT.fasterText(routed.runnerUp.saveSec, 'today')); // the runner-up ends sooner
+      if (!routed && !got.estimated) banner('Travel times: TomTom Matrix — ' + (got.fromCache ? 'from session cache (0 calls)' : got.calls + ' calls') + (got.partial ? ' · some legs missing, treated as very long' : '') + '.', 'info', null, { autoCloseMs: TT_BANNER_MS });
       S.loc.origin = null; S.loc.lastAt = null; S.loc.reason = null;
       // the first leg was just fetched live from where you are (depart now): it is the live re-time, no second request
       const firstLive = routed && routed.firstLegLive && S.startSel === 'gps' && departAt.getTime() <= Date.now() + 60000 ? routed.firstLegLive : null;
@@ -1248,9 +1250,11 @@
   }
 
   // PLAN with the Routing API (TravelTimes): the table for the plan's bucket (learned -> other bucket -> fetched), or live for
-  // 5 stops or fewer; ORDER with the existing solver; CHECK the chosen order's legs at their planned departures; >15% off ->
-  // one re-solve (+ one check of a changed order). Never mixed: a pair with no real time = the order on estimates for all.
+  // 5 stops or fewer; ORDER with the existing solver; CHECK the chosen order's legs at their planned departures (a live table too);
+  // >15% off -> one re-solve (+ one check of a changed order); then the runner-up (#2) is checked once and kept only when it ends
+  // more than a minute earlier (routed.runnerUp). Never mixed: a pair with no real time = the order on estimates for all.
   // Returns {res (solver result, plans timed on the timing table), matrices, estimated, requests, checks, live, firstLegLive}.
+  let lastRouted = null; // the last routingPlan's request split {table, check, runnerUp, reused}: WaypointDebug only, never saved
   async function routingPlan(input, departAt, noDetour, po) {
     po = po || {}; // the preview: po.startPid (its start place), po.timed (tomorrow's lunch rule)
     const nowMs = Date.now(), t0 = departAt.getTime();
@@ -1267,6 +1271,7 @@
       timed: po.timed || ((p) => LunchBreak.applyBreak(p, curLunch(), S.settings, Date.now())),
     });
     saveMemory();
+    lastRouted = { table: r.tableRequests, check: r.checkRequests, runnerUp: r.runnerUp, reused: sess.reused, checks: r.checks, solves: r.solves }; // smokes only (memory)
     let firstLegLive = null; // the plan's first leg, fetched for "now" from the start (live table, or the check of a plan departing now)
     const p0 = !r.res.error && r.res.plans[0];
     if (p0 && p0.order.length && !r.estimated && t0 <= nowMs + 60000) {
@@ -1332,6 +1337,7 @@
       saveMemory();
       if (estimated) banner(null);
       else if (routed) { S.planBanner = { sess, live: !!routed.live, checked: !!routed.checks, text: null }; planBannerShow(); }
+      if (routed && routed.runnerUp && routed.runnerUp.switched) toast(TT.fasterText(routed.runnerUp.saveSec, 'tomorrow'));
       S.tab = 'route';
       if (S.plan) await savePlan();
     } catch (e) {
@@ -2982,7 +2988,7 @@
     const rest = Proof.restDue(n, two, m.sendStep === 1 ? 1 : 0, m.sentAt);
     const sh = openSheet(rest ? 'Step 2 of 2 - send the DO photos' : (m.placeName || 'Send to group'), () => {
       if (PF.sendSheet && PF.sendSheet.sh === sh) PF.sendSheet = null;
-      if (orderChecked) orderCheckedShow(); // "Order checked" stays 5 s more once the sheet is closed
+      if (orderChecked) orderCheckedShow(); // "Order checked" stays 3 s more once the sheet is closed
       if (rest) clearStep2(m); // the Step 2 sheet closed: its "Send the rest" notification goes
     }, { stay: true });
     sh.sheet.id = 'sendSheet'; sh.sheet.classList.add('send-sheet'); sh.sheet.dataset.step = rest ? '2' : '1';
@@ -3723,7 +3729,7 @@
   }
   const pendingStops = (plan) => plan.stops.filter((s) => !s.status && !s.fuel);
   // "Order checked. Kept as it is." (#reorderChecked, where reorderBox renders): the re-check after a DONE / SKIP ran to the end and
-  // neither switched nor offered a switch. 5 s, then removed; never saved, never in place of another notice.
+  // neither switched nor offered a switch. 3 s, then removed; never saved, never in place of another notice.
   let orderChecked = false, orderCheckedTimer = null;
   function orderCheckedShow() {
     clearTimeout(orderCheckedTimer);
@@ -3731,7 +3737,7 @@
     const off = () => { if (PF.sendSheet) { orderCheckedTimer = setTimeout(off, ORDER_CHECKED_MS); return; } orderChecked = false; const el = document.getElementById('reorderChecked'); if (el) el.remove(); };
     orderCheckedTimer = setTimeout(off, ORDER_CHECKED_MS); // the send sheet after DONE is open: the line waits for it
   }
-  const ORDER_CHECKED_MS = 5000;
+  const ORDER_CHECKED_MS = 3000;
   async function afterStop(trigger) {
     const P = S.plan, plan = curPlan();
     if (!P || !plan) return;
@@ -3786,7 +3792,13 @@
     const res = await TT.lookAhead({
       origin, pending: pendNodes, end, links: linksOf(jobs, places), before: prec.before, current: pend.map((s) => s.placeId), fullRefreshMax: fullMax,
       learned: learnedSec, fallback,
-      fetchLive: async (a, b) => { const r = await ttLeg(a, b, null); if (r) TT.remember(S.mem, a, b, now, r, now); return r; },
+      fetchLive: async (a, b) => { // an answer for "now" fetched 10 min ago or less is reused (S.tt.recent)
+        const t = Date.now(), hit = S.tt.recent.get(a, b, null, t);
+        const r = hit || await ttLeg(a, b, null);
+        if (r && !hit) S.tt.recent.put(a, b, null, t, r);
+        if (r) TT.remember(S.mem, a, b, now, r, now);
+        return r;
+      },
       solve: (leg) => ad.solve((x, y) => leg(x === TT.ORIGIN ? TT.ORIGIN : x, y)),
       arrival: (order, leg) => ad.arrival(order, leg),
     });
@@ -4573,5 +4585,5 @@
     scheduleScanModel(); // the scanner's page finder: one download per phone, 5 s after load, when idle and online
   }).catch((e) => banner('Startup failed: ' + e.message, 'error'));
 
-  window.WaypointDebug = { S, doPlan, render, minuteTick, wake, banner, planBannerShow, markDone, markReached, skipStop, previewShowing, watchWanted, lockWanted };
+  window.WaypointDebug = { S, doPlan, render, minuteTick, wake, banner, planBannerShow, markDone, markReached, skipStop, previewShowing, watchWanted, lockWanted, get lastRouted() { return lastRouted; } };
 })();

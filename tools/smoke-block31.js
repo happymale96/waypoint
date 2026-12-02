@@ -3,12 +3,12 @@
  *   node tools/smoke-block31.js
  * Serves the app from this repo on a free local port and drives a headless Chrome / Edge over the DevTools protocol at 360 px,
  * with TomTom, geolocation and the clock mocked inside the page. The clock is PINNED (moved only by the smoke; kept across reloads
- * in sessionStorage). Timers of exactly 5,000 ms (the Travel-times banner, the "Order checked" line) run on a FAKE timer driven by
+ * in sessionStorage). Timers of exactly 3,000 ms (the Travel-times banner, the "Order checked" line, plain toasts) run on a FAKE timer driven by
  * that clock: window.__advance(ms) fires the ones due.
  * World A (30 Nov 2026 15:23 MYT): Carrier International (Hydroseal from Sin Hai Cheong + an unnamed item from CL Hardware, both
  *   with you), Futuristic ("3 invoice do, to sign only", in hand), Xing Supply -> Yew Works (Gear); loose: "Collect belt sample",
  *   two Signed DOs. Part 1 (strip, card order), Part 2 (banner auto-close, three worked cases), Part 4 (Order checked after the DONE
- *   at Xing Supply, gone at 5,000 ms), Part 3 (skip notice worked case + reload), Part 5 (Skipped today chip, card height at
+ *   at Xing Supply, gone at 3,000 ms), Part 3 (skip notice worked case + reload), Part 5 (Skipped today chip, card height at
  *   360 px), Part 6 (skip / undo from the edit sheet = the Route buttons), Part 7 (the worked case's headings; Ball added after
  *   PLAN, then on the route after a PLAN), End day (chip gone, every job item For tomorrow).
  * World B (30 Nov 2026 16:42 MYT): Carrier International DONE 16:43 (No photo) with Hydroseal (J1) and an unnamed item (J2):
@@ -69,10 +69,11 @@ const INIT = `(() => {
     constructor(...a) { if (a.length === 0) super(PIN + window.__off); else super(...a); }
     static now() { return PIN + window.__off; }
   };
-  // the FAKE timer: setTimeout(fn, 5000) waits for the pinned clock (window.__advance), every other delay is real
+  // the FAKE timer: setTimeout(fn, 3000) waits for the pinned clock (window.__advance), every other delay is real (block K: the
+  // Travel-times banner, "Order checked" and every plain toast close after 3,000 ms; nothing here waits on a toast closing)
   const realST = window.setTimeout.bind(window), realCT = window.clearTimeout.bind(window);
   let fid = 9e8; window.__fake = [];
-  window.setTimeout = (fn, ms, ...a) => { if (ms === 5000 && typeof fn === 'function') { const id = ++fid; window.__fake.push({ id, due: Date.now() + ms, fn, a }); return id; } return realST(fn, ms, ...a); };
+  window.setTimeout = (fn, ms, ...a) => { if (ms === 3000 && typeof fn === 'function') { const id = ++fid; window.__fake.push({ id, due: Date.now() + ms, fn, a }); return id; } return realST(fn, ms, ...a); };
   window.clearTimeout = (id) => { const i = window.__fake.findIndex((x) => x.id === id); if (i >= 0) { window.__fake.splice(i, 1); return; } realCT(id); };
   window.__advance = (ms) => {
     window.__off += ms; sessionStorage.setItem('__off', String(window.__off));
@@ -225,10 +226,10 @@ async function main() {
     await advance(2000);
     await ev('(() => { WaypointDebug.S.planBanner.sess.requests = 11; WaypointDebug.planBannerShow(); return true; })()');
     check(/11 requests/.test(await bText() || ''), 't=2,000: repainted "… 11 requests"');
-    await advance(4999);
-    check(/11 requests/.test(await bText() || ''), 't=6,999: still visible');
+    await advance(2999);
+    check(/11 requests/.test(await bText() || ''), 't=4,999: still visible (3,000 ms after the repaint at 2,000)');
     await advance(1);
-    check(await bText() === null, 't=7,000: hidden');
+    check(await bText() === null, 't=5,000: hidden');
     await ev('(() => { const S = WaypointDebug.S; S.planBanner = { sess: { requests: 3 }, live: false, checked: false, text: null }; WaypointDebug.planBannerShow(); return true; })()');
     await advance(1000);
     await ev('[...document.querySelectorAll("#banner button")].find((b) => b.textContent === "OK").click(), true');
@@ -250,10 +251,10 @@ async function main() {
     await waitFor('document.getElementById("reorderChecked") || document.getElementById("reorderNotice") || document.getElementById("reorderCard")', 'the re-check', 15000);
     const rc = await ev('(() => { const e = document.getElementById("reorderChecked"); return e ? { text: e.textContent, role: e.getAttribute("role"), notice: !!document.getElementById("reorderNotice") } : null; })()');
     check(rc && rc.text === 'Order checked. Kept as it is.' && rc.role === 'status', '#reorderChecked (role status): "Order checked. Kept as it is."', rc);
-    await advance(4999);
-    check(await has('#reorderChecked'), 'still there at 4,999 ms');
+    await advance(2999);
+    check(await has('#reorderChecked'), 'still there at 2,999 ms');
     await advance(1);
-    check(!(await has('#reorderChecked')), 'gone at 5,000 ms');
+    check(!(await has('#reorderChecked')), 'gone at 3,000 ms');
     check(!(await ev('JSON.stringify(WaypointDebug.S.plan)')).includes('Order checked'), 'not saved with the plan');
     const fin = await ev('(() => { const e = document.getElementById("endCard"), f = [...document.querySelectorAll(".timeline .card.stop.done")]; return { n: f.length, after: f.every((c) => !!(e.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)), firstOpen: Number(document.querySelector(".timeline .card.stop").dataset.i), open: ' + cur + '.stops.findIndex((s) => !s.status), num: f[0] && f[0].querySelector(".title").textContent }; })()');
     check(fin.n === 1 && fin.after && fin.firstOpen === fin.open && /^\d\. Xing Supply/.test(fin.num), 'the done card comes after the end-point card (its number kept: "' + fin.num + '"); the first card is the first open stop', fin);

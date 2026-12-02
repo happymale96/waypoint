@@ -367,7 +367,7 @@ async function main() {
       // the re-check's notice is there once the sheet is closed
       await ttQuiet(); // the re-check after DONE runs while the sheet is open
       await waitFor('document.getElementById("reorderChecked") || document.getElementById("reorderNotice")', 'the re-check\'s notice behind the sheet', 30000);
-      await sleep(5600); // past the 5 s of "Order checked" while the sheet is open
+      await sleep(5600); // well past the 3 s of "Order checked" while the sheet is open
       await click('#sendSheetLater');
       await waitFor('!document.getElementById("sendSheet")', 'Later closes the send sheet');
       const notice = await ev('({ checked: !!document.getElementById("reorderChecked"), updated: !!document.getElementById("reorderNotice") && /Undo/.test(document.getElementById("reorderNotice").textContent) })');

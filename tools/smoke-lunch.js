@@ -177,7 +177,7 @@ async function main() {
       await send('Page.navigate', { url: appUrl });
       await waitFor('document.querySelector("#planBtn")', 'the Plan tab');
       await click('#planBtn');
-      await waitFor('window.WaypointDebug && WaypointDebug.S.plan && WaypointDebug.S.tab === "route" && document.querySelectorAll(".timeline .card.stop").length === 4', 'the planned 4-stop route');
+      await waitFor('window.WaypointDebug && WaypointDebug.S.plan && WaypointDebug.S.tab === "route" && document.querySelectorAll(".timeline .card.stop").length === 4 && !WaypointDebug.S.busy', 'the planned 4-stop route', 30000); // block K: the table, the check and the runner-up, paced
     };
     const setLunchOn = async (on) => {
       await click('#tabs button[data-tab="settings"]');

@@ -355,6 +355,7 @@ async function main() {
 
     // ---------- Part 45: an offline PLAN, then the signal back ----------
     console.log('Part 45: no signal');
+    await advance(11 * 60000); // block K: no answer from the last 10 min to reuse
     await ev('TravelTimes && (WaypointDebug.S.mem = TravelTimes.emptyMemory()); window.__offline = true; true'); // nothing learned (Settings: Forget), no signal
     await click('#planBtn');
     await waitFor('WaypointDebug.S.plan && WaypointDebug.S.tab === "route" && !WaypointDebug.S.busy', 'the offline PLAN', 60000);

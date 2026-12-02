@@ -270,7 +270,10 @@ async function main() {
     const pv = await ev('(() => { const p = WaypointDebug.S.preview; return { date: p.date, dep: p.departMs, jobs: p.jobs.map((j) => j.id).sort(), stops: p.plan.stops.map((s) => s.placeId), madeAt: p.madeAt }; })()');
     check(pv.date === '2026-12-01' && pv.dep === Date.parse('2026-12-01T09:00:00+08:00'), 'W1: a preview for 1 Dec departing 09:00', pv);
     const deps = await ev('window.__departs');
-    check(deps.length > 0 && deps.every((d) => d === '2026-12-01T09:00:00+08:00'), 'W1: every TomTom request departAt 2026-12-01T09:00:00+08:00 (' + deps.length + ')', deps);
+    // block K: the live table departs 09:00; the check legs after the first (answered from memory) and the runner-up's legs depart
+    // at their planned times on 1 Dec, never before 09:00
+    const nTable = deps.findIndex((d) => d !== '2026-12-01T09:00:00+08:00');
+    check(nTable === 6 && deps.length > 6 && deps.every((d) => /^2026-12-01T(09|1\d):\d\d:00\+08:00$/.test(d) && Date.parse(d) >= Date.parse('2026-12-01T09:00:00+08:00')), 'W1: the table (6) departs 2026-12-01T09:00:00+08:00, the ' + (deps.length - 6) + ' check / runner-up legs at their planned times that morning (' + deps.length + ')', deps);
     const r1 = await rec('2026-11-30');
     check(r1.closed && r1.endedAt === closed0.endedAt && r1.n === closed0.n, 'W1: record 30 Nov untouched (closed, end 22:28, no new event)', r1);
     check(await ev('!WaypointDebug.S.days["2026-12-01"] && !localStorage.getItem("waypoint:daylogs:2026-12-01")'), 'W1: no record for 1 Dec');

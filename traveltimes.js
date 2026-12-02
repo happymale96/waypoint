@@ -11,6 +11,8 @@
  *  - buildTable: the plan's table for one bucket (learned -> other bucket -> fetch at the bucket's middle), or live (all
  *    needed pairs fetched for now). Never mixed: one pair without any real time = the ORDER uses estimates for all pairs.
  *  - twoStep: order, then check the chosen order's legs at their planned departures; >15% off = one re-solve (+ one check).
+ *  - planRoute: the runner-up (#2) checked once, kept only when it ends more than a minute earlier (runnerUpWins).
+ *  - recentStore: answers another PLAN fetched in the last 10 min, reused for a departure within 10 min (memory only).
  *  - lookAhead: after DONE / SKIP, live times for now (first-leg probe or full refresh) and a re-solve of the pending stops.
  */
 (function (root, factory) {
@@ -27,7 +29,10 @@
   const CHECK_RATIO = 0.15;
   const SWITCH_MIN_SEC = 600;
   const FULL_REFRESH_MAX = 5;
-  const LIVE_TABLE_MAX = 5; // 5 stops or fewer: the PLAN table is fetched live (depart now), no check pass
+  const LIVE_TABLE_MAX = 5; // 5 stops or fewer: the PLAN table is fetched live (depart now), then checked like a long day
+  const RECENT_MS = 600000; // an answer fetched 10 min ago or less, for a departure within 10 min, is reused (recentStore)
+  const RUNNER_UP_AT_MS = 600000; // a runner-up leg checked within 10 min of its own departure is known (no request)
+  const RUNNER_UP_MIN_MS = 60000; // the runner-up wins only when it ends strictly more than 60 s earlier
   const BUCKETS = ['am', 'day', 'pm', 'night'];
   const LABEL = { am: 'AM peak', day: 'Day', pm: 'PM peak', night: 'Night' };
   const MID_MIN = { am: 480, day: 780, pm: 1095, night: 1515 }; // 08:00 · 13:00 · 18:15 · 01:15 (the next day)
@@ -225,15 +230,63 @@
     return sess.requests;
   }
   // fetchLeg(a, b, departMs, onCount) -> Promise; keyOf(a, b, departMs, nowMs) -> string. Returns fetch(a, b, departMs).
-  function sessionFetch(sess, fetchLeg, keyOf, clock) {
+  // recent (optional, TT.recentStore): an answer another PLAN fetched 10 min ago or less for a departure within 10 min is
+  // reused (no request, no tally); every successful fetch is put there.
+  function sessionFetch(sess, fetchLeg, keyOf, clock, recent) {
     const now = clock || Date.now;
     return (a, b, departMs) => {
-      const k = keyOf(a, b, departMs, now());
+      const nowMs = now();
+      const k = keyOf(a, b, departMs, nowMs);
       if (sess.memo.has(k)) { sess.reused++; return sess.memo.get(k); }
+      const hit = recent ? recent.get(a, b, departMs, nowMs) : null;
+      if (hit) { sess.reused++; const q = Promise.resolve(hit); sess.memo.set(k, q); return q; }
       const p = Promise.resolve().then(() => fetchLeg(a, b, departMs, (n) => tally(sess, n)));
       p.catch(() => {}); // a failure reaches every caller that awaits it; never an unhandled rejection
+      if (recent) p.then((r) => recent.put(a, b, departMs, nowMs, r), () => {});
       sess.memo.set(k, p);
       return p;
+    };
+  }
+
+  // ---------- answers recently fetched, across PLANs (memory only: gone on reload) ----------
+  // Key = a.pid + '>' + b.pid (a point that is not a saved place is never stored). A departure that is null or within 60 s
+  // of now is "now" (what TomTom answered for). get: an entry fetched 10 min ago or less whose departure is within 10 min of
+  // the one needed (closest departure first, then the newest); older entries are dropped on every get / put.
+  function recentStore() {
+    const map = new Map();
+    let n = 0;
+    const keyOf = (a, b) => (a && b && a.pid != null && b.pid != null ? a.pid + '>' + b.pid : null);
+    const depOf = (departMs, nowMs) => (departMs == null || !isFinite(departMs) || departMs <= nowMs + 60000 ? nowMs : Number(departMs));
+    const prune = (nowMs) => {
+      map.forEach((list, k) => {
+        const keep = list.filter((e) => e.fetchedAt >= nowMs - RECENT_MS);
+        n -= list.length - keep.length;
+        if (keep.length) map.set(k, keep); else map.delete(k);
+      });
+    };
+    return {
+      get(a, b, departMs, nowMs) {
+        prune(nowMs);
+        const k = keyOf(a, b);
+        if (k == null || !map.has(k)) return null;
+        const need = depOf(departMs, nowMs);
+        let best = null;
+        map.get(k).forEach((e) => {
+          const d = Math.abs(e.departMs - need);
+          if (d > RECENT_MS) return;
+          if (!best || d < best.d || (d === best.d && e.fetchedAt > best.e.fetchedAt)) best = { e, d };
+        });
+        return best ? best.e.r : null;
+      },
+      put(a, b, departMs, nowMs, r) {
+        prune(nowMs);
+        const k = keyOf(a, b);
+        if (k == null || !r || r.seconds == null || !isFinite(r.seconds)) return;
+        if (!map.has(k)) map.set(k, []);
+        map.get(k).push({ departMs: depOf(departMs, nowMs), fetchedAt: nowMs, r });
+        n++;
+      },
+      size() { return n; },
     };
   }
   // The PLAN banner: 'Travel times: TomTom Routing — 12 requests (live).' (n = session.requests)
@@ -317,7 +370,8 @@
 
   // ORDER, then CHECK (C1-C3). o = {table (n x n seconds, mutated copy is made), solve(table) -> {order (node indices of the
   // stops, in visit order), legs: [{i, j, at}]} | null, check(legs) -> Promise<{values:[{s,m}|null], down}>}.
-  // At most two solves and two check passes. Returns {result, table, checked: Map "i>j" -> {s, m}, solves, checks, ratio}.
+  // At most two solves and two check passes. Returns {result, table, checked: Map "i>j" -> {s, m, at (the departure it was
+  // checked at)}, solves, checks, ratio}.
   async function twoStep(o) {
     let table = o.table.map((r) => r.slice());
     let res = o.solve(table);
@@ -329,7 +383,7 @@
       if (!todo.length) return null;
       checks++;
       const got = await o.check(todo);
-      todo.forEach((l, k) => { const v = got.values[k]; if (v) checked.set(l.i + '>' + l.j, v); });
+      todo.forEach((l, k) => { const v = got.values[k]; if (v) checked.set(l.i + '>' + l.j, { s: v.s, m: v.m, at: l.at }); });
       return got;
     };
     const p1 = await pass(res.legs);
@@ -533,11 +587,14 @@
   // ---------- PLAN with the Routing API (C1-C4) ----------
   // o = {Solver, input: {start, end, jobs, places, departAtISO, noDetour}, start, end (nodes; key '__start__' / '__end__'),
   //      nodeOfStop(placeId) -> node, mem, nowMs, fetchLeg, timed(plan) -> plan (lunch break applied; optional), onProgress?}
-  // 5 stops or fewer: every needed pair live (depart = the plan's departure), no check. More: the table for the plan's bucket
-  // (learned, else another bucket, else fetched at the bucket's middle), order, check the chosen order's legs at their planned
-  // departures (one request per leg), >15% off -> one re-solve (+ one check if the order changed).
+  // 5 stops or fewer: every needed pair live (depart = the plan's departure). More: the table for the plan's bucket (learned,
+  // else another bucket, else fetched at the bucket's middle). Either way: order, check the chosen order's legs at their planned
+  // departures (one request per leg; the first leg of a live table is the same request, answered by the PLAN's memo), >15% off
+  // -> one re-solve (+ one check if the order changed); then the runner-up (#2 of that solve) is checked the same way and
+  // replaces #1 when it ends more than a minute earlier (runnerUpWins).
   // Returns {res (Solver result; plans timed on the timing table), matrices (timing, est flags), estimated (order on estimates),
-  //          requests, tableRequests, checkRequests, checks, solves, live, bucket, down}.
+  //          requests, tableRequests, checkRequests, checks, solves, ratio, runnerUp: {checked, switched, saveSec?, requests},
+  //          live, bucket, down}.
   async function planRoute(o) {
     const Solver = o.Solver, input = o.input, t0 = Date.parse(input.departAtISO), nowMs = o.nowMs;
     const bs = Solver.buildStops(input.jobs, input.places);
@@ -552,12 +609,17 @@
     const base = { start: input.start, end: input.end, jobs: input.jobs, places: input.places, departAtISO: input.departAtISO, noDetour: !!input.noDetour, respectClosedWindows: !!input.respectClosedWindows };
     const timing = [{ departAt: input.departAtISO, m: tab.m.map((r) => r.slice()), d: tab.d.map((r) => r.slice()), est: tab.est.map((r) => r.slice()) }];
     const solveOn = (m) => Solver.solve(Object.assign({}, base, { matrices: [{ departAt: input.departAtISO, m, d: tab.d, est: tab.est }] }));
-    let res;
-    if (tab.estimated || live || tab.down) res = solveOn(tab.ord);
-    else {
+    let res, matrices = timing, ratio = 0, runnerUpReq = 0;
+    const runnerUp = { checked: false, switched: false, requests: 0 };
+    const timedOf = (p) => { // the lunch break applied the same way the legs are timed (untimed when it throws)
+      if (!o.timed) return p;
+      try { return o.timed(Solver.retime(p, -1, input.departAtISO)); } catch (e) { return p; }
+    };
+    if (tab.estimated || tab.down) res = solveOn(tab.ord);
+    else { // a live table (5 stops or fewer) is checked the same way: each chosen leg at its planned departure
+      let checkDown = false;
       const legsOf = (p) => { // each leg departs at its planned departure from that solve (dwell, lunch, windows included)
-        let q = p;
-        if (o.timed) { try { q = o.timed(Solver.retime(p, -1, input.departAtISO)); } catch (e) { q = p; } }
+        const q = timedOf(p);
         const seq = [0].concat(q.order.map((pid) => bs.stopIds.indexOf(pid) + 1), [k + 1]);
         const deps = [t0].concat(q.stops.map((x) => x.departAt));
         const L = q.lunch;
@@ -571,24 +633,75 @@
       const ts = await twoStep({
         table: tab.m,
         solve: (m) => { const r = solveOn(m); return r.error || !r.plans.length ? null : { order: r.plans[0].order, legs: legsOf(r.plans[0]), r }; },
-        check: async (legs) => { const got = await checkLegs(legs.map((l) => ({ a: tab.nodes[l.i], b: tab.nodes[l.j], at: l.at })), o.fetchLeg, o.mem, nowMs, { onProgress: o.onProgress, seen: o.seen }); checkRequests += got.requests; return got; },
+        check: async (legs) => { const got = await checkLegs(legs.map((l) => ({ a: tab.nodes[l.i], b: tab.nodes[l.j], at: l.at })), o.fetchLeg, o.mem, nowMs, { onProgress: o.onProgress, seen: o.seen }); checkRequests += got.requests; if (got.down) checkDown = true; return got; },
       });
-      checks = ts.checks; solves = ts.solves;
+      checks = ts.checks; solves = ts.solves; ratio = ts.ratio;
       res = ts.result ? ts.result.r : solveOn(tab.m);
       ts.checked.forEach((v, key) => { // the times returned for today on the chosen legs (C4)
         const [i, j] = key.split('>').map(Number);
         timing[0].m[i][j] = v.s; if (v.m != null) timing[0].d[i][j] = v.m; timing[0].est[i][j] = false;
       });
+      // THE RUNNER-UP (#2 of the same solve): its legs at its own planned departures (a leg #1 checked within 10 min of that
+      // departure is known, the rest are fetched once); it replaces #1 only when it ends more than a minute earlier, no later
+      // past a window and with no more missed windows. Only #2, at most once per PLAN.
+      if (ts.result && !checkDown && !res.error && res.plans.length >= 2) {
+        const p1 = res.plans[0], p2 = res.plans[1];
+        const legs2 = legsOf(p2);
+        const vals = new Map(), todo = [];
+        legs2.forEach((l) => {
+          const key = l.i + '>' + l.j;
+          if (samePlace(tab.nodes[l.i], tab.nodes[l.j])) return; // the same saved place: 0 s, no request
+          const c = knownLeg(ts.checked, key, l.at);
+          if (c) vals.set(key, c); else todo.push(l);
+        });
+        let ok = true;
+        if (todo.length) {
+          const got = await checkLegs(todo.map((l) => ({ a: tab.nodes[l.i], b: tab.nodes[l.j], at: l.at })), o.fetchLeg, o.mem, nowMs, { onProgress: o.onProgress, seen: o.seen });
+          runnerUpReq = got.requests;
+          if (got.down || got.values.some((v) => !v)) ok = false;
+          else todo.forEach((l, n) => vals.set(l.i + '>' + l.j, got.values[n]));
+        }
+        runnerUp.requests = runnerUpReq;
+        if (ok) {
+          const t2 = [{ departAt: input.departAtISO, m: tab.m.map((r) => r.slice()), d: tab.d.map((r) => r.slice()), est: tab.est.map((r) => r.slice()) }];
+          vals.forEach((v, key) => { const [i, j] = key.split('>').map(Number); t2[0].m[i][j] = v.s; if (v.m != null) t2[0].d[i][j] = v.m; t2[0].est[i][j] = false; });
+          const ev = (mats, order) => timedOf(Solver.evaluate(Object.assign({}, base, { matrices: mats }), order));
+          const w = runnerUpWins(ev(timing, p1.order), ev(t2, p2.order));
+          runnerUp.checked = true;
+          if (w.switched) {
+            runnerUp.switched = true; runnerUp.saveSec = w.saveSec;
+            matrices = t2;
+            res = Object.assign({}, res, { plans: [p2, p1].concat(res.plans.slice(2)) });
+          }
+        }
+      }
     }
-    if (!res.error) res = Object.assign({}, res, { plans: res.plans.map((p) => Solver.evaluate(Object.assign({}, base, { matrices: timing }), p.order)) });
-    return { res, matrices: timing, estimated: tab.estimated || !!tab.down, requests: tab.requests + checkRequests, tableRequests: tab.requests, checkRequests, checks, solves, live, bucket, down: tab.down, stopIds: bs.stopIds };
+    if (!res.error) res = Object.assign({}, res, { plans: res.plans.map((p) => Solver.evaluate(Object.assign({}, base, { matrices }), p.order)) });
+    return { res, matrices, estimated: tab.estimated || !!tab.down, requests: tab.requests + checkRequests + runnerUpReq, tableRequests: tab.requests, checkRequests, checks, solves, ratio, runnerUp, live, bucket, down: tab.down, stopIds: bs.stopIds };
   }
+  // The runner-up replaces #1 only when ALL hold: it ends strictly more than 60 s earlier, it is no later past a window
+  // (lateSec) and it misses no more windows. p = {endArrival (ms), lateSec, violations (list or count)} -> {switched, saveSec}.
+  function runnerUpWins(p1, p2) {
+    const cnt = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
+    const e1 = Number(p1 && p1.endArrival), e2 = Number(p2 && p2.endArrival);
+    if (!isFinite(e1) || !isFinite(e2)) return { switched: false };
+    const switched = e2 < e1 - RUNNER_UP_MIN_MS && (Number(p2.lateSec) || 0) <= (Number(p1.lateSec) || 0) && cnt(p2.violations) <= cnt(p1.violations);
+    return switched ? { switched: true, saveSec: Math.round((e1 - e2) / 1000) } : { switched: false };
+  }
+  // A runner-up leg is known when the check already holds that pair at a departure within 10 min (exactly 10 min counts).
+  // checked = Map "i>j" -> {s, m, at} (twoStep) -> that entry | null
+  function knownLeg(checked, key, atMs) {
+    const c = checked && checked.get(key);
+    return c && c.at != null && Math.abs(c.at - atMs) <= RUNNER_UP_AT_MS ? c : null;
+  }
+  // The notice after a switch: 'Faster order found — 15 min sooner today' (when = 'today' | 'tomorrow')
+  const fasterText = (saveSec, when) => 'Faster order found — ' + Math.max(1, Math.round(saveSec / 60)) + ' min sooner ' + when;
 
   return {
     BUCKETS, LABEL, MAX_SAMPLES, SNAP_M, CONCURRENCY, CHECK_RATIO, SWITCH_MIN_SEC, FULL_REFRESH_MAX, LIVE_TABLE_MAX, ORIGIN, END,
     bucketOf, bucketDepart, planBucket, minOfDay,
     emptyMemory, memKey, medianSample, mytDate, addSample, learned, pairCount, normaliseMemory, sampleOf, remember, learnedLine,
-    planSession, tally, sessionFetch, bannerText, LEARNED_CLEAR_FLAG, clearSamples, runLearnedClearOnce,
+    planSession, tally, sessionFetch, recentStore, runnerUpWins, knownLeg, fasterText, RECENT_MS, bannerText, LEARNED_CLEAR_FLAG, clearSamples, runLearnedClearOnce,
     snap, neededPairs, runFetches, buildTable, checkLegs, twoStep, planRoute, agreement, nextCandidates, lookAhead, decide, reorderText, reorderStops, moveStop, missingOrderLegs, solverAdapter,
   };
 });

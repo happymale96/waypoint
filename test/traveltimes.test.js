@@ -55,17 +55,18 @@ function plan(stopIds, mem, tt, at) {
     ok(TT.neededPairs(node('__start__', 'O'), [], node('__end__', 'E'), []).length === 1, 'no stop: only start -> end');
   }
 
-  console.log('2. PLAN 6 stops A..F, nothing learned, at 10:00 -> 42 table + 7 check = 49; again the same hour -> 0 + 7');
+  console.log('2. PLAN 6 stops A..F, nothing learned, at 10:00 -> 42 table + 7 check + 3 runner-up = 52; again the same hour -> 0 + 7 + 3');
   const mem = TT.emptyMemory();
   {
     const tt = mockTomTom();
     const r = await plan(['A', 'B', 'C', 'D', 'Fp', 'F'], mem, tt);
     ok(!r.res.error && r.res.plans[0].order.length === 6, 'a 6-stop route', r.res.error);
-    ok(r.tableRequests === 42 && r.checkRequests === 7 && r.requests === 49 && tt.log.length === 49, 'table 42 (6 + 30 + 6), check 7, total 49', { t: r.tableRequests, c: r.checkRequests, log: tt.log.length });
+    ok(r.tableRequests === 42 && r.checkRequests === 7 && r.runnerUp.requests === 3 && r.requests === 52 && tt.log.length === 52, 'table 42 (6 + 30 + 6), check 7, runner-up 3, total 52', { t: r.tableRequests, c: r.checkRequests, ru: r.runnerUp, log: tt.log.length });
+    ok(r.runnerUp.checked && !r.runnerUp.switched, 'the runner-up is checked once and is not faster (the same times all day): #1 kept', r.runnerUp);
     ok(!r.live && r.bucket === 'day' && r.solves === 1 && r.checks === 1, 'table mode, Day bucket, one solve, one check pass', r);
     const tt2 = mockTomTom();
     const r2 = await plan(['A', 'B', 'C', 'D', 'Fp', 'F'], mem, tt2, NOW + 20 * 60000);
-    ok(r2.tableRequests === 0 && r2.checkRequests === 7 && tt2.log.length === 7, 'same plan again (10:20): 0 table + 7 check', { t: r2.tableRequests, c: r2.checkRequests });
+    ok(r2.tableRequests === 0 && r2.checkRequests === 7 && r2.runnerUp.requests === 3 && tt2.log.length === 10, 'same plan again (10:20): 0 table + 7 check + 3 runner-up = 10', { t: r2.tableRequests, c: r2.checkRequests, ru: r2.runnerUp, log: tt2.log.length });
     const legs = tt2.log.map((x) => x.at);
     ok(legs[0] === NOW + 20 * 60000 && legs.slice(1).every((t, i) => t > legs[0]), 'the check legs depart at their planned departures (first = the plan start, later ones later)', legs.map((t) => new Date(t).toISOString().slice(11, 16)));
     const ev = r2.res.plans[0];
@@ -75,16 +76,17 @@ function plan(stopIds, mem, tt, at) {
     ok(est[1][0] === true && est[ids.length + 1][1] === true, 'pairs the ordering never uses (to the start, from the end) are only estimates');
   }
 
-  console.log('3. PLAN 3 stops (5 or fewer): live table, 12 requests, no check; again: 12 again');
+  console.log('3. PLAN 3 stops (5 or fewer): live table 12 + check 4 (block K) + runner-up 3 = 19; again: 19 again');
   {
     const m3 = TT.emptyMemory();
     const tt = mockTomTom();
     const r = await plan(['A', 'B', 'C'], m3, tt);
-    ok(r.live && r.tableRequests === 12 && r.checkRequests === 0 && tt.log.length === 12, '12 live requests, 0 check', { t: r.tableRequests, c: r.checkRequests });
-    ok(tt.log.every((x) => x.at === NOW), 'every live request departs now');
+    ok(r.live && r.tableRequests === 12 && r.checkRequests === 4 && r.runnerUp.requests === 3 && tt.log.length === 19 && r.checks === 1, '12 live requests + 4 check + 3 runner-up = 19 (no memo here: the first check leg is fetched again)', { t: r.tableRequests, c: r.checkRequests, ru: r.runnerUp, log: tt.log.length });
+    ok(tt.log.slice(0, 12).every((x) => x.at === NOW), 'every live table request departs now');
+    ok(tt.log[12].at === NOW && tt.log.slice(13, 16).every((x) => x.at > NOW), 'the check legs depart at their planned departures (the first one now)', tt.log.slice(12, 16).map((x) => x.at));
     const tt2 = mockTomTom();
     const r2 = await plan(['A', 'B', 'C'], m3, tt2);
-    ok(r2.tableRequests === 12 && tt2.log.length === 12, 'same plan again: 12 (live every time)', r2.tableRequests);
+    ok(r2.tableRequests === 12 && tt2.log.length === 19, 'same plan again: 12 + 4 + 3 (live every time)', { t: r2.tableRequests, log: tt2.log.length });
   }
 
   console.log('4. the 6-stop plan + stop G: table fetches only O->G, G->E, G<->each of the 6 (14) + 8 check');
@@ -93,7 +95,7 @@ function plan(stopIds, mem, tt, at) {
     const r = await plan(['A', 'B', 'C', 'D', 'Fp', 'F', 'G'], mem, tt, NOW + 30 * 60000);
     const tableCalls = tt.log.slice(0, r.tableRequests).map((x) => x.a + '>' + x.b);
     ok(r.tableRequests === 14 && tableCalls.every((k) => k.includes('G')), '14 table requests, all involving G', tableCalls);
-    ok(r.checkRequests === 8, '8 check requests', r.checkRequests);
+    ok(r.checkRequests === 8 && r.runnerUp.requests === 3, '8 check requests + 3 runner-up', { c: r.checkRequests, ru: r.runnerUp });
   }
 
   console.log('5. buckets (Malaysia time)');
@@ -254,7 +256,7 @@ function plan(stopIds, mem, tt, at) {
     ok(m.pairs['A>B@day'].length === 1, 'the next PLAN (a new set) samples the pair again: the same date replaces its sample (block F)');
     TT.remember(m, node('A', 'A'), node('B', 'B'), NOW + 86400e3, r, NOW + 86400e3, new Set());
     ok(m.pairs['A>B@day'].length === 2, 'the next PLAN on another date (a new set) adds a sample');
-    // the 6-stop PLAN through a session: 48 fetched (the first check leg = the table's O -> first stop "now"), same order and ETAs
+    // the 6-stop PLAN through a session: 51 fetched (42 table + 7 check + 3 runner-up; the first check leg = the table's O -> first stop "now"), same order and ETAs
     const ttRaw = mockTomTom();
     const raw = await plan(['A', 'B', 'C', 'D', 'Fp', 'F'], TT.emptyMemory(), ttRaw);
     const sx = TT.planSession(), log = [];
@@ -262,7 +264,7 @@ function plan(stopIds, mem, tt, at) {
     const input = { start: places.O, end: places.E, jobs: errands(['A', 'B', 'C', 'D', 'Fp', 'F']), places, departAtISO: new Date(NOW).toISOString(), noDetour: false };
     const mx = TT.emptyMemory();
     const rs = await TT.planRoute({ Solver, input, nowMs: NOW, mem: mx, fetchLeg: TT.sessionFetch(sx, counted, Providers.legKey, clock), seen: sx.learned, start: node('__start__', 'O'), end: node('__end__', 'E'), nodeOfStop: (pid) => node(pid, pid) });
-    ok(log.length === 48 && sx.requests === 48 && sx.reused === 1, '6 stops: 48 fetched == 48 counted (42 table + 7 check, one answered from memory)', { log: log.length, n: sx.requests, reused: sx.reused });
+    ok(log.length === 51 && sx.requests === 51 && sx.reused === 1, '6 stops: 51 fetched == 51 counted (42 table + 7 check + 3 runner-up, one answered from memory)', { log: log.length, n: sx.requests, reused: sx.reused });
     ok(rs.res.plans[0].order.join() === raw.res.plans[0].order.join() && rs.res.plans[0].endArrival === raw.res.plans[0].endArrival && rs.res.plans[0].stops.every((st, i) => st.arriveAt === raw.res.plans[0].stops[i].arriveAt), 'the same order and the same ETAs as without the session');
     const per = {};
     Object.keys(mx.pairs).forEach((k) => { const p = k.slice(0, k.lastIndexOf('@')); per[p] = (per[p] || 0) + mx.pairs[k].length; });
