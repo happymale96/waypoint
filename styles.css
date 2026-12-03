@@ -85,7 +85,8 @@ summary { min-height: var(--tap); display: flex; align-items: center; font-weigh
 .seg { display: flex; gap: 6px; }
 .seg button { flex: 1; }
 .seg button.on { background: var(--brand); color: var(--brand-text); border-color: var(--brand); }
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--brand); color: var(--brand-text); padding: 12px 18px; border-radius: 999px; z-index: 40; font-weight: 600; max-width: 90vw; text-align: center; white-space: pre-line; }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--brand); color: var(--brand-text); padding: 12px 18px; border-radius: 999px; z-index: 40; font-weight: 600; max-width: 90vw; text-align: center; white-space: pre-line; pointer-events: none; }
+.toast button { pointer-events: auto; } /* item 54: a tap on the toast text reaches what is under it; its Undo still works */
 .result { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); min-height: var(--tap); }
 .result:last-child { border-bottom: 0; }
 .result button { flex: none; }
@@ -158,10 +159,10 @@ a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 .chip.alt-delta { font-size: 14px; }
 /* compact Route stop cards */
 .card.stop { padding: 6px 10px 8px; }
-.stop-head { display: flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
+.stop-head { display: flex; align-items: center; gap: 4px; min-height: 32px; cursor: pointer; }
 .stop-head .num { flex: none; font-weight: 700; font-size: 16px; }
 .stop-head .nm { flex: 0 1 auto; min-width: 0; font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stop-head .times { flex: none; margin-left: auto; padding-left: 6px; font-size: 16px; }
+.stop-head .times { flex: none; margin-left: auto; padding-left: 0; font-size: 16px; }
 .pill { flex: none; font-size: 11px; font-weight: 800; letter-spacing: .04em; line-height: 1; padding: 3px 7px; border-radius: 999px; color: #fff; }
 .pill.detour { background: var(--warn); }
 .pill.closed { background: var(--danger); }
@@ -185,7 +186,7 @@ a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 .act.has-pills .act-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act-pills { flex: none; display: flex; gap: 4px; margin-left: auto; }
 .contact-tail { flex: 0 100000 auto; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
-.move-btns { flex: none; display: inline-flex; gap: 3px; margin-left: 2px; }
+.move-btns { flex: none; display: inline-flex; gap: 3px; margin-left: 0; }
 button.move-btn { min-height: 0; height: 28px; width: 28px; padding: 0; font-size: 12px; line-height: 1; }
 button.move-btn:disabled { opacity: .3; }
 .manual-order { margin: -4px 2px 8px; font-size: 13px; }

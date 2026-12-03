@@ -406,6 +406,8 @@ async function main() {
     await waitFor('!' + planStop('ct') + '.status', 'Undo skip on CT Hardware');
     const e2 = await ev('(() => ({ ct: ' + planStop('ct') + '.status || null, ep: ' + planStop('eastern') + '.status || null, by: ' + planStop('eastern') + '.skipBy || null }))()');
     check(!e2.ct && !e2.ep && !e2.by, 'Undo skip on CT Hardware: both back', e2);
+    check(await ev('(() => { const t = document.getElementById("toast"); if (t.hidden) return null; const r = t.getBoundingClientRect(), e = document.elementFromPoint(r.left + 10, r.top + r.height / 2); return getComputedStyle(t).pointerEvents === "none" && e !== t; })()'), 'item 54: a tap on the shown toast passes through it');
+    await advance(3100); // item 54: let the first skip's toast close (it is 3 s; the smoke fakes that timer) before the second skip
     await skipToday('ct', 'CT Hardware again');
     await plan('PLAN after the skip');
     const e3 = await ev(stopsX + '.map((s) => s.placeId + ":" + (s.status || "open"))');
