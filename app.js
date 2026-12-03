@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '49571239'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '0b872429'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -380,7 +380,9 @@
     const spent = new Set(), v2 = {};
     plan.stops.forEach((s) => {
       if (s.first && s.status) (s.actions || []).forEach((a) => spent.add(a.jobId));
-      if (!s.status && s.visitOf) (s.actions || []).forEach((a) => { if (a.kind === 'deliver') v2[a.jobId] = s.visitOf; });
+      // a pending second visit whose first visit is done or skipped keeps its '#2' key (any action: a pickup or errand moved there by
+      // an After rule too, item 42); while the first visit is still open the solver splits the place again by itself
+      if (!s.status && s.visitOf && !plan.stops.some((x) => !x.status && x.placeId === s.visitOf)) (s.actions || []).forEach((a) => { v2[a.jobId] = s.visitOf; });
     });
     return jobs.map((j) => {
       const drop = j.firstStop && spent.has(j.id);
@@ -723,12 +725,12 @@
     try { Object.values(S.days).forEach((d) => { if ((d.events || []).some((e) => e.type === 'takeback' && e.looseId === id)) { DL.removeTakeBack(d, id); bgSaveDay(d); } }); } catch (e) { /* ignore */ }
     render();
   }
-  // the buttons a With you row has (a loose item: Dropped off, Deliver to…; an invoice line: Handed in). A tap on that item's Still with
+  // the buttons a With you row has (a loose item: Dropped off, Deliver to…; an invoice or Signed DO line: Handed in). A tap on that item's Still with
   // me line in the day summary offers the same buttons, same handlers; after() runs once the handler is done.
   function boardBtns(it, after) {
     if (it.kind !== 'loose') return null;
     const run = (fn) => async () => { await fn(); if (after) after(); };
-    if (it.invoice) return h('div', { class: 'ob-btns' }, h('button', { class: 'small', type: 'button', 'data-act': 'handin', onclick: run(() => looseHandIn(it.looseId)) }, 'Handed in'));
+    if (it.invoice || it.signedDo) return h('div', { class: 'ob-btns' }, h('button', { class: 'small', type: 'button', 'data-act': 'handin', onclick: run(() => looseHandIn(it.looseId)) }, 'Handed in'));
     return h('div', { class: 'ob-btns' },
       h('button', { class: 'small', type: 'button', 'data-act': 'drop', onclick: run(() => looseDrop(it.looseId)) }, 'Dropped off'),
       h('button', { class: 'small', type: 'button', 'data-act': 'deliver', onclick: run(() => looseDeliver(it.looseId)) }, 'Deliver to…'));
@@ -737,6 +739,10 @@
     if (it.invoice) { // "Invoice: <supplier> · <collected time>", one line, its only action Handed in
       const lo = S.loose.find((x) => x.id === it.looseId);
       return h('div', { class: 'ob-row', 'data-kind': it.kind, 'data-invoice': '1' }, h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, OnBoard.invoiceText(lo || it))), boardBtns(it));
+    }
+    if (it.signedDo) { // item 52: "Signed DO: <customer> · <collected time>", one line, its only action Handed in (like an invoice line)
+      const lo = S.loose.find((x) => x.id === it.looseId);
+      return h('div', { class: 'ob-row', 'data-kind': it.kind, 'data-signeddo': '1' }, h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, OnBoard.signedDoText(lo || it))), boardBtns(it));
     }
     const when = it.fromAt ? OnBoard.whenLabel(it.fromAt) : '';
     const src = it.takenBack ? OnBoard.takenBackLine(it.takenBack) // "not accepted at Carrier International · today 16:43"
@@ -1368,6 +1374,10 @@
     // so does the end point's navigation tap
     let plan = oldPlan ? Object.assign({}, plan0, { stops: Reached.keepStateOf(oldPlan.stops, plan0.stops) }) : plan0;
     if (oldPlan && oldPlan.endNavStartedAt != null) plan = Object.assign({}, plan, { endNavStartedAt: oldPlan.endNavStartedAt });
+    // item 53: delivery lines a skip took off a pending stop stay with that stop through PLAN (Undo skip puts them back)
+    const skipHeld = {};
+    (oldPlan ? oldPlan.stops : []).forEach((s) => { if (!s.status && Array.isArray(s.skipHeld) && s.skipHeld.length) skipHeld[s.placeId] = s.skipHeld; });
+    if (Object.keys(skipHeld).length) plan = Object.assign({}, plan, { stops: plan.stops.map((s) => (!s.status && skipHeld[s.placeId] ? Object.assign({}, s, { skipHeld: JSON.parse(JSON.stringify(skipHeld[s.placeId])) }) : s)) });
     const hist = oldPlan ? oldPlan.stops.filter((s) => s.status) : [];
     if (!hist.length) return plan;
     const t0 = oldPlan.model.t0ms;
@@ -1802,6 +1812,16 @@
   }
 
   // Undo the most recent DONE: the job actions go back to pending, the day log gets an `undo`, the summary recomputes.
+  // item 53: the plan's pickup lines of job `from` (at those places; null = any) on stops other than `except` now belong to job `to`
+  // (a DONE that split a job, and its Undo)
+  function relinkJob(from, to, placeIds, except) {
+    const cur = curPlan();
+    if (!cur) return;
+    cur.stops.forEach((s) => {
+      if (s === except) return;
+      (s.actions || []).forEach((a) => { if (a.jobId === from && a.kind === 'pickup' && (!placeIds || placeIds.indexOf(baseId(s.placeId)) >= 0)) a.jobId = to; });
+    });
+  }
   async function undoDone(stop0, i0) {
     if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     const P = S.plan, cur = curPlan();
@@ -1828,11 +1848,24 @@
     const delJobs = stop.actions.filter((a) => a.kind === 'deliver').map((a) => a.jobId);
     if (delJobs.length && S.loose.some((x) => x.takenBack && delJobs.indexOf(x.takenBack.jobId) >= 0)) await setLoose(OnBoard.removeTakeBacks(S.loose, delJobs));
     if (day && delJobs.length) DL.removeTakeBacksOf(day, delJobs);
+    // item 53: a DONE that delivered what he had merges back: the rest job goes, its pickups return to the job (pending again)
+    for (const pr of stop.partial || []) {
+      S.jobs = OnBoard.mergeRest(S.jobs, pr);
+      try { await WPStore.remove('jobs', pr.restId); } catch (e) { /* ignore */ }
+      const j = S.jobs.find((x) => x.id === pr.jobId);
+      if (j) await saveJob(j);
+      relinkJob(pr.restId, pr.jobId, null, null);
+      if (day) DL.unsplitSnap(day, pr.jobId, pr.restId, pr.snap);
+    }
     if (day) { DL.recordUndo(day, { nowIso: new Date().toISOString(), stopId: stop.placeId }); bgSaveDay(day); }
-    if (stop.proofId) { voidProof(stop.proofId); await setLoose(OnBoard.removeInvoice(OnBoard.removeSignedDo(S.loose, stop.proofId), stop.proofId)); } // its photos stay; no SEND any more; a later PROOF makes a new one (its Signed DO entry goes too, unless dropped off)
+    if (stop.proofId) { voidProof(stop.proofId); await setLoose(OnBoard.removeInvoice(OnBoard.removeSignedDo(S.loose, stop.proofId), stop.proofId)); } // its photos stay; no SEND any more; a later PROOF makes a new one (its Signed DO entry goes too, unless handed in or dropped off)
     cur.stops[li] = Reached.undoDone(stop); // pending again; reachedAt / reachedSource stay (the stop is back to "reached")
     delete cur.stops[li].proofId;
     if (stop.leftOpen) { cur.stops[li].actions = stop.actions.concat(stop.leftOpen); delete cur.stops[li].leftOpen; } // the deliveries left open are back on the card
+    if (stop.partial) { // their lines name every item again
+      cur.stops[li].actions = cur.stops[li].actions.map((a) => { const pr = a.kind === 'deliver' && stop.partial.find((x) => x.jobId === a.jobId); return pr ? Object.assign({}, a, { item: pr.item0 }) : a; });
+      delete cur.stops[li].partial;
+    }
     S.loc.origin = null;
     P.prompt = null;
     retimeNow();
@@ -2033,7 +2066,7 @@
       });
       function openLineActions(r) {
         const lo = S.loose.find((x) => x.id === r.looseId);
-        const ls = openSheet(r.invoice ? OnBoard.invoiceText(lo || r) : (r.item || '(item)'));
+        const ls = openSheet(r.invoice ? OnBoard.invoiceText(lo || r) : r.signedDo ? OnBoard.signedDoText(lo || r) : (r.item || '(item)'));
         ls.sheet.id = 'sumLineSheet';
         ls.body.append(boardBtns(r, () => { ls.close(); draw(); }), h('button', { type: 'button', onclick: ls.close }, 'Back'));
       }
@@ -2310,6 +2343,18 @@
     if (nav === 'google' || nav === 'both') btns.push(offBtn('small nav-btn', 'MAPS'));
     return btns;
   }
+  // item 50: the DETOUR / CLOSED / LATE / FIRST pills leave the title row for the right end of the card's first item line, which
+  // becomes one line (the item text, the contact tail when the place has one, then the pills; the tail gives way first, then the
+  // item text; the pills are never cut). Returns the pills still for the title row: none, unless the card has no item line.
+  function pillsToLine(lines, pills) {
+    if (!pills.length || !lines.length) return pills;
+    const l0 = lines[0];
+    const tail = l0.querySelector('.contact-tail');
+    const text = l0.querySelector('.act-t') ? l0.querySelector('.act-t').textContent : l0.textContent;
+    const cls = l0.className.split(' ').filter((c) => c && c !== 'has-contact').join(' ');
+    lines[0] = h('div', { class: cls + ' has-pills' }, h('span', { class: 'act-t' }, text), tail, h('span', { class: 'act-pills' }, pills));
+    return [];
+  }
   function previewCard(stop, i, pv) { // the stop card's own layout (same lines), every control disabled
     const place = pv.places[stop.placeId] || S.places[baseId(stop.placeId)] || { name: '' };
     const jobOf = (id) => (pv.jobs || []).find((x) => x.id === id) || S.jobs.find((x) => x.id === id);
@@ -2327,7 +2372,8 @@
     if (stop.closedWarning) pills.push(h('span', { class: 'pill closed' }, 'CLOSED'));
     if (stop.late) pills.push(h('span', { class: 'pill closed' }, 'LATE'));
     if (stop.first) pills.push(h('span', { class: 'pill first' }, 'FIRST'));
-    const head = h('div', { class: 'stop-head' }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'nm' }, dName(place.name)), pills,
+    const headPills = pillsToLine(lines, pills);
+    const head = h('div', { class: 'stop-head' }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'nm' }, dName(place.name)), headPills,
       h('span', { class: 'times' }, fmt(stop.arriveAt)),
       h('span', { class: 'move-btns' }, offBtn('move-btn', '▲', { 'data-move': 'up', 'aria-label': 'Move up' }), offBtn('move-btn', '▼', { 'data-move': 'down', 'aria-label': 'Move down' })));
     const btns = previewNav();
@@ -2487,6 +2533,7 @@
     if (stop.closedWarning) pills.push(h('span', { class: 'pill closed' }, 'CLOSED'));
     if (stop.late) pills.push(h('span', { class: 'pill closed' }, 'LATE'));
     if (stop.first) pills.push(h('span', { class: 'pill first' }, 'FIRST')); // the First stop visit (a later second visit has none)
+    const headPills = pillsToLine(lines, pills); // item 50: on the first item line
     // expanded section (state lives in openStops for this session only, keyed by place; not persisted)
     const wd = (() => { const d = new Date(stop.arriveAt).getDay(); return d === 0 ? 7 : d; })();
     const todays = (place.closedWindows || []).filter((w) => (Array.isArray(w.days) ? w.days : ALL_DAYS).indexOf(wd) >= 0);
@@ -2500,7 +2547,7 @@
     const head = h('div', { class: 'stop-head', role: 'button', tabindex: '0', 'aria-expanded': String(openStops.has(stop.placeId)) },
       h('span', { class: 'num' }, (i + 1) + '.'),
       h('span', { class: 'nm' }, dName(place.name)),
-      pills,
+      headPills,
       h('span', { class: 'times' }, fmt(stop.arriveAt) + estMark(curEst.stops.has(stop.placeId))),
       moveButtons(stop, i)); // ▲ ▼ at the right end of the title row (no extra line)
     const toggle = () => {
@@ -2626,7 +2673,10 @@
   // OnBoard.doneSplit markDone uses): "📷 PROOF" (amber) in the DONE spot; every other stop keeps "✓ DONE".
   // a reached collection at a supplier (Proof.isCollectionStop: a pickup to collect, no delivery on the stop) takes PROOF too
   const stopPlaceType = (stop) => ((S.places[baseId(stop.placeId)] || placeOfStop(stop) || {}).type || '');
-  const proofKindNow = (stop) => (stop.fuel ? null : Proof.proofKindOf(stop, OnBoard.doneSplit(stop, S.jobs, placeNameOf), stopPlaceType(stop)));
+  // item 53: the plan's skipped stops (a delivery whose every missing pickup is skipped today is delivered with what he has)
+  const skippedPlaceIds = () => { const p = curPlan(); return p ? p.stops.filter((s) => s.status === 'skipped' && !s.fuel).map((s) => s.placeId) : []; };
+  const doneSplitOf = (stop) => OnBoard.doneSplit(stop, S.jobs, placeNameOf, skippedPlaceIds());
+  const proofKindNow = (stop) => (stop.fuel ? null : Proof.proofKindOf(stop, doneSplitOf(stop), stopPlaceType(stop)));
   const isProofStopNow = (stop) => !!proofKindNow(stop);
   const primaryBtn = (stop, i) => {
     const reached = Reached.isReached(stop), proof = reached && isProofStopNow(stop) && !keptProof(stop); // a kept proof: plain DONE
@@ -2890,10 +2940,24 @@
     const nowIso = (!kept && proof && proof.doneAt) || new Date().toISOString();
     // a delivery whose item is not collected yet is never completed: it stays open on its job (OnBoard.doneSplit); a card holding
     // nothing else completes nothing and stays as it is. Either way the notice names the item and where it is collected.
-    const split = stop.fuel ? { apply: stop.actions || [], held: [], notice: null } : OnBoard.doneSplit(stop, S.jobs, placeNameOf);
+    const split = stop.fuel ? { apply: stop.actions || [], held: [], partial: [], notice: null } : doneSplitOf(stop);
     if (split.held.length && !split.apply.length) { banner(split.notice, 'info'); return; }
     if (!proof && !(opts && opts.noProof) && Proof.proofKindOf(stop, split, stopPlaceType(stop))) { openProofSheet(stop0, i0); return; } // noProof: No photo at a collection
     if (split.held.length) { stop.leftOpen = split.held; stop.actions = split.apply; } // Undo of this DONE puts them back on the card
+    // item 53: a delivery whose missing pickups are all skipped today delivers what he has: its job splits in two on this tap (it
+    // keeps the collected pickups and is done below; a rest job holds the others, pending, and rolls to tomorrow). Undo merges back.
+    const parts = [];
+    if ((split.partial || []).length) {
+      stop.actions = split.apply; // the lines name only the collected items (the proof, caption and day log follow)
+      for (const pr of split.partial) {
+        const res = OnBoard.splitRest(S.jobs, pr.jobId, pr.idx);
+        if (!res) continue;
+        S.jobs = res.jobs;
+        await saveJob(res.rest);
+        relinkJob(pr.jobId, res.rest.id, res.rest.pickups.map((p) => p.placeId), stop);
+        parts.push({ jobId: pr.jobId, restId: res.rest.id, pickups: res.prev.pickups, item0: pr.item0, rest: res.rest });
+      }
+    }
     const proofJobs = new Set(proof ? proof.jobIds || [] : []);
     if (proof) stop.proofId = proof.id; // the done card's SEND TO GROUP; Undo voids it
     for (const a of stop.actions) {
@@ -2914,6 +2978,12 @@
     stop.doneAt = nowIso;
     S.loc.origin = null;
     logDone(stop, nowIso, proof); // synchronous, in memory: never delays DONE (save + geolocation fix happen in the background)
+    if (parts.length) { // item 53: the day's snapshot follows the split (Delivered: the collected items; the rest job: Not done)
+      let sday = null;
+      try { sday = dayFor(Date.parse(nowIso), false); } catch (e) { sday = null; }
+      stop.partial = parts.map((p) => ({ jobId: p.jobId, restId: p.restId, pickups: p.pickups, item0: p.item0, snap: sday ? DL.splitSnap(sday, p.jobId, p.rest) : null }));
+      if (sday) bgSaveDay(sday);
+    }
     // item 48: the items crossed out on the proof sheet stayed with him: recorded as "Took back an item" records them (no toast)
     const notAcc = proof && !Proof.isCollection(proof) ? (proof.notAccepted || []) : [];
     if (notAcc.length) await recordNotAccepted(notAcc);
@@ -3163,7 +3233,7 @@
     stopTapped();
     const ls = liveStop(stop0, i0);
     if (!ls || PF.sheet) return;
-    const stop = ls.stop, split = OnBoard.doneSplit(stop, S.jobs, placeNameOf);
+    const stop = ls.stop, split = doneSplitOf(stop);
     const pkind = addTo ? (Proof.isCollection(addTo) ? 'collect' : 'deliver') : Proof.proofKindOf(stop, split, stopPlaceType(stop));
     if (!pkind) return;
     if (window.Scan && Scan.mlLoad) Scan.mlLoad(); // block J: the page finder starts loading now, before the first DO photo (never awaited, never throws)
@@ -3383,7 +3453,7 @@
       try {
         proof.receiver = coll ? '' : rcv.value.trim().slice(0, Proof.RECEIVER_MAX);
         proof.doneAt = new Date().toISOString();
-        const ls2 = liveStop(stop0, i0), split2 = ls2 && OnBoard.doneSplit(ls2.stop, S.jobs, placeNameOf);
+        const ls2 = liveStop(stop0, i0), split2 = ls2 && doneSplitOf(ls2.stop);
         if (split2) { proof.items = stopItems(split2, coll); proof.jobIds = stopJobIds(split2, coll); }
         if (!coll) { // item 48: the crossed items stay with him: out of the caption, kept as notAccepted for DONE
           const na = (proof.notAccepted || []).filter((id) => (proof.jobIds || []).indexOf(id) >= 0);
@@ -3487,8 +3557,8 @@
       del,
       h('div', { class: 'sticky-actions' }, h('button', { id: 'proofViewerClose', type: 'button', onclick: close }, 'Close')));
   }
-  // Delete this proof (confirmed in the viewer): the proof becomes void, its photos leave storage, its Signed DO entry goes (dropped
-  // off or not), it leaves the Settings counts (Proof.usage counts done proofs only). The delivery's done record, its job and the
+  // Delete this proof (confirmed in the viewer): the proof becomes void, its photos leave storage, its Signed DO line goes (unless
+  // handed in), it leaves the Settings counts (Proof.usage counts done proofs only). The delivery's done record, its job and the
   // day log are left as they are; an open stop that carried it gets PROOF again.
   async function deleteProofTap(id) {
     const m = PF.meta.get(id);
@@ -3499,7 +3569,7 @@
     PF.meta.set(id, v || Proof.voided(m, atIso));
     PF.files.delete(id);
     if (PF.sendSheet && PF.sendSheet.id === id) closeSendSheet();
-    await setLoose(OnBoard.removeInvoice(S.loose.filter((x) => x.id !== OnBoard.signedDoId(id)), id)); // an invoice line not yet handed in goes too
+    await setLoose(OnBoard.removeInvoice(S.loose.filter((x) => !(x.id === OnBoard.signedDoId(id) && x.status !== 'handed')), id)); // an invoice / Signed DO line not yet handed in goes too
     const cur = curPlan();
     const open = cur ? cur.stops.find((s) => !s.status && s.proofId === id) : null;
     if (open) { delete open.proofId; await savePlan(); }
@@ -3680,6 +3750,9 @@
       } catch (e) { /* never break SKIP */ }
     }
     ls.stop.status = 'skipped';
+    // item 53, on this same tap: a delivery whose job now has nothing collected and nothing else open today leaves its stop (the
+    // stop is skipped too when that was all it held); Undo skip here puts it back
+    if (!ls.stop.fuel) OnBoard.skipCascade(curPlan().stops, ls.stop.placeId, S.jobs);
     S.loc.origin = null;
     P.alt = null;
     P.result.plans = [P.result.plans[P.idx]]; P.idx = 0;
@@ -3705,7 +3778,10 @@
     if (!stop || stop.status !== 'skipped') return;
     if (stop.reachedAt != null) { try { const d = dayFor(Date.now(), false); if (d) { DL.recordUndoSkip(d, { nowIso: new Date().toISOString(), stopId: stop.placeId }); bgSaveDay(d); } } catch (e) { /* ignore */ } }
     delete stop.status;
+    delete stop.skipBy;
     if (P.ctx.skipAck) P.ctx.skipAck = OnBoard.unackSkip(P.ctx.skipAck, stop.placeId); // skipped again later = the notice again
+    // item 53: exactly what this stop's skip did comes back (stops it skipped, delivery lines it held)
+    OnBoard.undoSkipCascade(cur.stops, stop.placeId).forEach((pid) => { if (P.ctx.skipAck) P.ctx.skipAck = OnBoard.unackSkip(P.ctx.skipAck, pid); });
     S.loc.origin = null;
     P.alt = null;
     retimeNow();

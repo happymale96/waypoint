@@ -325,7 +325,8 @@ async function main() {
     check(JSON.stringify(grp(L1, 'Deliver today').slice(0, 2)) === JSON.stringify(['Hydroseal', '(item)']) && grp(L1, 'Deliver today').indexOf('Gear') >= 0, 'Deliver today: Hydroseal and the CL Hardware item (-> Carrier, open), Gear (-> Yew Works, open)', grp(L1, 'Deliver today'));
     check(JSON.stringify(grp(L1, 'For tomorrow')) === JSON.stringify(['3 invoice do, to sign only']), 'For tomorrow: "3 invoice do, to sign only" (Futuristic skipped)', grp(L1, 'For tomorrow'));
     check(JSON.stringify(grp(L1, 'Just with me')) === JSON.stringify(['Collect belt sample']), 'Just with me: "Collect belt sample"');
-    check(JSON.stringify(grp(L1, 'Signed DOs')) === JSON.stringify(['Signed DO - Kumpulan Jebco (M)', 'Signed DO - Eastern Press']), 'Signed DOs: both');
+    const sdo1 = grp(L1, 'Signed DOs'), tm = ' · \\d{1,2}:\\d\\d [ap]m$';
+    check(sdo1.length === 2 && new RegExp('^Signed DO: Kumpulan Jebco \\(M\\)' + tm).test(sdo1[0]) && new RegExp('^Signed DO: Eastern Press' + tm).test(sdo1[1]), 'Signed DOs: both ("Signed DO: <customer> · <time>", item 52)', sdo1);
     check(await ev('document.querySelector("#onBoardList .ob-group").tagName') === 'DIV' && /^With you: 7 items/.test(await ev('document.getElementById("onBoardToggle").textContent')), 'headings are not buttons; the bar label is as before');
     await ev('(async () => { const j = { id: "JB", pickups: [], inHandItem: "Ball", deliveryPlaceId: "pCL", notes: "", urgent: false, urgentRank: 0, arriveBefore: null, arriveAfter: null, status: "pending", doneAt: null, createdAt: new Date().toISOString() }; WaypointDebug.S.jobs.push(j); await WPStore.set("jobs", "JB", j); WaypointDebug.render(); return true; })()');
     await openBar();

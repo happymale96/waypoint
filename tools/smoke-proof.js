@@ -723,12 +723,12 @@ async function main() {
     check(s11b.files && s11b.files.length === 1 && /_DO_1\.jpg$/.test(s11b.files[0].name) && s11b.text == null && s11b.title == null && s11b.keys === 'files', 'Part 4: step 2 shares the remaining file (the DO) with no text and no title', s11b);
     check(await ev('window.__copied.length') === 1, 'the caption copied on step 1 only');
     await waitFor('((' + inl + ' || {}).dataset || {}).send === "sent"', 'SENT ✓ (data-send "sent") on the Reached line');
-    // Part 11: the signed DO under With you (one entry), with Dropped off like any item
+    // Part 11: the signed DO under With you (one line "Signed DO: <customer> · <time>"), its only button Handed in (item 52)
     await waitFor('document.getElementById("onBoardBar")', 'the With you bar');
     if (!(await ev('!!document.getElementById("onBoardList")'))) await click('#onBoardToggle');
-    const wy = await ev('[...document.querySelectorAll("#onBoardList .ob-row")].map((r) => ({ name: r.querySelector(".ob-name").textContent, drop: !!r.querySelector("button[data-act=drop]") }))');
-    const sdo = wy.filter((r) => r.name === 'Signed DO - Beta Customer');
-    check(sdo.length === 1 && sdo[0].drop && wy.some((r) => r.name === 'Signed DO - Delta Works'), 'Part 11: ONE "Signed DO - Beta Customer" under With you, with Dropped off (Delta Works\' own from its DO photos too)', wy);
+    const wy = await ev('[...document.querySelectorAll("#onBoardList .ob-row")].map((r) => ({ name: r.querySelector(".ob-name").textContent, drop: !!r.querySelector("button[data-act=drop]"), btns: [...r.querySelectorAll("button")].map((b) => b.textContent).join("|") }))');
+    const sdo = wy.filter((r) => /^Signed DO: Beta Customer · \d{1,2}:\d\d [ap]m$/.test(r.name));
+    check(sdo.length === 1 && !sdo[0].drop && sdo[0].btns === 'Handed in' && wy.some((r) => /^Signed DO: Delta Works · /.test(r.name)), 'Part 11: ONE "Signed DO: Beta Customer · <time>" under With you, its only button Handed in (Delta Works\' own from its DO photos too)', wy);
     await advance(60000);
     await tapPrimary('Beta Customer');
     await waitFor(planStop('pC') + '.status === "done"', 'DONE at C with the kept proof');

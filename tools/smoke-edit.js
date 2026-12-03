@@ -429,7 +429,7 @@ async function main() {
       await ev('[...document.querySelectorAll(".picker-list .pick-row")].find((r) => ' + re + '.test(r.textContent)).click()');
       await sleep(100);
     };
-    const routeCards = () => ev('[...document.querySelectorAll(".timeline .card.stop")].filter((c) => !c.classList.contains("fuel")).map((c) => ({ nm: (c.querySelector(".nm") || c.querySelector(".title") || {}).textContent, first: !!c.querySelector(".pill.first"), acts: [...c.querySelectorAll(".act")].map((a) => a.className.replace("act ", "") + ":" + a.textContent), done: c.classList.contains("done") }))');
+    const routeCards = () => ev('[...document.querySelectorAll(".timeline .card.stop")].filter((c) => !c.classList.contains("fuel")).map((c) => ({ nm: (c.querySelector(".nm") || c.querySelector(".title") || {}).textContent, first: !!c.querySelector(".pill.first"), acts: [...c.querySelectorAll(".act")].map((a) => a.className.replace("act ", "").replace(" has-pills", "") + ":" + (a.classList.contains("has-pills") ? [...a.childNodes].filter((n) => !n.classList || !n.classList.contains("act-pills")).map((n) => n.textContent).join("") : a.textContent)), done: c.classList.contains("done") }))');
     const noJobIds = () => ev('!/job j_|\\bj_[a-z0-9]{6,}/.test(document.body.innerText)');
     const doneAt = async (key, nm, L) => { await ev('window.__pos = ' + JSON.stringify(LL[L])); await reachDone(key, nm); await sleep(200); };
 

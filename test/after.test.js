@@ -123,13 +123,18 @@ console.log('T8. T2, then End day');
 
 console.log('More: cycle through collect-before-deliver; satisfied; form; export');
 {
-  // J9 collects at A for E; an entry at A wanting to come after E is impossible (collect-before-deliver wins)
+  // J9 collects at A for E; an entry at A wanting to come after E: A is needed before E (j9's pickup) and after it (jA's delivery),
+  // so A gets a second visit (item 42), no banner
   const js = world().concat([job('j9', { pickups: [{ placeId: 'A', item: 'gear', done: false }], deliveryPlaceId: 'E', inHandItem: '' })]);
   byPlace(js, 'A').afterPlaces = ['E'];
   const r = solve(js), c = conflictsOf(r);
-  ok(c.length === 1 && c[0].startsWith("Can't put Asian Automotive after Eastern Press: ") && /collected at Asian Automotive/.test(c[0]), 'collect-before-deliver wins, the banner says why', c);
-  const o = best(r).order;
-  ok(o.indexOf('A') < o.indexOf('E'), 'A still before E', o);
+  eq(c, [], 'no banner: the place gets a second visit');
+  const bs = Solver.buildStops(js, places);
+  ok(bs.stopIds.indexOf('A#2') >= 0, 'stops include A#2', bs.stopIds);
+  eq(best(r).order, ['S', 'A', 'C', 'E', 'A#2'], 'order S, A, C, E, A#2');
+  eq(bs.stops.A.pickups.map((a) => a.jobId), ['j9'], 'A holds pickup j9');
+  eq(bs.stops['A#2'].deliveries.map((a) => a.jobId), ['jA'], 'A#2 holds deliver jA');
+  eq(driveMin(best(r)), 249, '249 minutes of driving');
 }
 {
   const js = t2(); byPlace(js, 'C').status = 'cancelled'; // a cancelled visit counts as satisfied

@@ -85,7 +85,7 @@ summary { min-height: var(--tap); display: flex; align-items: center; font-weigh
 .seg { display: flex; gap: 6px; }
 .seg button { flex: 1; }
 .seg button.on { background: var(--brand); color: var(--brand-text); border-color: var(--brand); }
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--brand); color: var(--brand-text); padding: 12px 18px; border-radius: 999px; z-index: 40; font-weight: 600; max-width: 90vw; text-align: center; }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--brand); color: var(--brand-text); padding: 12px 18px; border-radius: 999px; z-index: 40; font-weight: 600; max-width: 90vw; text-align: center; white-space: pre-line; }
 .result { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); min-height: var(--tap); }
 .result:last-child { border-bottom: 0; }
 .result button { flex: none; }
@@ -181,6 +181,9 @@ a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 .act.errand { border-left-color: var(--inhand); }
 .act.has-contact { display: flex; align-items: baseline; }
 .act.has-contact .act-t { flex: 0 1 auto; min-width: 0; }
+.act.has-pills { display: flex; align-items: center; gap: 6px; overflow-wrap: normal; }
+.act.has-pills .act-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-pills { flex: none; display: flex; gap: 4px; margin-left: auto; }
 .contact-tail { flex: 0 100000 auto; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .move-btns { flex: none; display: inline-flex; gap: 3px; margin-left: 2px; }
 button.move-btn { min-height: 0; height: 28px; width: 28px; padding: 0; font-size: 12px; line-height: 1; }
@@ -288,6 +291,7 @@ button.end-day { width: 100%; margin: 8px 0 0; min-height: 44px; }
 .ob-row:last-child { border-bottom: 0; }
 .ob-text { min-width: 0; flex: 1 1 auto; }
 .ob-name { font-weight: 700; overflow-wrap: anywhere; }
+.ob-row[data-signeddo] .ob-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ob-sub { overflow-wrap: anywhere; }
 .ob-btns { display: flex; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 52%; }
 .sum-dropped { margin-top: 6px; overflow-wrap: anywhere; }

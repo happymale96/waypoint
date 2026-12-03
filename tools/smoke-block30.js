@@ -10,8 +10,8 @@
  *   SEND THE REST = the remaining file, no text, no title; sentAt only after that share settles.
  *   Part 1, path "Save & done" + SEND TO GROUP at D: step 1 settles while the page is hidden -> the sheet when it is visible
  *   again; a reload brings it back; Later; the done card reads SEND THE REST and reopens it; step 2; SENT ✓.
- *   Part 2: the Signed DO entries show Dropped off from the save, stop open or done; nothing drops them without a tap (a tap right
- *   as the page comes back is ignored); a drop-off with no known place is stored and shown as "place not recorded".
+ *   Part 2: the Signed DO lines ("Signed DO: <customer> · <time>", item 52) show Handed in (their only button) from the save, stop
+ *   open or done; nothing hands them in without a tap (a tap right as the page comes back is ignored); Handed in -> the line leaves.
  *   Part 4: Delete this proof (D): confirm, void, photos gone, its Signed DO entry gone, out of the Settings count, the done
  *   record untouched. Part 7: End day = the summary in one tap with the recap at its top.
  * World B (29 Nov 2026 14:38 MYT; lunch from 12:00, 60 min): Part 6 a plan at 14:38 assumes no lunch hour (Start lunch break stays);
@@ -210,8 +210,9 @@ async function main() {
     const planStop = (id) => 'WaypointDebug.S.plan.result.plans[0].stops.find((s) => s.placeId === ' + JSON.stringify(id) + ')';
     const proofOf = (key) => ev('Proof.listProofs().then((a) => a.filter((p) => p.stopKey === ' + JSON.stringify(key) + ' && p.state !== "draft").map((p) => ({ id: p.id, state: p.state, sendStep: p.sendStep || 0, sentAt: p.sentAt, laterAt: p.laterAt || null, photoIds: p.photoIds })).pop() || null)');
     const sheet = () => ev('(() => { const s = document.getElementById("sendSheet"); if (!s) return null; const g = document.getElementById("sendSheetGo"), r = g.getBoundingClientRect(), cs = getComputedStyle(g); return { step: s.dataset.step, title: s.querySelector("h3").textContent, go: g.textContent, h: Math.round(r.height), w: Math.round(r.width), bg: cs.backgroundColor, later: (document.getElementById("sendSheetLater") || {}).textContent || null, view: !!document.getElementById("sendSheetView"), n: document.querySelectorAll("#sendSheet").length }; })()');
-    const signed = (pid) => ev('(() => { const x = WaypointDebug.S.loose.find((y) => y.id === "signeddo_" + ' + JSON.stringify(pid) + '); return x ? { status: x.status, item: x.item, droppedPlace: x.droppedPlace || null } : null; })()');
-    const rowOf = (name) => '[...document.querySelectorAll("#onBoardList .ob-row")].find((r) => r.querySelector(".ob-name").textContent === ' + JSON.stringify(name) + ')';
+    const signed = (pid) => ev('(() => { const x = WaypointDebug.S.loose.find((y) => y.id === "signeddo_" + ' + JSON.stringify(pid) + '); return x ? { status: x.status, item: x.item, droppedPlace: x.droppedPlace || null, handedAt: x.handedAt || null } : null; })()');
+    // a With you row by its text: exactly that, or "<that> · <time>" (a Signed DO line, item 52)
+    const rowOf = (name) => '[...document.querySelectorAll("#onBoardList .ob-row")].find((r) => { const t = r.querySelector(".ob-name").textContent; return t === ' + JSON.stringify(name) + ' || t.startsWith(' + JSON.stringify(name + ' · ') + '); })';
     const openBar = async () => { if (!(await ev('!!document.getElementById("onBoardList")'))) await click('#onBoardToggle'); };
     const reach = async (nm) => { check(await tapPrimary(nm) === 'REACHED', nm + ': REACHED first'); await advance(60000); };
     const takeProof = async (nm) => {
@@ -251,11 +252,11 @@ async function main() {
     await ev('document.querySelector(".backdrop").click(), true');
     check(!!(await sheet()), 'a tap outside the sheet does not close it (only Later / the share)');
 
-    console.log('Part 2: the Signed DO entry, with Dropped off, from the save (the stop open)');
+    console.log('Part 2: the Signed DO line, with Handed in, from the save (the stop open)');
     await openBar();
-    const wy1 = await ev('(() => { const r = ' + rowOf('Signed DO - Carrier International') + '; return r ? { drop: !!r.querySelector("button[data-act=drop]"), dropText: (r.querySelector("button[data-act=drop]") || {}).textContent } : null; })()');
-    check(wy1 && wy1.drop && wy1.dropText === 'Dropped off', 'Signed DO - Carrier International is under With you with Dropped off, the stop still open', wy1);
-    check((await signed(pC.id)).status === 'with-me', 'nothing dropped it (no tap)');
+    const wy1 = await ev('(() => { const r = ' + rowOf('Signed DO: Carrier International') + '; return r ? { text: r.querySelector(".ob-name").textContent, btns: [...r.querySelectorAll("button")].map((b) => b.textContent), handin: !!r.querySelector("button[data-act=handin]"), drop: !!r.querySelector("button[data-act=drop]") } : null; })()');
+    check(wy1 && /^Signed DO: Carrier International · \d{1,2}:\d\d [ap]m$/.test(wy1.text) && wy1.handin && !wy1.drop && wy1.btns.join('|') === 'Handed in', '"Signed DO: Carrier International · <time>" is under With you, its only button Handed in, the stop still open', wy1);
+    check((await signed(pC.id)).status === 'with-me', 'nothing handed it in (no tap)');
 
     console.log('Part 1c: Later; the Reached-line link reads SEND THE REST and reopens step 2 (never step 1)');
     await click('#sendSheetLater');
@@ -291,8 +292,8 @@ async function main() {
     await waitFor(planStop('pC') + '.status === "done"', 'DONE at C');
     check(!(await ev('!!document.getElementById("proofSheet")')), 'DONE asks for no proof again');
     await openBar();
-    const wy2 = await ev('(() => { const r = ' + rowOf('Signed DO - Carrier International') + '; return r ? !!r.querySelector("button[data-act=drop]") : false; })()');
-    check(wy2 && (await signed(pC.id)).status === 'with-me', 'Part 2: after DONE the entry is still with you, Dropped off on it; nothing dropped it', await signed(pC.id));
+    const wy2 = await ev('(() => { const r = ' + rowOf('Signed DO: Carrier International') + '; return r ? !!r.querySelector("button[data-act=handin]") : false; })()');
+    check(wy2 && (await signed(pC.id)).status === 'with-me', 'Part 2: after DONE the line is still with you, Handed in on it; nothing handed it in', await signed(pC.id));
 
     console.log('Part 1 path B: "Save & done", then SEND TO GROUP at D (step 1 settles while the page is hidden)');
     await reach('Delta Works');
@@ -332,19 +333,20 @@ async function main() {
     await waitFor('Proof.listProofs().then((a) => a.some((p) => p.stopKey === "pD" && p.sentAt))', 'sentAt at D after step 2');
     await waitFor('(' + sendD + ' || { dataset: {} }).dataset.send === "sent" && !document.getElementById("sendSheet")', 'data-send "sent" at D');
 
-    console.log('Part 2: a tap as the page comes back is ignored; a real tap drops it, "place not recorded"');
+    console.log('Part 2: a tap as the page comes back is ignored; a real tap hands it in, the line leaves');
     await openBar();
-    await ev('window.__setVis(false); window.__setVis(true); (' + rowOf('Signed DO - Carrier International') + ').querySelector("button[data-act=drop]").click(); true');
+    await ev('window.__setVis(false); window.__setVis(true); (' + rowOf('Signed DO: Carrier International') + ').querySelector("button[data-act=handin]").click(); true');
     await sleep(200);
-    check((await signed(pC.id)).status === 'with-me', 'a Dropped off tap in the moment the page comes back drops nothing');
+    check((await signed(pC.id)).status === 'with-me', 'a Handed in tap in the moment the page comes back hands in nothing');
     await sleep(1000);
     await openBar();
-    await ev('(' + rowOf('Signed DO - Carrier International') + ').querySelector("button[data-act=drop]").click()');
-    await waitFor('WaypointDebug.S.loose.some((x) => x.id === "signeddo_' + pC.id + '" && x.status === "dropped")', 'the drop-off from the tap');
+    await ev('(' + rowOf('Signed DO: Carrier International') + ').querySelector("button[data-act=handin]").click()');
+    await waitFor('WaypointDebug.S.loose.some((x) => x.id === "signeddo_' + pC.id + '" && x.status === "handed")', 'Handed in from the tap');
     await sleep(500);
     const sC = await signed(pC.id);
-    const dEv = await ev('(() => { const d = WaypointDebug.S.days["2026-11-29"]; return d.events.filter((e) => e.type === "dropoff").map((e) => e.place); })()');
-    check(sC.droppedPlace === 'place not recorded' && dEv.length === 1 && dEv[0] === 'place not recorded', 'no saved place near: stored as "place not recorded" (the loose entry and the day event)', { sC, dEv });
+    const hTo = await ev('(() => { const t = document.getElementById("toast"); return t && !t.hidden ? t.textContent : null; })()');
+    const dEv = await ev('(() => { const d = WaypointDebug.S.days["2026-11-29"]; return d.events.filter((e) => e.type === "dropoff").length; })()');
+    check(sC.status === 'handed' && sC.handedAt && !(await ev('!!(' + rowOf('Signed DO: Carrier International') + ')')) && /^Handed in/.test(hTo || '') && dEv === 0, 'Handed in: stored, the line leaves With you, the "Handed in · Undo" toast, no drop-off', { sC, hTo, dEv });
 
     console.log('Part 4: Delete this proof (D, from SENT ✓)');
     const u0 = await ev('Proof.usage()');
@@ -366,7 +368,7 @@ async function main() {
     await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'End day: the summary');
     const sm = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumLines"), kids = [...s.querySelector("div").children]; return { dayRecap: !!document.getElementById("dayRecap"), idx: kids.indexOf(r), txt: (document.getElementById("sumText") || {}).textContent || "", drop: [...document.querySelectorAll(".sum-dropped")].map((x) => x.textContent), all: s.textContent }; })()');
     check(!sm.dayRecap && sm.idx === 1 && /\nDelivered\n• Panel → Carrier International\n• Fuse → Delta Works(\n|$)/.test(sm.txt), 'no extra sheet: the summary lines (done today) are at the top of the summary (block F)', sm);
-    check(sm.drop.length === 1 && /^Dropped off: Signed DO - Carrier International \d{1,2}:\d\d [ap]m \(place not recorded\)$/.test(sm.drop[0]) && sm.all.indexOf('()') < 0, 'the drop-off reads "(place not recorded)", never empty brackets', sm.drop);
+    check(sm.drop.length === 0 && !/Signed DO: Carrier International/.test(sm.txt) && !/Signed DO - Carrier International/.test(sm.all) && sm.all.indexOf('()') < 0, 'the Signed DO handed in leaves the summary: no Dropped off line, not under Still with me, never empty brackets', { drop: sm.drop, txt: sm.txt });
     await click('#closeDay');
     await waitFor('document.getElementById("reopenDay")', 'Close day from that same summary');
     check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'no page exceptions (world A)', page.logs);

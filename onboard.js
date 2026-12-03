@@ -103,8 +103,8 @@
     if ((list || []).some((x) => x.id === id)) return list || [];
     return (list || []).concat([{ id, item: 'Signed DO - ' + String(info.customer || '').trim(), notes: '', collectedFrom: String(info.place || info.customer || '').trim(), collectedAt: isoOf(info.at != null ? info.at : Date.now()), signedDo: true, proofId: info.proofId, status: 'with-me' }]);
   }
-  // the proof was voided (Undo of its DONE): its signed DO entry goes, unless he already dropped it off
-  const removeSignedDo = (list, proofId) => (list || []).filter((x) => !(x.id === signedDoId(proofId) && x.status !== 'dropped'));
+  // the proof was voided (Undo of its DONE): its signed DO entry goes, unless he already handed it in (or dropped it off, older data)
+  const removeSignedDo = (list, proofId) => (list || []).filter((x) => !(x.id === signedDoId(proofId) && x.status !== 'dropped' && x.status !== 'handed'));
   // A collection proof saved holding at least one invoice photo: ONE loose line for the supplier's invoice / DO (id invoice_<proofId>,
   // never added twice), built like a Signed DO line. Its only action is Handed in; End day, a PLAN or time never clear it.
   // info: {proofId, supplier, at (ms)}
@@ -120,6 +120,9 @@
   const removeInvoice = (list, proofId) => (list || []).filter((x) => !(x.id === invoiceId(proofId) && x.status !== 'handed'));
   // the With you text of an invoice line: "Invoice: <supplier> · <collected time>"
   const invoiceText = (x) => 'Invoice: ' + String((x && (x.collectedFrom || String(x.item || '').replace(/^Invoice:\s*/, ''))) || '').trim() + (x && x.collectedAt ? ' · ' + Clock.hm(toMs(x.collectedAt)) : '');
+  // the With you text of a Signed DO line (item 52, built like invoiceText): "Signed DO: <customer> · <collected time>"; its only
+  // action is Handed in, like an invoice line
+  const signedDoText = (x) => 'Signed DO: ' + String((x && (String(x.item || '').replace(/^Signed DO\s*-\s*/, '').trim() || x.collectedFrom)) || '').trim() + (x && x.collectedAt ? ' · ' + Clock.hm(toMs(x.collectedAt)) : '');
   const mapItem = (list, id, fn) => (list || []).map((x) => (x.id === id ? fn(Object.assign({}, x)) : x));
 
   function dropOff(list, id, atMs, placeName) {
@@ -377,20 +380,111 @@
   // The jobs PLAN solves on a running day: whatever a SKIPPED stop holds (its pickups, delivery or errand, by job and place) is left
   // out, so PLAN never re-solves a skipped stop or adds its job again; only "Undo skip" brings it back. Returns copies; the stored
   // jobs are not touched. A job with nothing left to visit after that is dropped. No plan (or nothing skipped): the jobs as given.
+  // Item 53: a job whose skipped pickups leave it with nothing collected and nothing else open today (skippedPk, no done pickup, no
+  // openPk) is left out whole: its delivery leaves the solve too. Otherwise as before (the skipped pickups count as done in the copy,
+  // the delivery stays: he may deliver what he has). A delivery line a skip took off a stop (that stop's skipHeld) is held too.
   function jobsForPlan(jobs, plan) {
-    const skipped = ((plan && plan.stops) || []).filter((s) => s && s.status === 'skipped' && !s.fuel);
-    if (!skipped.length) return jobs;
+    const stops = ((plan && plan.stops) || []).filter(Boolean);
+    const skipped = stops.filter((s) => s.status === 'skipped' && !s.fuel);
+    const skipHeld = [];
+    stops.forEach((s) => (Array.isArray(s.skipHeld) ? s.skipHeld : []).forEach((x) => { if (x && x.action) skipHeld.push({ placeId: s.placeId, action: x.action }); }));
+    if (!skipped.length && !skipHeld.length) return jobs;
     const base = (id) => (typeof id === 'string' && id.length > 2 && id.slice(-2) === '#2' ? id.slice(0, -2) : id); // a second visit '<place>#2' (solver.js)
-    const held = (j, kind, pid) => skipped.some((s) => base(s.placeId) === pid && (s.actions || []).some((a) => a.jobId === j.id && a.kind === kind));
+    const held = (j, kind, pid) => skipped.some((s) => base(s.placeId) === pid && (s.actions || []).some((a) => a.jobId === j.id && a.kind === kind)) ||
+      (kind === 'deliver' && skipHeld.some((x) => base(x.placeId) === pid && x.action.jobId === j.id && x.action.kind === 'deliver'));
     const out = [];
     (jobs || []).forEach((j) => {
       if (j.errandPlaceId) { if (!held(j, 'errand', j.errandPlaceId)) out.push(j); return; }
+      const pk0 = j.pickups || [];
+      const skippedPk = pk0.filter((p) => !p.done && held(j, 'pickup', p.placeId));
+      const openPk = pk0.filter((p) => !p.done && !held(j, 'pickup', p.placeId));
+      if (skippedPk.length && !pk0.some((p) => p.done) && !openPk.length) return; // item 53: nothing to deliver today
       const c = JSON.parse(JSON.stringify(j));
       c.pickups = (c.pickups || []).map((p) => (!p.done && held(j, 'pickup', p.placeId) ? Object.assign({}, p, { done: true }) : p));
       if (c.deliveryPlaceId && held(j, 'deliver', c.deliveryPlaceId)) c.deliveryPlaceId = null;
       if (c.pickups.some((p) => !p.done) || c.deliveryPlaceId) out.push(c);
     });
     return out;
+  }
+  // Item 53: "Skip for today" on a collection stop X (stops = today's plan stops, X already status 'skipped'; changed IN PLACE, on
+  // the same tap). A job J with a pickup at X loses its delivery today ONLY when, after the skip, no pickup of J is collected and
+  // no other pickup of J is still open (not done, not skipped) on the plan. Each pending stop C delivering such jobs: if every
+  // action on C belongs to them, C is skipped too (skipBy = X's placeId); otherwise those delivery lines move to
+  // C.skipHeld = [{action, by: X's placeId}]. -> [placeId of every stop changed]
+  const baseKey = (id) => (typeof id === 'string' && id.length > 2 && id.slice(-2) === '#2' ? id.slice(0, -2) : id);
+  function skipCascade(stops, placeId, jobs) {
+    const all = (stops || []).filter(Boolean);
+    const x = all.find((s) => s.placeId === placeId && s.status === 'skipped');
+    if (!x || x.fuel) return [];
+    const holds = (s, j, p) => !s.fuel && baseKey(s.placeId) === p.placeId && (s.actions || []).some((a) => a.jobId === j.id && a.kind === 'pickup');
+    const gone = new Set();
+    (x.actions || []).forEach((a) => {
+      if (a.kind !== 'pickup' || gone.has(a.jobId)) return;
+      const j = findJob(jobs, a.jobId);
+      if (!j || j.errandPlaceId || !j.deliveryPlaceId || (j.status && j.status !== 'pending')) return;
+      const pk = j.pickups || [];
+      if (pk.some((p) => p.done)) return; // something collected: the delivery stays
+      if (pk.some((p) => !p.done && all.some((s) => !s.status && holds(s, j, p)))) return; // another pickup still open today
+      if (!pk.some((p) => !p.done && all.some((s) => s.status === 'skipped' && holds(s, j, p)))) return;
+      gone.add(j.id);
+    });
+    const changed = [];
+    if (!gone.size) return changed;
+    all.forEach((s) => {
+      if (s.status || s.fuel) return;
+      const mine = (s.actions || []).filter((a) => a.kind === 'deliver' && gone.has(a.jobId));
+      if (!mine.length) return;
+      if ((s.actions || []).every((a) => gone.has(a.jobId))) { s.status = 'skipped'; s.skipBy = placeId; }
+      else { s.actions = s.actions.filter((a) => mine.indexOf(a) < 0); s.skipHeld = (s.skipHeld || []).concat(mine.map((a) => ({ action: a, by: placeId }))); }
+      changed.push(s.placeId);
+    });
+    return changed;
+  }
+  // Undo skip on X reverts exactly what its skip did (IN PLACE): stops skipped by it open again; delivery lines it held go back
+  // on their (pending) stop. -> [placeId of every stop changed]
+  function undoSkipCascade(stops, placeId) {
+    const changed = [];
+    (stops || []).forEach((s) => {
+      if (!s) return;
+      if (s.skipBy === placeId) { if (s.status === 'skipped') { delete s.status; changed.push(s.placeId); } delete s.skipBy; }
+      if (!Array.isArray(s.skipHeld)) return;
+      const back = s.skipHeld.filter((x) => x && x.by === placeId);
+      if (!back.length) return;
+      if (!s.status) { s.actions = (s.actions || []).concat(back.map((x) => x.action)); changed.push(s.placeId); }
+      s.skipHeld = s.skipHeld.filter((x) => !(x && x.by === placeId));
+      if (!s.skipHeld.length) delete s.skipHeld;
+    });
+    return changed;
+  }
+  // Item 53, DONE delivering what he has (doneSplit's partial): job J splits in two on that tap. J keeps the collected pickups (it
+  // becomes done in the DONE); a new job (a copy of J: delivery place, urgent, rank, windows, notes, After, createdAt) holds ONLY
+  // the pickups not collected, status 'pending', id J.id + '_rest' (+ a counter if taken), splitFrom J.id: it is what rolls to
+  // tomorrow. idx = the indices of J's pickups that move. -> {jobs, job, rest, prev: J before the split} | null
+  function splitRest(jobs, jobId, idx) {
+    const list = jobs || [];
+    const j = findJob(list, jobId);
+    if (!j || !Array.isArray(idx) || !idx.length) return null;
+    const ids = new Set(list.map((x) => x.id));
+    let id = j.id + '_rest', n = 2;
+    while (ids.has(id)) id = j.id + '_rest' + n++;
+    const prev = JSON.parse(JSON.stringify(j));
+    const rest = JSON.parse(JSON.stringify(j));
+    rest.id = id;
+    rest.pickups = rest.pickups.filter((p, k) => idx.indexOf(k) >= 0);
+    rest.status = 'pending';
+    rest.splitFrom = j.id;
+    ['doneAt', 'proofId', 'firstStop', 'visit2'].forEach((k) => { delete rest[k]; });
+    const job = Object.assign({}, j, { pickups: (j.pickups || []).filter((p, k) => idx.indexOf(k) < 0) });
+    const out = [];
+    list.forEach((x) => { if (x === j) out.push(job, rest); else out.push(x); });
+    return { jobs: out, job, rest, prev };
+  }
+  // Undo of that DONE: the rest job goes, its pickups return to J (J's pickups as before the tap), J is pending again.
+  // rec = {jobId, restId, pickups} -> jobs
+  function mergeRest(jobs, rec) {
+    if (!rec) return jobs || [];
+    return (jobs || []).filter((x) => x.id !== rec.restId).map((x) => (x.id === rec.jobId
+      ? Object.assign({}, x, { pickups: JSON.parse(JSON.stringify(rec.pickups || [])), status: 'pending', doneAt: null }) : x));
   }
   // The skip notice (Route #skipPrompt): OK acknowledges every stop skipped at that moment, by the stop's key (placeId: the identity
   // PLAN keeps a skipped stop by); the notice shows only while some skipped non-fuel stop is not acknowledged. Undo skip takes the
@@ -457,22 +551,34 @@
   // other action (pickups, errands, in-hand deliveries, deliveries already collected, just-collect jobs) completes as before.
   // stop = {placeId, actions}; jobs = [job]; nameOf(placeId) for the notice. -> {apply: [action], held: [action],
   // notice: '<item> (<pickup place>) — not collected yet, left open. Tap PLAN to schedule it.' | null}
-  function doneSplit(stop, jobs, nameOf) {
+  // Item 53 (skippedIds = the placeIds of the stops skipped on today's plan; optional): a delivery whose every not-collected pickup
+  // is skipped today, with at least one pickup collected (or collected at this same stop), is delivered with what he has: it is
+  // in apply as a copy naming only the collected items, and in partial = [{jobId, item0 (the line's own item), idx (J's pickups not
+  // collected)}] (the DONE splits J: splitRest).
+  function doneSplit(stop, jobs, nameOf, skippedIds) {
     const acts = (stop && stop.actions) || [];
     const base = (id) => (typeof id === 'string' && id.length > 2 && id.slice(-2) === '#2' ? id.slice(0, -2) : id);
     const here = base(stop && stop.placeId);
     const nm = nameOf || ((id) => id);
-    const apply = [], held = [], lines = [];
+    const skippedSet = new Set((skippedIds || []).map(base));
+    const apply = [], held = [], partial = [], lines = [];
     acts.forEach((a) => {
       const j = a.kind === 'deliver' ? findJob(jobs, a.jobId) : null;
       const collectsHere = (p) => p.placeId === here && acts.some((x) => x.kind === 'pickup' && x.jobId === a.jobId);
       const missing = j ? (j.pickups || []).filter((p) => !p.done && !collectsHere(p)) : [];
       if (!missing.length) { apply.push(a); return; }
+      const got = (j.pickups || []).filter((p) => p.done || collectsHere(p));
+      if (got.length && missing.every((p) => skippedSet.has(p.placeId))) { // item 53: deliver what he has
+        const item = uniq(got.map((p) => (p.item || '').trim()).filter(Boolean)).join(', ');
+        apply.push(Object.assign({}, a, { item: item || a.item }));
+        partial.push({ jobId: a.jobId, item0: a.item, idx: (j.pickups || []).map((p, k) => (missing.indexOf(p) >= 0 ? k : -1)).filter((k) => k >= 0) });
+        return;
+      }
       held.push(a);
       const item = (a.item || '').trim() || uniq((j.pickups || []).map((p) => (p.item || '').trim()).filter(Boolean)).join(', ') || 'Item';
       lines.push(item + ' (' + uniq(missing.map((p) => nm(p.placeId))).join(' + ') + ') — not collected yet, left open.');
     });
-    return { apply, held, notice: lines.length ? lines.join(' ') + ' Tap PLAN to schedule it.' : null };
+    return { apply, held, partial, notice: lines.length ? lines.join(' ') + ' Tap PLAN to schedule it.' : null };
   }
   // A job deleted on the Plan tab: while the day is running and the job was in today's plan (a line on a stop of the current plan,
   // or in the day log's plan snapshot) and not finished, the day log records it exactly like Route -> Cancel job (a cancel event:
@@ -512,9 +618,9 @@
 
   return {
     STATUS, DROP_RADIUS_M, NO_PLACE, isCollectOnly, looseFromJob, addForJob, removeForJob, looseForCancel, addForCancel, dropOff, undoDrop, setDropPlace, convert, looseHeldAt,
-    signedDoId, addSignedDo, removeSignedDo, invoiceId, addInvoice, removeInvoice, invoiceText, handIn, undoHandIn,
+    signedDoId, addSignedDo, removeSignedDo, signedDoText, invoiceId, addInvoice, removeInvoice, invoiceText, handIn, undoHandIn,
     onBoard, barLabel, whenLabel, GROUPS, groupOf, groupBoard, takeBackId, takeBackCandidates, takeBack, undoTakeBack, removeTakeBacks, takenBackLine, distanceM, nearestPlace, summaryExtra, backfillKeys, backfill, runBackfillOnce, exportLoose, importLoose,
     skipNoticeDue, ackSkips, unackSkip,
-    isDayRunning, jobsForPlan, closedRouteCard, cancelFromPlan, jobsOnCard, cancelInfo, cancelJobs, undoCancel, doneSplit, cancelOnDelete,
+    isDayRunning, jobsForPlan, skipCascade, undoSkipCascade, splitRest, mergeRest, closedRouteCard, cancelFromPlan, jobsOnCard, cancelInfo, cancelJobs, undoCancel, doneSplit, cancelOnDelete,
   };
 });

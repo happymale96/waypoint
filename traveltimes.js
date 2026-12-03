@@ -694,8 +694,9 @@
     const c = checked && checked.get(key);
     return c && c.at != null && Math.abs(c.at - atMs) <= RUNNER_UP_AT_MS ? c : null;
   }
-  // The notice after a switch: 'Faster order found — 15 min sooner today' (when = 'today' | 'tomorrow')
-  const fasterText = (saveSec, when) => 'Faster order found — ' + Math.max(1, Math.round(saveSec / 60)) + ' min sooner ' + when;
+  // The notice after a switch, on two lines (item 51; .toast keeps the newline): 'Faster order found\n15 min sooner today'
+  // (when = 'today' | 'tomorrow')
+  const fasterText = (saveSec, when) => 'Faster order found\n' + Math.max(1, Math.round(saveSec / 60)) + ' min sooner ' + when;
 
   return {
     BUCKETS, LABEL, MAX_SAMPLES, SNAP_M, CONCURRENCY, CHECK_RATIO, SWITCH_MIN_SEC, FULL_REFRESH_MAX, LIVE_TABLE_MAX, ORIGIN, END,

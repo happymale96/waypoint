@@ -8,10 +8,10 @@
  * The learned memory is set after each load so the PLAN's table differs from today's answers:
  *   Office -> S1 -> S2 -> S3 -> S4 -> S5 -> S6 -> Home. #1 = S1..S6 (learned 130 min of driving, today 140); #2 swaps S3 / S4
  *   (learned 133, today 125: its three own legs 18 / 18 / 19 min); every other pair 200 min. 10 min dwell each.
- * World 1: PLAN -> the runner-up wins: toast "Faster order found — 15 min sooner today", the Route cards (by data-i) in #2's order;
+ * World 1: PLAN -> the runner-up wins: toast "Faster order found / 15 min sooner today", the Route cards (by data-i) in #2's order;
  *   the toast and the "Travel times: …" banner still shown at 2,999 ms, hidden at 3,000 ms.
  * World 2: the same PLAN, #2's own legs 60 min today -> no toast, #1's order.
- * World 3: PLAN, End day, PLAN -> Plan for tomorrow with #2 faster: "Faster order found — 15 min sooner tomorrow".
+ * World 3: PLAN, End day, PLAN -> Plan for tomorrow with #2 faster: "Faster order found / 15 min sooner tomorrow".
  * World 4: PLAN; +6 min, PLAN again: the banner number = the requests the mock saw for that PLAN, and every leg it fetched had no
  *   answer fetched 10 min ago or less at a departure within 10 min; +11 min, PLAN: those legs are fetched again.
  * World 5: 3 stops (a live table): the log shows the check legs at their planned departures (not all "now"), the first leg once.
@@ -244,7 +244,7 @@ async function main() {
     const lr1 = await ev('WaypointDebug.lastRouted');
     check(lr1 && lr1.runnerUp && lr1.runnerUp.switched && lr1.runnerUp.saveSec === 900 && lr1.solves === 1, 'the runner-up won: saveSec 900 (#1 ends 10:00 + 140 + 60 = 1:20 pm, #2 10:00 + 125 + 60 = 1:05 pm), no re-solve', lr1);
     const N1 = Math.max(1, Math.round(lr1.runnerUp.saveSec / 60));
-    check(N1 === 15 && await toastShown() === 'Faster order found — ' + N1 + ' min sooner today', 'the toast reads exactly "Faster order found — 15 min sooner today"', await toastShown());
+    check(N1 === 15 && await toastShown() === 'Faster order found\n' + N1 + ' min sooner today', 'the toast reads exactly "Faster order found / 15 min sooner today"', await toastShown());
     check(await order() === ORDER2, 'the plan is #2: ' + ORDER2, await order());
     const cards1 = await cardsByIndex();
     check(cards1.length === 6 && cards1.every(Boolean), 'the Route cards by data-i follow #2\'s order (Delta Supply at index 2, Charlie Press at 3)', cards1);
@@ -255,7 +255,7 @@ async function main() {
     console.log('  the toast and the banner close themselves at 3,000 ms (fake timer on the pinned clock)');
     check(/^Travel times: TomTom Routing — 10 requests \(route checked\)\.$/.test(await bannerShown() || ''), 't=0: the banner "Travel times: TomTom Routing — 10 requests (route checked)."', await bannerShown());
     await advance(2999);
-    check(await toastShown() === 'Faster order found — 15 min sooner today', 'the toast is still shown at 2,999 ms');
+    check(await toastShown() === 'Faster order found\n15 min sooner today', 'the toast is still shown at 2,999 ms');
     check(/^Travel times: TomTom Routing — 10 requests/.test(await bannerShown() || ''), 'the banner is still shown at 2,999 ms');
     await advance(1);
     check(await toastShown() === null, 'the toast is hidden at 3,000 ms', await toastShown());
@@ -285,7 +285,7 @@ async function main() {
     check(await ev('!!WaypointDebug.S.preview && !!document.getElementById("previewLine")'), 'PLAN after End day: Plan for tomorrow');
     const lr3 = await ev('WaypointDebug.lastRouted');
     check(lr3.runnerUp.switched && lr3.runnerUp.saveSec === 900, 'tomorrow\'s runner-up won by 900 s', lr3.runnerUp);
-    check(await toastShown() === 'Faster order found — 15 min sooner tomorrow', 'the toast reads exactly "Faster order found — 15 min sooner tomorrow"', await toastShown());
+    check(await toastShown() === 'Faster order found\n15 min sooner tomorrow', 'the toast reads exactly "Faster order found / 15 min sooner tomorrow"', await toastShown());
     check(await ev('WaypointDebug.S.preview.plan.stops.map((s) => s.placeId).join()') === ORDER2, 'the preview is in #2\'s order', await ev('WaypointDebug.S.preview.plan.stops.map((s) => s.placeId).join()'));
     const rt3 = (await log()).filter((e) => e.dep !== 'now' && e.dep.startsWith('2026-12-04'));
     check(rt3.length === 10, 'the preview\'s check (7) and runner-up (3) legs depart tomorrow (none reused from today\'s answers)', rt3.length);

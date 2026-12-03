@@ -92,6 +92,26 @@
       inHandItem: j.inHandItem || '', urgent: !!j.urgent, arriveBefore: j.arriveBefore || null, notes: j.notes || '',
     };
   }
+  // Item 53: a DONE delivering what he has split job J (OnBoard.splitRest): the day's snapshot follows, so J lists only its collected
+  // items (Delivered) and the rest job its own pickups (Not done, carried as any). -> J's snapshot before (for unsplitSnap)
+  function splitSnap(day, jobId, rest) {
+    if (!day || !rest) return null;
+    const prev = day.jobsSnap[jobId] ? JSON.parse(JSON.stringify(day.jobsSnap[jobId])) : null;
+    if (prev) {
+      const left = (rest.pickups || []).map((q) => ({ placeId: q.placeId, item: q.item || '' }));
+      const sn = JSON.parse(JSON.stringify(prev));
+      sn.pickups = sn.pickups.filter((p) => { const k = left.findIndex((q) => q.placeId === p.placeId && q.item === (p.item || '')); if (k < 0) return true; left.splice(k, 1); return false; });
+      day.jobsSnap[jobId] = sn;
+    }
+    day.jobsSnap[rest.id] = snapJob(rest);
+    return prev;
+  }
+  // Undo of that DONE: J's snapshot as before, the rest job's gone
+  function unsplitSnap(day, jobId, restId, prev) {
+    if (!day) return;
+    if (prev) day.jobsSnap[jobId] = prev;
+    delete day.jobsSnap[restId];
+  }
   function snapPlace(day, places, id) {
     const p = places && places[id];
     if (p) day.places[id] = { name: p.name, lat: p.lat, lng: p.lng };
@@ -995,7 +1015,7 @@
     SCHEMA, KEEP_DAYS, REASONS, CSV_HEADER, CANCELLED, repair25Nov, repair27Nov, runNov27RepairOnce,
     NAV_RULE_FROM, NAV_SAME_M, navRuleOn, navReplaces, navCandidate, navStart, departState, firstReachOrDone, skipsOf, distM,
     dateKey, fmtDate, fmtTime, fmtDur, fmtKm, addDaysKey, dayStartMs, ageDays,
-    newDay, appendEvent, recordPlan, recordReplan, recordDone, recordFuel, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
+    newDay, appendEvent, recordPlan, recordReplan, recordDone, splitSnap, unsplitSnap, recordFuel, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
     ptKey, legKey, seqKey, legFromMatrices, captureLeg, holdLeg, legsFrom, missingLegs, routedPairs, plannedFromMatrices,
     summarise, closeDay, reopenDay, refreshTotals, recordFor, activityKey, hasActivity, isEmptyRecord, openDayKey, endDay, lastEventIso, closePastDay, isPastOpen, C29, cleanup29Plan,
     REPAIR_VERSION, repairHistory, runRepairOnce, exportPayload, importPayload, pruneDates, weekRange, weekTotals, historyKeys, toCSV, csvCell, toWhatsApp,
