@@ -847,12 +847,23 @@ async function phase2() {
     const lines = rawSince(m).filter((l) => /CapgoUpdater|CapacitorUpdater/.test(l)).map((l) => l.replace(/^\S+\s+\d+\s+\d+\s+/, ''));
     fs.writeFileSync(path.join(OUT, 'u1-updater-lines.txt'), lines.join('\n'));
     const dl = lines.filter((l) => /download(ed|ing)? (file|from)|Downloading|fetch/i.test(l));
-    notes.u1 = { tries, lines: lines.length };
+    // per-file lines ("using builtin asset", "already cached") are debug level in the updater and do not reach logcat
+    const ts = (re) => { const l = lines.find((x) => re.test(x)); return l ? parseFloat(l) : null; };
+    const tA = ts(/CapgoUpdater: .*Downloading https/), tB = ts(/CapgoUpdater: .*Download succeeded/);
+    const prog = lines.filter((l) => /Notifying listeners for event download$/.test(l)).length;
+    notes.u1 = { tries, lines: lines.length, downloadSecs: tA && tB ? +(tB - tA).toFixed(2) : null, progressEvents: prog };
+    say('U1 download: ' + J(notes.u1));
     verdict('U1', yn(day === false && r === 'downloaded' && pend && pend.version === live && live === SW_STAMP), 'day running ' + day + '; check("00000000") -> ' + r + ' after ' + tries + ' tr' + (tries === 1 ? 'y' : 'ies') + '; pending ' + J(pend) + '; live list version ' + live +
-      '; updater lines ' + lines.length + ' (download-looking ' + dl.length + ', see u1-updater-lines.txt): ' + short(lines.slice(0, 6).join(' // '), 500));
+      '; download of the 51-file list ' + (notes.u1.downloadSecs != null ? 'took ' + notes.u1.downloadSecs + ' s' : 'not timed') + ', ' + notes.u1.progressEvents + ' progress events; files fetched: not logged (the updater logs per-file lines at debug level only)' +
+      '; updater lines ' + lines.length + ' (download-looking ' + dl.length + ', see u1-updater-lines.txt): ' + short(dl.join(' // '), 300));
   });
 
   await check('U2', async () => {
+    // the web view commits localStorage to disk lazily: a force-stop one second after U1 lost the "pending" flag (run 1).
+    // A phone is not killed a second after the check, so the app goes to the background and the driver waits first.
+    home();
+    await sleep(15000);
+    notes.u2pendingBeforeStop = await ev(flagsX + '.pending || null').catch((e) => 'error ' + e.message);
     sh('am force-stop ' + PKG);
     await sleep(1500);
     front();
