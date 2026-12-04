@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Waypoint</string>
+    <string name="title_activity_main">Waypoint</string>
+    <string name="package_name">my.com.ltech.waypoint</string>
+    <string name="custom_url_scheme">my.com.ltech.waypoint</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">Day in progress</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_stat_waypoint</string>
+</resources>

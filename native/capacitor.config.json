@@ -1,0 +1,20 @@
+{
+  "appId": "my.com.ltech.waypoint",
+  "appName": "Waypoint",
+  "webDir": "www",
+  "android": {
+    "useLegacyBridge": true
+  },
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": false,
+      "updateUrl": "",
+      "statsUrl": "",
+      "channelUrl": ""
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_waypoint",
+      "iconColor": "#00243C"
+    }
+  }
+}

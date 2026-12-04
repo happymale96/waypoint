@@ -1,0 +1,261 @@
+{
+ "version": "49ed61a0",
+ "at": "2026-12-04T18:57:29.477Z",
+ "files": [
+  {
+   "file_name": "app.js",
+   "file_hash": "478c9b4e23d87aa3462fa0e4645904fe87a68184b9fa0cfa912942384932cb71",
+   "download_url": "https://happymale96.github.io/waypoint/app.js"
+  },
+  {
+   "file_name": "apple-touch-icon-180.png",
+   "file_hash": "32d384cb9b5620a02c2b801ec94797679e345f42ee0eedb109b16004a5f65e05",
+   "download_url": "https://happymale96.github.io/waypoint/apple-touch-icon-180.png"
+  },
+  {
+   "file_name": "budget.js",
+   "file_hash": "d699fadac55ba0617d968a23a652e643b769ee4448f53b87c6e98cb46ffc474d",
+   "download_url": "https://happymale96.github.io/waypoint/budget.js"
+  },
+  {
+   "file_name": "camera.js",
+   "file_hash": "56c23069b26bd86efca4c5c6ae76326b4335203840c6a43aaaefc49ed1e83286",
+   "download_url": "https://happymale96.github.io/waypoint/camera.js"
+  },
+  {
+   "file_name": "clock.js",
+   "file_hash": "3ead12424cb9b2193086212204d8da33d1c5481e495d05bc27a660839f7440c2",
+   "download_url": "https://happymale96.github.io/waypoint/clock.js"
+  },
+  {
+   "file_name": "daylog.js",
+   "file_hash": "ca87c5e4fa4cf1f4df24a97f8811b13ea84ae5a8e741d05ee07da0816a06cffe",
+   "download_url": "https://happymale96.github.io/waypoint/daylog.js"
+  },
+  {
+   "file_name": "favicon-32.png",
+   "file_hash": "8fdcd84d912fe11ed6dc6bff4761e6f827563ee4c85fe2622564f8b3d03b75bb",
+   "download_url": "https://happymale96.github.io/waypoint/favicon-32.png"
+  },
+  {
+   "file_name": "favicon-48.png",
+   "file_hash": "b37c6a30b00fd665a6cab927b55876508efe8aa2f261c41c0fd9ddc968d54911",
+   "download_url": "https://happymale96.github.io/waypoint/favicon-48.png"
+  },
+  {
+   "file_name": "favicon.svg",
+   "file_hash": "2d299f65cbb13c217715aeb07681194b56c304237360f662eb8962a788ceeb9c",
+   "download_url": "https://happymale96.github.io/waypoint/favicon.svg"
+  },
+  {
+   "file_name": "fuel.js",
+   "file_hash": "11b2f9863e62615e13c827f7fe3f8fe754cfb3aa91f5700ec3339ca3ba9d7183",
+   "download_url": "https://happymale96.github.io/waypoint/fuel.js"
+  },
+  {
+   "file_name": "geo.js",
+   "file_hash": "b36c0a1e5253609640383f199e3b9a6a420c396dd5f34093c8b23cbe4d906ea4",
+   "download_url": "https://happymale96.github.io/waypoint/geo.js"
+  },
+  {
+   "file_name": "icon-maskable.svg",
+   "file_hash": "add73786ee049e00397ded3c7bc0c763ba4afc18c7b554e49d670bdc7e8d32bb",
+   "download_url": "https://happymale96.github.io/waypoint/icon-maskable.svg"
+  },
+  {
+   "file_name": "icon-rounded.svg",
+   "file_hash": "1546708c81419241a2926e872b4614223157d2111c9626e9741aa7a7b4c5d641",
+   "download_url": "https://happymale96.github.io/waypoint/icon-rounded.svg"
+  },
+  {
+   "file_name": "icon-v2-192.png",
+   "file_hash": "f7f0f5925498a0076fbcb6ff2d52e574c25f50fe4c63af92cb7511e20d38f943",
+   "download_url": "https://happymale96.github.io/waypoint/icon-v2-192.png"
+  },
+  {
+   "file_name": "icon-v2-512.png",
+   "file_hash": "2ba074218424cc7a8834d375d6adfc1ed9ee977bb1302500e558c137b2184ed4",
+   "download_url": "https://happymale96.github.io/waypoint/icon-v2-512.png"
+  },
+  {
+   "file_name": "index.html",
+   "file_hash": "d9762fd2fb13cf594dd24fc952c6af77982610b3c4f599520cd3e47ecb49bfe5",
+   "download_url": "https://happymale96.github.io/waypoint/index.html"
+  },
+  {
+   "file_name": "jobedit.js",
+   "file_hash": "4038d03c47225b4e26b53b9b97cdbd99b4e4ea5c1567c7a0da227d59a729c3b6",
+   "download_url": "https://happymale96.github.io/waypoint/jobedit.js"
+  },
+  {
+   "file_name": "logo-horizontal-on-dark.svg",
+   "file_hash": "edf65720ff774d9d7e875be7a3549b12aa5502665a9cf318016c8cb51187a9e2",
+   "download_url": "https://happymale96.github.io/waypoint/logo-horizontal-on-dark.svg"
+  },
+  {
+   "file_name": "logo-horizontal-on-light.svg",
+   "file_hash": "af971667726b7895834c7ff9d41ea7f1fbd636548ad20a2797d91aebcdc17f75",
+   "download_url": "https://happymale96.github.io/waypoint/logo-horizontal-on-light.svg"
+  },
+  {
+   "file_name": "logo.png",
+   "file_hash": "327db08bd7e404f20960b7781e1c22a8aac1ac1c4ff94c692b317e0cfc4f491b",
+   "download_url": "https://happymale96.github.io/waypoint/logo.png"
+  },
+  {
+   "file_name": "lunchbreak.js",
+   "file_hash": "c42a8b20c6ecf9a91229398dc497fe1c46f7d2555ef76f6b8ef51dfb1f440e57",
+   "download_url": "https://happymale96.github.io/waypoint/lunchbreak.js"
+  },
+  {
+   "file_name": "manifest.json",
+   "file_hash": "6871e628f73ad89e4a0493357d9c155a84b0eebef9e4fa359c9d05fb34aeac0b",
+   "download_url": "https://happymale96.github.io/waypoint/manifest.json"
+  },
+  {
+   "file_name": "maskable-v2-192.png",
+   "file_hash": "b3fdfd6d8bd1bd40bd8a938ea82913fb1808a01c598fe8e7385363fa45172fb2",
+   "download_url": "https://happymale96.github.io/waypoint/maskable-v2-192.png"
+  },
+  {
+   "file_name": "maskable-v2-512.png",
+   "file_hash": "c33cd9d44200f960bbce2e20487705f76318bae17176dcbf260a8cb7f2190c7b",
+   "download_url": "https://happymale96.github.io/waypoint/maskable-v2-512.png"
+  },
+  {
+   "file_name": "messages.js",
+   "file_hash": "bd54d7e1123fba48da81583f06fd53436b7bc7fc31fe1b05ef90e74a1641f322",
+   "download_url": "https://happymale96.github.io/waypoint/messages.js"
+  },
+  {
+   "file_name": "native.js",
+   "file_hash": "365126fe5228965c639a2fe0f1fc87964634a39ed5230b5c6d0f9f4a7e33b894",
+   "download_url": "https://happymale96.github.io/waypoint/native.js"
+  },
+  {
+   "file_name": "notify.js",
+   "file_hash": "b00dcbc1b07c1d4da6216186babdbb85b85782a59df9d19f410972080069dcd2",
+   "download_url": "https://happymale96.github.io/waypoint/notify.js"
+  },
+  {
+   "file_name": "onboard.js",
+   "file_hash": "ffa7b97524c067110429c67a17c137f5d18c44833b62e0aa7864f03bfef6e249",
+   "download_url": "https://happymale96.github.io/waypoint/onboard.js"
+  },
+  {
+   "file_name": "preview.js",
+   "file_hash": "b48ebf0dba6c082040d3197f694c2df3a1ed7d5d1ff5d9f013307af9fa6ae008",
+   "download_url": "https://happymale96.github.io/waypoint/preview.js"
+  },
+  {
+   "file_name": "proof.js",
+   "file_hash": "bb0f5ab5e979fda1cf91daf2b6d912550dd332c81290afa3f8a31d3aaad35ab0",
+   "download_url": "https://happymale96.github.io/waypoint/proof.js"
+  },
+  {
+   "file_name": "providers.js",
+   "file_hash": "ad336d7f4eb993fea7680c20574140efc029f9b0c5b69e0a21043d1fdf7a97bb",
+   "download_url": "https://happymale96.github.io/waypoint/providers.js"
+  },
+  {
+   "file_name": "reached.js",
+   "file_hash": "a551193b0b0cbc568eb04feb07ec51e1c3e99c71532979eb4f7361c1db9a8f89",
+   "download_url": "https://happymale96.github.io/waypoint/reached.js"
+  },
+  {
+   "file_name": "scan.js",
+   "file_hash": "1559dd29ed0967e22043b208e748e4b4f973a4e5a7961b243c53abbfd8e8c872",
+   "download_url": "https://happymale96.github.io/waypoint/scan.js"
+  },
+  {
+   "file_name": "solver.js",
+   "file_hash": "455bca716f02e5495c7bddbad1e294d6ef8a91c23338b1b7f16f0620ea9f6637",
+   "download_url": "https://happymale96.github.io/waypoint/solver.js"
+  },
+  {
+   "file_name": "storage.js",
+   "file_hash": "7356692edafaf99d3a4fd98b1065b274462a54823f9b1d38129120e70636c139",
+   "download_url": "https://happymale96.github.io/waypoint/storage.js"
+  },
+  {
+   "file_name": "styles.css",
+   "file_hash": "1ac4ddb1a86b76bcba3c5d3b3b0d6e1d049eb87a2ff6fe43a181bd7a88f8befa",
+   "download_url": "https://happymale96.github.io/waypoint/styles.css"
+  },
+  {
+   "file_name": "summary.js",
+   "file_hash": "c72eeddffed68433c569e058fc51df02aca10005656bfdd65d9447e95f2b89f3",
+   "download_url": "https://happymale96.github.io/waypoint/summary.js"
+  },
+  {
+   "file_name": "sw.js",
+   "file_hash": "e1b5ec230c69aec033ed69532e5c7f9e826774b4d5d8b6b1f11fc6d6bc9bba10",
+   "download_url": "https://happymale96.github.io/waypoint/sw.js"
+  },
+  {
+   "file_name": "symbol-header-onlight.svg",
+   "file_hash": "e34e06e521e0cc37e0ec7f6b85298f1240c9c0f2b33c99ae8d77aaadfd32730f",
+   "download_url": "https://happymale96.github.io/waypoint/symbol-header-onlight.svg"
+  },
+  {
+   "file_name": "symbol-on-dark.svg",
+   "file_hash": "ce75a89dfe03bcbb8f768f12659a9b452dc7b5b5fe9b77f1984975b2575413d2",
+   "download_url": "https://happymale96.github.io/waypoint/symbol-on-dark.svg"
+  },
+  {
+   "file_name": "symbol-on-light.svg",
+   "file_hash": "6c2ad16346ae312d859b19d5b7b785abfe9e3047eb24a8d9a2ca6ef9e441e8e3",
+   "download_url": "https://happymale96.github.io/waypoint/symbol-on-light.svg"
+  },
+  {
+   "file_name": "traveltimes.js",
+   "file_hash": "70e007a81e0761a6059e0bb41c1cc9735f506f60a453f2e4a82a6c88f5fb5d03",
+   "download_url": "https://happymale96.github.io/waypoint/traveltimes.js"
+  },
+  {
+   "file_name": "vendor/scan/LICENSE-scanic",
+   "file_hash": "6a229290ec93f6d725561f6789c9226f4837f4fc515d17f6418202fa1bd49ae2",
+   "download_url": "https://happymale96.github.io/waypoint/vendor/scan/LICENSE-scanic"
+  },
+  {
+   "file_name": "vendor/scan/NOTICE.md",
+   "file_hash": "971d9aafaaee3c58e76f4c68abe0956330cbe1ad2eb632568b9352e17966d41f",
+   "download_url": "https://happymale96.github.io/waypoint/vendor/scan/NOTICE.md"
+  },
+  {
+   "file_name": "vendor/scan/doccornernet_lean.ort",
+   "file_hash": "732eb8d02d83cc63efb3f9467f01e0c458205a89b2547de3870bc6db1a80c8b3",
+   "download_url": "https://happymale96.github.io/waypoint/vendor/scan/doccornernet_lean.ort"
+  },
+  {
+   "file_name": "vendor/scan/ort-wasm-simd-threaded.mjs",
+   "file_hash": "d6841aca121bba413020e1de9009c9e557cc8b424cc4b5d3ebfd8c5e0fec4fce",
+   "download_url": "https://happymale96.github.io/waypoint/vendor/scan/ort-wasm-simd-threaded.mjs"
+  },
+  {
+   "file_name": "vendor/scan/ort-wasm-simd-threaded.wasm",
+   "file_hash": "8acb4d26fe0537379e83478e52b20e681035ca70a3eca45f2a147c19e1241f87",
+   "download_url": "https://happymale96.github.io/waypoint/vendor/scan/ort-wasm-simd-threaded.wasm"
+  },
+  {
+   "file_name": "vendor/scan/scanic-mlDetector.js",
+   "file_hash": "0cb858223393166fc14f789676c82499bf3fc230f909feb72f0f68e01b8f7b76",
+   "download_url": "https://happymale96.github.io/waypoint/vendor/scan/scanic-mlDetector.js"
+  },
+  {
+   "file_name": "vendor/scan/scanic-ort.wasm.min.js",
+   "file_hash": "6d185727fae93105c8b91a1334c9c6767464776875a5937b48b9b5c41c348e6c",
+   "download_url": "https://happymale96.github.io/waypoint/vendor/scan/scanic-ort.wasm.min.js"
+  },
+  {
+   "file_name": "wakelock.js",
+   "file_hash": "feb393abb91af6c5bf92d3c73df80351570b05cadd6543970b79b2aa890566e5",
+   "download_url": "https://happymale96.github.io/waypoint/wakelock.js"
+  },
+  {
+   "file_name": "whatsapp-glyph.svg",
+   "file_hash": "dea0d50de5d2e53320246d7172a2b8e84a999caa7798cd91681e63831cba6ed9",
+   "download_url": "https://happymale96.github.io/waypoint/whatsapp-glyph.svg"
+  }
+ ]
+}

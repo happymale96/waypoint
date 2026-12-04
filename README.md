@@ -63,6 +63,20 @@ node tools/stamp-sw.js --check  # exit 1 if the stamp is stale (use in CI or a p
 ```
 How a release reaches the phone: the page and every `.html/.js/.css/.json` file are fetched **network-first** (bypassing the HTTP cache, so GitHub Pages' 10-minute `max-age` can't serve stale code) and only fall back to the cache when offline; icons are cache-first. A new `sw.js` installs with `skipWaiting()`, deletes old `waypoint-*` caches on activate, `clients.claim()`s the open page, and the page reloads once. The app also calls `registration.update()` on every launch and whenever it returns to the foreground. API calls (TomTom, Google) are never cached. If the reload would interrupt an open sheet or a running plan, it waits until you are done.
 
+## Native app (Android)
+`native.js` does nothing in a browser (`Native.inShell` is false there, and Chrome works exactly as before). Inside the Android shell it supplies share, notifications, the location permission, file saving (into the phone's Download folder), the background location watcher (from the day's first navigation tap until End day) and updates (the app's files are fetched from the live site's `update.json`; there is no service worker in the shell).
+
+The Android project is in `native/` (Capacitor 8.6.3). To build it: in `native/`, run `npm ci`, then `node ../tools/make-update.js --www native/www` from the repo root to copy the app into `native/www/`, then `npx cap sync android`, then Gradle in `native/android/`. Debug builds use the app ID `my.com.ltech.probe` (and carry a test share target, Probe Catcher); release builds use `my.com.ltech.waypoint`. The release is built unsigned (`assembleRelease` / `bundleRelease`) and signed by hand; the signing key is never in the repo. Never build debug and release in one Gradle call (the build refuses).
+
+`tools/make-update.js` writes `update.json` (the build stamp and every app file's hash), which the native app reads to update itself. EVERY commit that changes the app must regenerate it:
+```
+git add -A
+node tools/make-update.js
+git add update.json
+node tools/make-update.js --check   # exit 1 if update.json does not match the staged files
+```
+Tests: `node test/native.test.js` (native.js against a fake Capacitor) and `node tools/smoke-native.js` (the app's native paths in a headless browser).
+
 ## Keys
 Paste them in Settings; they live in this phone's localStorage only (never committed, never exported).
 - **TomTom** — all travel times from the **Routing API** (`calculateRoute`, one leg per request, live / predicted traffic). The free plan's allowance is **monthly and per API** (Routing 20,000 a month; Matrix Routing 2,500 a month, no longer used by default). See **TomTom on the Routing API** below.

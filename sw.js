@@ -9,11 +9,11 @@
  * - The scanner's page finder (any path containing /vendor/scan/, about 3.5 MB): CACHE-FIRST from its own cache MODEL_CACHE, which
  *   activate never deletes (downloaded once per phone, not part of SHELL, so a release does not fetch it again).
  */
-const BUILD = '86bcc055';
+const BUILD = '49ed61a0';
 const CACHE = 'waypoint-' + BUILD;
 const MODEL_CACHE = 'waypoint-scanmodel-1'; // the page finder's five files: kept across releases
 const MODEL_PATH = '/vendor/scan/';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'solver.js', 'reached.js', 'lunchbreak.js', 'budget.js', 'traveltimes.js', 'providers.js', 'storage.js', 'messages.js', 'daylog.js', 'geo.js', 'fuel.js', 'onboard.js', 'jobedit.js', 'wakelock.js', 'proof.js', 'camera.js', 'scan.js', 'preview.js', 'notify.js', 'summary.js', 'clock.js', 'manifest.json', 'icon-v2-192.png', 'icon-v2-512.png', 'maskable-v2-192.png', 'maskable-v2-512.png', 'apple-touch-icon-180.png', 'favicon-48.png', 'favicon-32.png', 'favicon.svg', 'symbol-on-light.svg', 'symbol-on-dark.svg', 'symbol-header-onlight.svg', 'logo-horizontal-on-dark.svg', 'whatsapp-glyph.svg'];
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'solver.js', 'reached.js', 'lunchbreak.js', 'budget.js', 'traveltimes.js', 'providers.js', 'storage.js', 'messages.js', 'daylog.js', 'geo.js', 'fuel.js', 'onboard.js', 'jobedit.js', 'wakelock.js', 'proof.js', 'camera.js', 'scan.js', 'preview.js', 'notify.js', 'native.js', 'summary.js', 'clock.js', 'manifest.json', 'icon-v2-192.png', 'icon-v2-512.png', 'maskable-v2-192.png', 'maskable-v2-512.png', 'apple-touch-icon-180.png', 'favicon-48.png', 'favicon-32.png', 'favicon.svg', 'symbol-on-light.svg', 'symbol-on-dark.svg', 'symbol-header-onlight.svg', 'logo-horizontal-on-dark.svg', 'whatsapp-glyph.svg'];
 const NEVER_CACHE = /(^|\.)(tomtom\.com|googleapis\.com)$/i; // belt and braces: these are cross-origin anyway
 const CODE = /\.(html|js|css|json)$/i;
 const STATIC = /\.(png|jpe?g|gif|svg|ico|webp|woff2?|ttf|otf)$/i;

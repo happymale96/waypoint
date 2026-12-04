@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '86bcc055'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '49ed61a0'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1624,6 +1624,7 @@
     };
   }
   async function savePlan() {
+    if (Native.inShell) Native.reached.keep(reachedOpenIds()); // an arrival notification goes once its stop is done / skipped / not reached
     const snap = planSnapshot();
     if (!snap) return WPStore.remove('plan', 'current');
     return WPStore.set('plan', 'current', snap);
@@ -2136,7 +2137,9 @@
     copyText(text).then((ok) => toast(ok ? 'Summary copied — paste into WhatsApp' : 'Could not copy'));
   }
   function downloadCsv(s) {
-    const a = h('a', { href: URL.createObjectURL(new Blob([DL.toCSV(s)], { type: 'text/csv;charset=utf-8' })), download: 'waypoint-' + s.date + '.csv' });
+    const blob = new Blob([DL.toCSV(s)], { type: 'text/csv;charset=utf-8' }), name = 'waypoint-' + s.date + '.csv';
+    if (Native.inShell) { nativeSave(blob, name, true); return; } // the native app: into the phone's Download folder
+    const a = h('a', { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
   }
 
@@ -2448,6 +2451,7 @@
       if (!ls) return;
       const nowMs = Date.now();
       if (!ls.stop.status) logNav(ls.stop.placeId, nowMs, false);
+      syncWatch(); // native app: the day has started, so the background watcher starts from this tap
       const cur = curPlan(), next = Reached.stampNav(ls.stop, nowMs, prevDepartureMs(cur));
       if (next === ls.stop) return;
       ls.stop.navStartedAt = next.navStartedAt;
@@ -2745,7 +2749,7 @@
       ((P.ctx && P.ctx.jobs) || []).forEach((j) => { jobs[j.id] = j; });
       S.jobs.forEach((j) => { jobs[j.id] = j; });
       // within the Auto-Reached distance AND stopped (speed <= 2 m/s, or no speed and inside for 20 s): Reached.autoReachStep
-      const step = Reached.autoReachStep(S.arTrack, fix, stops, { enabled: S.settings.autoReach !== false, visible: document.visibilityState === 'visible', now: Date.now(), jobs, radiusM: Reached.radiusOf(S.settings.autoReachM) });
+      const step = Reached.autoReachStep(S.arTrack, fix, stops, { enabled: S.settings.autoReach !== false, visible: document.visibilityState === 'visible' || Native.bg.running(), now: Date.now(), jobs, radiusM: Reached.radiusOf(S.settings.autoReachM) });
       S.arTrack = step.track;
       // an Undo of Reached holds auto-Reached off for that stop until a fix puts the driver more than the distance away
       if (step.rearm && step.rearm.length) {
@@ -2759,6 +2763,7 @@
       if (!reachStop(live, 'auto')) return false;
       afterReachChange();
       toastUndo('Reached ' + dName((placeOfStop(live) || {}).name || '') + ' ' + fmt(live.reachedAt) + ' (auto)', () => undoReachedTap(live, idx));
+      arrivalNote(live); // native app: the arrival notification
       return true;
     } catch (e) { return false; }
   }
@@ -2791,6 +2796,49 @@
     const day = S.plan ? S.days[planDayKey()] : null;
     return Reached.shouldWatch({ visible: document.visibilityState === 'visible', hasPendingStop: hasPendingStop(curPlan()), dayClosed: !!(day && day.closed) });
   }
+  // ---------- NATIVE APP: background location, the arrival notification, its tap (native.js) ----------
+  // today's plan is on the Route (not Plan for tomorrow) and End day has not closed its day; started or not
+  function todayRunning() {
+    if (!S.plan || !curPlan() || previewShowing()) return false;
+    const k = planDayKey();
+    if (k !== DL.dateKey(Date.now())) return false;
+    const d = S.days[k];
+    return !(d && d.closed);
+  }
+  // The plugin's watcher is wanted while Background location is on (Waypoint's setting AND the phone's permission) and the running
+  // day has started (its first navigation tap, or a Reached / Done / Skip): from then until End day it feeds takeFix in place of the page's
+  // own watchPosition, on screen and in the background alike. It is only ever STARTED while the app is on screen.
+  function bgWanted() {
+    return Native.inShell && Native.bg.on() && todayRunning() && dayRunning(); // dayRunning: started (a navigation tap, a Reached, a Done or a Skip)
+  }
+  function onBgFix(fix) { try { if (bgWanted()) takeFix(fix, 'watch'); } catch (e) { /* never break the page */ } }
+  function syncBg() { // -> true while the plugin's watcher is (being) used
+    if (!Native.inShell) return false;
+    if (!bgWanted()) { if (Native.bg.running()) Native.bg.stop(); return false; }
+    if (!Native.bg.running() && document.visibilityState === 'visible') Native.bg.start(onBgFix);
+    return Native.bg.running();
+  }
+  // "Reached Camozzi" / "Collect: Fotek sensor, belt" (Native.arrivalText), posted when auto-Reached marks a stop. It goes when the
+  // stop is done, skipped or its Reached is undone, and when the day closes (savePlan -> Native.reached.keep).
+  function arrivalNote(stop) {
+    if (!Native.inShell || !stop) return;
+    try {
+      const acts = (stop.actions || []).map((a) => ({ kind: a.kind === 'pickup' || a.kind === 'deliver' ? a.kind : 'errand', item: a.kind === 'deliver' ? deliverItem(a) : a.item }));
+      Native.reached.post(stop.placeId, Native.arrivalText(dName((placeOfStop(stop) || {}).name || ''), acts, isProofStopNow(stop) && !keptProof(stop)));
+    } catch (e) { /* Reached is recorded either way */ }
+  }
+  function reachedOpenIds() { // the stops whose arrival notification may stay: reached, still open, day not closed
+    const p = curPlan();
+    return p && todayRunning() ? p.stops.filter((s) => !s.status && Reached.isReached(s)).map((s) => s.placeId) : [];
+  }
+  function openStopCard(stopId) { // a tap on the arrival notification: the Route tab, with that stop's card in view
+    const p = curPlan();
+    if (!p) return;
+    if (S.tab !== 'route') openTab('route');
+    const i = p.stops.findIndex((s) => s.placeId === stopId);
+    const el = i >= 0 ? document.querySelector('.card.stop[data-i="' + i + '"]') : null;
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+  }
   function stopWatch() {
     if (W.id == null) return;
     try { navigator.geolocation.clearWatch(W.id); } catch (e) { /* ignore */ }
@@ -2799,6 +2847,7 @@
   async function syncWatch() {
     try {
       const geo = navigator.geolocation;
+      if (syncBg()) { stopWatch(); return; } // native app, day started: the plugin's watcher is the one watch
       if (!watchWanted()) { stopWatch(); return; }
       if (W.id != null || W.starting || W.blocked || !geo || typeof geo.watchPosition !== 'function') return;
       W.starting = true;
@@ -3576,9 +3625,24 @@
     toast('Proof deleted');
     render();
   }
+  // The native app has no <a download>: native.js writes the file into the phone's Download folder. A save that works shows nothing.
+  // loud (Export JSON, Download CSV): a save that failed says so, and the notice waits for a tap. A photo copy stays silent.
+  // The notice is the toast kept until OK, not the banner: both buttons sit far down a long screen, where the banner (at the top
+  // of the page) is out of view.
+  function toastOk(msg) {
+    const t = document.getElementById('toast');
+    t.replaceChildren(msg + ' · ', h('button', { class: 'toast-undo', type: 'button', onclick: () => { t.hidden = true; } }, 'OK'));
+    t.hidden = false;
+    clearTimeout(toastTimer); // no timer: it stays until OK (or the next message)
+  }
+  function nativeSave(blob, name, loud) {
+    const failed = () => { if (loud) toastOk('Could not save the file'); };
+    Native.saveFile(name, blob).then((ok) => { if (!ok) failed(); }, failed);
+  }
   // a file to the phone's Download album (<a download>); throws nothing
   function downloadBlob(blob, name) {
     try {
+      if (Native.inShell) { nativeSave(blob, name, false); return; } // the native app: into the phone's Download folder
       const u = URL.createObjectURL(blob);
       const a = h('a', { href: u, download: name, hidden: true });
       document.body.append(a); a.click(); a.remove();
@@ -4423,9 +4487,10 @@
       h('div', { class: 'card', id: 'reachedCard' }, h('h2', { style: 'margin-top:0' }, 'Reached'),
         h('label', { class: 'check-row' },
           h('input', { type: 'checkbox', id: 'autoReach', checked: s.autoReach !== false, style: 'width:auto;min-height:0', onchange: (e) => { s.autoReach = e.target.checked; saveSettings(); } }),
-          " Mark Reached automatically when I'm within " + Reached.radiusOf(s.autoReachM) + ' m and stopped (app open)'),
+          " Mark Reached automatically when I'm within " + Reached.radiusOf(s.autoReachM) + ' m and stopped' + (Native.inShell ? '' : ' (app open)')),
         field('Auto-Reached distance (m)', h('input', { type: 'number', id: 'autoReachM', inputmode: 'numeric', min: String(Reached.RADIUS_MIN), max: String(Reached.RADIUS_MAX), step: '1', value: String(Reached.radiusOf(s.autoReachM)),
           onchange: (e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= Reached.RADIUS_MIN && n <= Reached.RADIUS_MAX) { s.autoReachM = n; saveSettings(); } else toast('Auto-Reached distance: a whole number from ' + Reached.RADIUS_MIN + ' to ' + Reached.RADIUS_MAX); render(); } })),
+        bgRow(),
         h('label', { class: 'check-row' },
           h('input', { type: 'checkbox', id: 'keepScreenOn', checked: s.keepScreenOn !== false, style: 'width:auto;min-height:0', onchange: (e) => { s.keepScreenOn = e.target.checked; saveSettings(); wake.sync({ retry: true }).then(paintWake); } }),
           ' Keep screen on while a day is running'),
@@ -4437,8 +4502,8 @@
         h('div', { class: 'row' }, h('button', { class: 'grow', onclick: exportJson }, 'Export JSON'), h('button', { class: 'grow', onclick: () => fileIn.click() }, 'Import JSON'), fileIn)),
       h('div', { class: 'muted', id: 'lastPlan', style: 'text-align:center;font-size:12px' }, lastPlanText()),
       h('div', { class: 'muted', style: 'text-align:center' }, 'L-Tech Waypoint v' + APP_VERSION + ' · build ' + BUILD_STAMP),
-      h('div', { class: 'muted', id: 'swBuild', style: 'text-align:center;font-size:12px' }, 'Service worker: checking…'));
-    describeServiceWorker().then((t) => { const el = document.getElementById('swBuild'); if (el) el.textContent = t; });
+      Native.inShell ? null : h('div', { class: 'muted', id: 'swBuild', style: 'text-align:center;font-size:12px' }, 'Service worker: checking…'));
+    if (!Native.inShell) describeServiceWorker().then((t) => { const el = document.getElementById('swBuild'); if (el) el.textContent = t; });
   }
 
   // Settings -> Usage: TomTom Routing (and Matrix, only when used) and Google Places, today and this month, each with a thin bar.
@@ -4489,6 +4554,83 @@
         h('div', { class: 'grow' }, field('Length (minutes)', h('input', { type: 'number', id: 'lunchLen', inputmode: 'numeric', min: '5', max: '240', value: String(cfg.lenMin), onchange: (e) => { const n = Math.round(Number(e.target.value)); if (n > 0) { s.lunchBreakMin = n; changed(); } } })))));
   }
 
+  // Native app, Settings -> Reached: "Background location: on" + Turn off / "Background location: off" + Turn on. on = Waypoint's own
+  // setting AND the phone's permission. Turn off clears Waypoint's setting only (tracking stops at once). Turn on: straight back on
+  // while the phone's permission is still granted, else the location sheet. The real permission is read each time Settings opens.
+  function paintNativeLines() {
+    const line = document.getElementById('bgLine'), btn = document.getElementById('bgBtn');
+    if (line && btn) { const on = Native.bg.on(); line.textContent = 'Background location: ' + (on ? 'on' : 'off'); btn.textContent = on ? 'Turn off' : 'Turn on'; }
+    const nl = document.getElementById('notifyLine'), nb = document.getElementById('notifyTest');
+    if (nl && nb) { const st = Notify.state(); nl.textContent = Notify.stateText(st); nb.disabled = st === 'denied' || st === 'unsupported'; }
+  }
+  function bgRow() {
+    if (!Native.inShell) return null;
+    const on = Native.bg.on();
+    const btn = h('button', { class: 'small', id: 'bgBtn', type: 'button', onclick: () => {
+      if (Native.bg.on()) Native.bg.setOn(false);
+      else if (Native.loc.state() === 'granted') Native.bg.setOn(true);
+      else { openBgSheet(() => { paintNativeLines(); syncWatch(); }); return; }
+      paintNativeLines(); syncWatch();
+    } }, on ? 'Turn off' : 'Turn on');
+    Native.refresh().then(paintNativeLines, () => {});
+    return h('div', { class: 'row bg-row', style: 'align-items:center;gap:8px;margin-top:8px' }, h('span', { id: 'bgLine' }, 'Background location: ' + (on ? 'on' : 'off')), btn);
+  }
+  // The app's own two sheets ahead of Android's prompts. Each is shown by itself once, at the first open of the native app (never on
+  // a running day); the location sheet also opens from Settings -> Turn on while the phone's permission is not granted.
+  function nativeSheet(o, after) {
+    const sh = openSheet(o.title, null, { stay: true });
+    sh.sheet.id = o.id;
+    const done = () => { Native.setFlag(o.flag, true); sh.close(); if (after) after(); };
+    const go = h('button', { class: 'primary', 'data-act': 'turn-on', type: 'button', onclick: () => { go.disabled = true; Promise.resolve(o.ask()).then(done, done); } }, 'Turn on');
+    sh.body.append(h('p', { class: 'native-body' }, o.body), h('p', { class: 'muted native-hint' }, o.hint),
+      h('div', { class: 'sticky-actions' }, h('button', { 'data-act': 'not-now', type: 'button', onclick: done }, 'Not now'), go));
+  }
+  function openBgSheet(after) {
+    nativeSheet({ id: 'bgSheet', flag: 'locAsked', title: 'Mark Reached in the background',
+      body: 'Waypoint reads your location while a day is running, even when you are in another app or the phone is locked, so it can mark Reached when you arrive at a stop. It does this only from your first navigation tap until End day. Swiping Waypoint away from recent apps stops it until you open it again.',
+      hint: 'Next, choose "While using the app".',
+      ask: () => Native.loc.request().then((st) => { Native.bg.setOn(st === 'granted'); }) }, after);
+  }
+  function openNoteSheet(after) {
+    nativeSheet({ id: 'noteSheet', flag: 'noteAsked', title: 'Notify you at each stop',
+      body: 'Waypoint posts a notification when it marks Reached. One tap on it opens that stop.',
+      hint: 'Next, choose "Allow".',
+      ask: () => window.Notification.requestPermission() }, after);
+  }
+  function nativeIntro() {
+    if (!Native.inShell || todayRunning() || document.querySelector('.backdrop')) return;
+    const tail = () => { paintNativeLines(); syncWatch(); };
+    const notes = () => { if (!Native.flag('noteAsked') && Notify.state() === 'default') openNoteSheet(tail); else tail(); };
+    if (!Native.flag('locAsked')) openBgSheet(notes); else notes();
+  }
+  // The native app registers no service worker: notifications go through native.js's stand-in registration, a tap on one comes back
+  // here, and updates come from the update list on the Pages site (downloaded now, used at the next open when no day is running).
+  function startNative() {
+    Notify.setRegistration(Native.registration);
+    Native.ready(); // the app has drawn: this build is good
+    Native.init({
+      onTap: (x) => { if (x.kind === 'step2') proofsLoaded.then(() => openStep2(x.stopId)).catch(() => {}); else if (x.kind === 'reached') openStopCard(x.stopId); },
+      onPerm: () => { paintNativeLines(); syncWatch(); },
+    }).then(() => {
+      proofsLoaded.then(() => Notify.clearSent(Native.registration, (stopId) => !restPending(stopId))).catch(() => {});
+      paintNativeLines();
+      syncWatch(); // a running day reopened: the watcher starts again (the app is on screen)
+      nativeIntro();
+      updAt = Date.now();
+      Native.update.check(BUILD_STAMP);
+    });
+  }
+  // Back in the foreground (the app is rarely closed): a build already downloaded is swapped in now when no day is running and
+  // nothing is open or busy (the page reloads into it), else it waits; otherwise the update list is read again, at most once in 30 min.
+  let updAt = 0;
+  function nativeUpdateTick() {
+    if (!Native.inShell) return;
+    if (Native.flag('pending')) { if (!todayRunning() && !S.busy && !document.querySelector('.backdrop')) Native.update.applyPending(true); return; }
+    if (Date.now() - updAt < 30 * 60000) return;
+    updAt = Date.now();
+    Native.update.check(BUILD_STAMP);
+  }
+
   // Which build is the service worker running? (compare with the build above; they match once an update has applied)
   async function describeServiceWorker() {
     if (!('serviceWorker' in navigator)) return 'Service worker: not supported here';
@@ -4513,7 +4655,9 @@
       OnBoard.exportLoose(S.loose), // looseItems: the items still with you
       DL.exportPayload(S.days, S.jobs, S.places), // + dayLog (records) and dayHistory (per-day totals); keys never included
       { proofs, fuelLastSearch: S.fuelLastSearch || null }); // the last fuel search's stage counts (found, after filter, after merge, shortlisted, timed)
-    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })), download: 'waypoint-' + new Date().toISOString().slice(0, 10) + '.json' });
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = 'waypoint-' + new Date().toISOString().slice(0, 10) + '.json';
+    if (Native.inShell) { nativeSave(blob, name, true); return; } // the native app: into the phone's Download folder
+    const a = h('a', { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
   }
   async function importJson(file) {
@@ -4600,6 +4744,7 @@
     W.blocked = false; // a watch stopped by an error is retried now
     wake.sync({ retry: true }).then(paintWake); // the browser dropped the screen lock when the page was hidden: ask again (day running only)
     step2Check(); // step 1 of a two-step send went: step 2 of 2 is offered (a sheet; the share still needs his tap)
+    nativeUpdateTick(); // native app: a newer build, when no day is running
     if (!S.plan) return;
     lunchTick();
     if (retimeNow()) { savePlan(); if (S.tab === 'route') render(); }
@@ -4648,7 +4793,8 @@
   // the app opened from the "Send the rest" notification: <scope>#step2=<stopId>; read once, then the hash is cleared
   const step2Hash = Notify.fromHash(location.hash);
   if (step2Hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ } }
-  load().then(() => {
+  load().then(async () => {
+    if (Native.inShell && (await Native.update.applyPending(!todayRunning()))) return; // a newer build was waiting and no day is running: the page reloads into it
     if (S.plan) lunchTick();
     if (S.plan && retimeNow()) savePlan(); // restored plan: re-time from the last done stop (or start) at the current time
     if (S.tab === 'plan') openPlanTab(); // a running day restored on the Plan tab: the chips read "My location" / "Now"
@@ -4656,10 +4802,10 @@
     if (S.tab === 'route' && S.plan) refreshFromLocation({ trigger: 'visible' }); // launch = the page becoming visible
     watchLocationPermission();
     proofsLoaded = proofsOnLoad(); // SEND buttons, a draft proof's sheet, retention (once per load); never blocks
-    setupServiceWorker();
+    if (Native.inShell) startNative(); else setupServiceWorker();
     proofsLoaded.then(() => { if (step2Hash) openStep2(step2Hash); }).catch(() => {}); // opened from the notification (#step2=<stopId>)
     scheduleScanModel(); // the scanner's page finder: one download per phone, 5 s after load, when idle and online
   }).catch((e) => banner('Startup failed: ' + e.message, 'error'));
 
-  window.WaypointDebug = { S, doPlan, render, minuteTick, wake, banner, planBannerShow, markDone, markReached, skipStop, previewShowing, watchWanted, lockWanted, get lastRouted() { return lastRouted; } };
+  window.WaypointDebug = { S, bgWanted, todayRunning, doPlan, render, minuteTick, wake, banner, planBannerShow, markDone, markReached, skipStop, previewShowing, watchWanted, lockWanted, get lastRouted() { return lastRouted; } };
 })();

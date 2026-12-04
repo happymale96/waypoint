@@ -3,3 +3,6 @@ node_modules/
 ACTUAL.log
 *.log
 whatsapp-brand/
+native/node_modules/
+native/www/
+native/out/
