@@ -27,7 +27,7 @@ function makeCapacitor(init) {
   const watchers = {}; // id -> callback
   const listeners = {}; // event -> [fn]
   const delivered = []; // {id, title, body, channelId, extra}
-  const channels = [];
+  const channels = [{ id: 'default', name: 'Default', importance: 3 }]; // the real plugin makes this one itself, at every load
   const files = {}; // "DIRECTORY/path" -> base64
   let seq = 0;
 
@@ -52,7 +52,9 @@ function makeCapacitor(init) {
   const LocalNotifications = {
     checkPermissions() { rec('LocalNotifications', 'checkPermissions'); return Promise.resolve({ display: state.note }); },
     requestPermissions() { rec('LocalNotifications', 'requestPermissions'); if (state.note !== 'granted') state.note = state.noteAnswer; return Promise.resolve({ display: state.note }); },
-    createChannel(c) { rec('LocalNotifications', 'createChannel', c); channels.push(c); return Promise.resolve(); },
+    createChannel(c) { rec('LocalNotifications', 'createChannel', c); const i = channels.findIndex((x) => x.id === c.id); if (i >= 0) channels.splice(i, 1); channels.push(c); return Promise.resolve(); },
+    deleteChannel(o) { rec('LocalNotifications', 'deleteChannel', o); const i = channels.findIndex((x) => x.id === (o && o.id)); if (i >= 0) channels.splice(i, 1); return Promise.resolve(); },
+    listChannels() { rec('LocalNotifications', 'listChannels'); return Promise.resolve({ channels: channels.map((c) => Object.assign({}, c)) }); },
     schedule(o) {
       rec('LocalNotifications', 'schedule', o);
       (o.notifications || []).forEach((n) => {

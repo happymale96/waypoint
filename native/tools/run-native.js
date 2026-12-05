@@ -2,6 +2,9 @@
 /* Block Q emulator driver: the debug build of the Android shell (my.com.ltech.probe) on the waypoint36 emulator.
  *   node native/tools/run-native.js --phase=1   E1..E18 (first open, permissions, Settings, notifications, a day, share, End day)
  *   node native/tools/run-native.js --phase=2   U1..U3 (the update list against the live site)
+ *   node native/tools/run-native.js --phase=3   F1..F8 (block R: the OLD app installed fresh takes the live update by itself; then the
+ *                                               fixes in the real shell). --apk=<old debug APK> --old=<its build stamp>; defaults:
+ *                                               ~/android-toolchain/out/waypoint-debug-49ed61a0.apk and 49ed61a0. Results: *-q-3.*
  * The driver talks to the app's page over the web view's DevTools socket (a debug build's web view is debuggable) and drives
  * Android's own screens with uiautomator dump + input tap. Writes native/out/results-q[-2].json and RESULTS-Q[-2].md, keeps
  * native/out/logcat-q.txt and the screenshots, and copies native/out to ~/android-toolchain/probe/out/q/.
@@ -37,10 +40,12 @@ const ONLY = (args.find((a) => a.startsWith('--only=')) || '').split('=')[1];
 const NO_BOOT = args.includes('--no-boot');
 const CHECKS = PHASE === 1
   ? [['E1', 1], ['E2', 1], ['E3', 1], ['E4', 1], ['E5', 1], ['E6', 1], ['E7', 1], ['E8', 1], ['E9', 1], ['E10', 1], ['E11', 1], ['E12', 1], ['E13', 1], ['E14', 1], ['E15', 1], ['E16', 0], ['E17', 0], ['E18', 1]]
-  : [['U1', 1], ['U2', 1], ['U3', 1]];
+  : PHASE === 3
+    ? [['F1', 1], ['F2', 1], ['F3', 1], ['F4', 1], ['F5', 1], ['F6', 1], ['F7', 1], ['F8', 1]]
+    : [['U1', 1], ['U2', 1], ['U3', 1]];
 const MUST = Object.fromEntries(CHECKS);
 const want = (id) => !ONLY || ONLY.split(',').includes(id);
-const SUF = PHASE === 1 ? '' : '-2';
+const SUF = PHASE === 1 ? '' : '-' + PHASE;
 
 fs.mkdirSync(OUT, { recursive: true });
 const DLOG = path.join(OUT, 'driver-q' + SUF + '.log');
@@ -337,6 +342,20 @@ function channels() { // id -> name, as Android keeps them for the app
   const re = /NotificationChannel\{mId='([^']*)', mName=([^,]*),([^}]*)/g;
   let m;
   while ((m = re.exec(sec))) if (!/mDeleted=true/.test(m[3])) out[m[1]] = m[2];
+  return out;
+}
+function channelsAll() { // every channel Android keeps for the app, deleted ones too: [{id, name, deleted}]
+  const d = notifDump();
+  const i = d.indexOf('AppSettings: ' + PKG);
+  if (i < 0) return [];
+  const rest = d.slice(i + 10);
+  const j = rest.indexOf('AppSettings: ');
+  const sec = j >= 0 ? rest.slice(0, j) : rest;
+  fs.writeFileSync(path.join(OUT, 'r-appsettings-last.txt'), sec);
+  const out = [];
+  const re = /NotificationChannel\{mId='([^']*)', mName=([^,]*),([^}]*)/g;
+  let m;
+  while ((m = re.exec(sec))) out.push({ id: m[1], name: m[2], deleted: /mDeleted=true/.test(m[3]) });
   return out;
 }
 async function tapNotification(title) {
@@ -900,13 +919,189 @@ async function phase2() {
   });
 }
 
+// ---------- phase 3 (block R): the road an app-only fix takes to the phone ----------
+// The OLD app (the build inside the APK that is on the phone) is installed fresh, takes the live update list by itself and, after a
+// restart, runs the new build. Then block R's three fixes are looked at in the real shell. No Android dialog is driven here: the two
+// first-open sheets are answered "Not now" inside the page.
+async function phase3() {
+  const OLD_BUILD = (args.find((a) => a.startsWith('--old=')) || '').slice(6) || '49ed61a0';
+  const OLD_APK = (args.find((a) => a.startsWith('--apk=')) || '').slice(6) || path.join(T, 'out', 'waypoint-debug-' + OLD_BUILD + '.apk');
+  if (!fs.existsSync(OLD_APK)) throw new Error('the old debug APK is not there: ' + OLD_APK);
+  if (SW_STAMP === OLD_BUILD) throw new Error('the repo is still on the old build ' + OLD_BUILD + ': nothing to update to');
+  const WANT = ['Day in progress', 'Reached a stop', 'Send reminders'];
+  const liveNames = (list) => list.filter((c) => !c.deleted).map((c) => c.name).sort();
+  const chanText = (list) => list.map((c) => c.id + ' -> ' + c.name + (c.deleted ? ' (deleted)' : '')).join('; ') || 'none';
+  const same = (a, b) => J(a) === J(b);
+  const stampX = '(([...document.querySelectorAll("#view .muted")].map((e) => e.textContent).find((t) => /· build [0-9a-f]{8}/.test(t)) || "").match(/build ([0-9a-f]{8})/) || [])[1] || null';
+  const strayX = '(() => { const out = []; const w = document.createTreeWalker(document.getElementById("view"), NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const t = n.textContent.trim(); if (t === "null" || t === "undefined") out.push(t + " in <" + n.parentElement.tagName.toLowerCase() + ">"); } return out; })()';
+  const pageChannelsX = 'Capacitor.Plugins.LocalNotifications.listChannels().then((r) => (r.channels || []).map((c) => c.name).sort())';
+  const bundleX = 'Capacitor.Plugins.CapacitorUpdater.current()';
+  // a first-open sheet still up is answered "Not now" (a touch inside the page: no Android dialog follows). -> true when no sheet is left
+  const closeSheets = async () => {
+    for (let i = 0; i < 3; i++) {
+      if (!(await ev('!!document.querySelector(".backdrop [data-act=\\"not-now\\"]")'))) break;
+      await touch('.backdrop [data-act="not-now"]');
+      await sleep(900);
+    }
+    return ev('!document.querySelector(".backdrop")');
+  };
+  const settings = async () => { await tab('settings'); await waitFor('document.getElementById("notifyLine")', 8000); await sleep(1500); };
+
+  await bootEmulator();
+  const u = run(ADB, ['uninstall', PKG]);
+  const r = run(ADB, ['install', OLD_APK], { timeout: 180000 });
+  if (!/Success/.test(r.out)) throw new Error('install failed: ' + r.out + r.err);
+  say('uninstall: ' + (u.out + u.err).trim() + '; fresh install of ' + path.basename(OLD_APK) + ': Success (no pm grant)');
+  startLogcat(true);
+  const m0 = rawMark();
+  const live = await (async () => { try { const t = await (await fetch('https://happymale96.github.io/waypoint/update.json?v=' + Date.now())).json(); return t.version; } catch (e) { return null; } })();
+  say('live update.json version: ' + live + '; repo sw.js: ' + SW_STAMP + '; old build: ' + OLD_BUILD);
+  front();
+  await attach(45000);
+  await waitPage(APP_READY, 30000);
+
+  // F1: the starting point is the app as it is on the phone today (old build, both faults there to be seen)
+  await check('F1', async () => {
+    const sheet = await waitFor('document.getElementById("bgSheet")', 12000);
+    const closed = await closeSheets();
+    await settings();
+    const stamp = await ev(stampX), stray = await ev(strayX), cur = await ev(bundleX);
+    const ch = channelsAll();
+    notes.f1 = { stamp, stray, channels: ch };
+    verdict('F1', yn(stamp === OLD_BUILD && cur.bundle && cur.bundle.id === 'builtin' && closed), 'fresh install of the old app: Settings build ' + stamp + ', bundle ' + (cur.bundle && cur.bundle.id) +
+      '; first-open sheet ' + (sheet ? 'came up' : 'did NOT come up') + ', sheets answered "Not now" and closed: ' + closed + '; the faults as on the phone - stray words on Settings: ' + J(stray) + '; channels: ' + chanText(ch));
+  });
+
+  // F2: the old app takes the new build from the live list by itself (its own check at open)
+  await check('F2', async () => {
+    let pend = null, tries = 0, last = 'n/a';
+    const t0 = Date.now();
+    while (Date.now() - t0 < 90000) { pend = await ev(flagsX + '.pending || null'); if (pend) break; await sleep(3000); }
+    const bySelf = !!pend, secs = Math.round((Date.now() - t0) / 1000);
+    if (!pend) { // GitHub Pages can serve an older copy of a file for some minutes after a push: ask again, once a minute, for up to 12 minutes
+      const end = Date.now() + 12 * 60000;
+      while (true) {
+        tries++;
+        last = await ev('Native.update.check(' + J(OLD_BUILD) + ')', 600000);
+        say('F2 asked-for try ' + tries + ': ' + last);
+        pend = await ev(flagsX + '.pending || null');
+        if (pend || Date.now() + 60000 > end) break;
+        await sleep(60000);
+      }
+    }
+    const lines = rawSince(m0).filter((l) => /CapgoUpdater|CapacitorUpdater/.test(l)).map((l) => l.replace(/^\S+\s+\d+\s+\d+\s+/, ''));
+    fs.writeFileSync(path.join(OUT, 'f2-updater-lines.txt'), lines.join('\n'));
+    notes.f2 = { bySelf, secs, tries, last, lines: lines.length };
+    verdict('F2', yn(pend && pend.version === live && live === SW_STAMP), 'waiting build ' + J(pend) + ' ' + (bySelf ? 'taken by the app itself within ' + secs + ' s of the first look' : 'NOT by itself in 90 s; after ' + tries + ' asked-for tr' + (tries === 1 ? 'y' : 'ies') + ' (last answer ' + last + ')') +
+      '; live list version ' + live + ', repo ' + SW_STAMP + '; updater lines ' + lines.length + ' (f2-updater-lines.txt)');
+  });
+
+  // F3: after a restart the app runs the new build and keeps it
+  await check('F3', async () => {
+    home();
+    await sleep(15000); // the web view writes localStorage to disk lazily (block Q, U2)
+    notes.f3pendingBeforeStop = await ev(flagsX + '.pending || null').catch((e) => 'error ' + e.message);
+    sh('am force-stop ' + PKG);
+    await sleep(1500);
+    front();
+    await attach(45000);
+    await sleep(6000); // the page swaps itself into the downloaded bundle (set()), then reloads
+    await waitPage(APP_READY + ' && ' + bundleX + '.then((c) => c.bundle && c.bundle.id !== "builtin")', 40000);
+    await waitPage(APP_READY, 20000);
+    const t0 = Date.now();
+    const cur = await ev(bundleX);
+    const noSheet = await closeSheets();
+    await settings();
+    const stamp = await ev(stampX);
+    await ev('window.__f3 = 1');
+    const wait = t0 + 45000 - Date.now();
+    if (wait > 0) await sleep(wait);
+    let cur2 = null, samePage = null, tried = 'n/a';
+    try { cur2 = await ev(bundleX); samePage = await ev('window.__f3'); tried = await ev(flagsX + '.tried'); } catch (e) { cur2 = { err: e.message }; }
+    const b = cur.bundle || {}, b2 = (cur2 && cur2.bundle) || {};
+    const bad = rawSince(m0).filter((l) => /notifyAppReady was not called|roll ?back/i.test(l));
+    const ok = b.version === live && b.id !== 'builtin' && stamp === live && b2.id === b.id && samePage === 1 && tried === undefined && !bad.length && noSheet;
+    verdict('F3', yn(ok), 'after the restart: bundle id ' + b.id + ' version ' + b.version + '; Settings build ' + stamp + '; no sheet left open ' + noSheet + '; 45 s later: bundle ' + b2.id + ' ' + b2.version + ', same page ' + (samePage === 1) +
+      ', flags.tried ' + J(tried) + '; rollback lines: ' + (bad.length ? short(bad.join(' // '), 300) : 'none'));
+  });
+
+  // F4 (item 56): nothing reads "null" on the Settings tab; the build line is the last thing on it
+  await check('F4', async () => {
+    if (!(await ev('!!document.getElementById("notifyLine")'))) await settings();
+    const stray = await ev(strayX);
+    const last = await ev('(() => { const n = document.getElementById("view").lastChild; return { text: n ? n.textContent : null, el: !!(n && n.nodeType === 1) }; })()');
+    const sw = await ev('!!document.getElementById("swBuild") || /Service worker/i.test(document.getElementById("view").innerText)');
+    await ev('window.scrollTo(0, document.documentElement.scrollHeight)');
+    await sleep(900);
+    screencap('r-f4-settings-bottom.png');
+    verdict('F4', yn(stray.length === 0 && last.el && /· build [0-9a-f]{8}$/.test(last.text || '') && !sw), 'stray words on Settings: ' + J(stray) + '; last thing on the tab: ' + J(last) + '; Service worker line ' + sw + '; r-f4-settings-bottom.png');
+  });
+
+  // F5 (the "Default" category): EVERYTHING Android holds for the app is listed; only the three named categories may be live
+  await check('F5', async () => {
+    await sleep(2000);
+    const ch = channelsAll(), names = liveNames(ch), del = ch.filter((c) => c.deleted);
+    fs.copyFileSync(path.join(OUT, 'r-appsettings-last.txt'), path.join(OUT, 'r-f5-appsettings.txt'));
+    const inPage = await ev(pageChannelsX);
+    notes.f5 = { channels: ch, inPage };
+    verdict('F5', yn(same(names, WANT) && same(inPage, WANT)), 'every channel Android holds for the app: ' + chanText(ch) + '; live [' + names.join(', ') + ']; the plugin\'s own list [' + inPage.join(', ') + ']; deleted ' + del.length +
+      ' (Android\'s own settings screen would add the line "' + del.length + (del.length === 1 ? ' category' : ' categories') + ' deleted")');
+  });
+
+  // F6: the plugin makes "Default" again at every start; after another start the list is the same three
+  await check('F6', async () => {
+    const g = run(ADB, ['shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS']); // for F7 (the sheet was answered "Not now")
+    sh('am force-stop ' + PKG);
+    await sleep(1500);
+    front();
+    await attach(45000);
+    await waitPage(APP_READY, 30000);
+    await sleep(8000);
+    const ch = channelsAll(), names = liveNames(ch), del = ch.filter((c) => c.deleted);
+    const inPage = await ev(pageChannelsX);
+    const stamp = await (async () => { await closeSheets(); await settings(); return ev(stampX); })();
+    verdict('F6', yn(same(names, WANT) && same(inPage, WANT) && stamp === live), 'second start (build ' + stamp + '): ' + chanText(ch) + '; live [' + names.join(', ') + ']; the plugin\'s own list [' + inPage.join(', ') + ']; deleted ' + del.length + '; pm grant: ' + ((g.out + g.err).trim() || 'ok'));
+  });
+
+  // F7: a notification still posts, on "Send reminders"
+  await check('F7', async () => {
+    if (!(await ev('!!document.getElementById("notifyTest")'))) await settings();
+    const line = await ev('(document.getElementById("notifyLine") || {}).textContent || null');
+    await touch('#notifyTest');
+    const n = await waitNotif((x) => x.title === 'Test notification', 10000);
+    const all = channelsAll();
+    const name = n ? ((all.find((c) => c.id === n.channel) || {}).name || '?') : null;
+    verdict('F7', yn(n && name === 'Send reminders'), 'Settings "' + line + '"; ' + (n ? 'posted "' + n.title + '" on channel ' + n.channel + ' ("' + name + '")' : 'no "Test notification" within 10 s'));
+  });
+
+  // F8 (item 57): the two full-height sheets pad their top by 14 px + the status-bar inset the web view reports
+  await check('F8', async () => {
+    const p = await ev('(() => { const now = (cls, css) => { const b = document.createElement("div"); b.className = "backdrop"; b.style.visibility = "hidden"; const e = document.createElement("div"); e.className = cls; if (css) e.style.cssText = css; b.appendChild(e); document.body.appendChild(b); const v = parseFloat(getComputedStyle(e).paddingTop); b.remove(); return v; };' +
+      ' return { inset: now("", "padding-top: env(safe-area-inset-top)"), picker: now("sheet picker"), proof: now("sheet proof-sheet"), plain: now("sheet"), topbar: parseFloat(getComputedStyle(document.querySelector(".topbar")).paddingTop), webview: (navigator.userAgent.match(/Chrome\\/([0-9.]+)/) || [])[1] || null, dpr: devicePixelRatio }; })()');
+    await tab('places');
+    await sleep(600);
+    await touchText('+ Add');
+    const up = await waitFor('document.querySelector(".sheet.picker h3")', 8000);
+    await sleep(800);
+    const h3 = up ? await ev('(() => { const h = document.querySelector(".sheet.picker h3"); return { text: h.textContent, top: Math.round(h.getBoundingClientRect().top * 10) / 10 }; })()') : null;
+    screencap('r-f8-picker.png');
+    if (up) { await touchText('Cancel', '.sheet.picker'); await sleep(500); }
+    const near = (a, b) => Math.abs(a - b) < 0.6;
+    const ok = near(p.picker, 14 + p.inset) && near(p.proof, 14 + p.inset) && near(p.plain, 14) && near(p.topbar, 2 + p.inset) && h3 && h3.top >= p.inset + 13;
+    notes.f8 = { p, h3 };
+    verdict('F8', yn(ok), 'status-bar inset the web view reports: ' + p.inset + ' px (web view ' + p.webview + '); padding-top: picker ' + p.picker + ', proof sheet ' + p.proof + ', a plain sheet ' + p.plain + ', the header ' + p.topbar +
+      '; the picker\'s title ' + (h3 ? J(h3.text) + ' starts ' + h3.top + ' px from the top' : 'did NOT open') + '; r-f8-picker.png');
+  });
+}
+
+
 // ---------- report ----------
 function writeResults(fatal) {
   const ids = CHECKS.map((c) => c[0]).filter(want);
   ids.forEach((id) => { if (!results[id]) verdict(id, 'could not be tested', fatal ? 'not reached: ' + fatal : 'not run'); });
   const list = ids.map((id) => results[id]);
   fs.writeFileSync(path.join(OUT, 'results-q' + SUF + '.json'), J({ phase: PHASE, at: new Date().toISOString(), stamp: SW_STAMP, notes, results: list }, null, 2));
-  const md = ['# Block Q emulator checks, phase ' + PHASE + ' (' + new Date().toISOString() + ')', '', '| id | must | verdict | evidence |', '|---|---|---|---|']
+  const md = ['# Emulator checks (run-native.js), phase ' + PHASE + ' (' + new Date().toISOString() + ')', '', '| id | must | verdict | evidence |', '|---|---|---|---|']
     .concat(list.map((r) => '| ' + r.id + ' | ' + (r.must ? 'must' : 'finding') + ' | ' + r.verdict + ' | ' + r.evidence.replace(/\|/g, '/') + ' |'))
     .concat(['', 'notes: ' + J(notes)]);
   fs.writeFileSync(path.join(OUT, 'RESULTS-Q' + SUF + '.md'), md.join('\n') + '\n');
@@ -921,7 +1116,7 @@ function copyOut() {
 
 (async () => {
   let fatal = null;
-  try { if (PHASE === 1) await phase1(); else if (PHASE === 2) await phase2(); else throw new Error('--phase must be 1 or 2'); } catch (e) { fatal = e.message || String(e); say('FATAL: ' + (e.stack || e)); }
+  try { if (PHASE === 1) await phase1(); else if (PHASE === 2) await phase2(); else if (PHASE === 3) await phase3(); else throw new Error('--phase must be 1, 2 or 3'); } catch (e) { fatal = e.message || String(e); say('FATAL: ' + (e.stack || e)); }
   if (page && page.logs.length) say('page errors seen on the last connection: ' + short(page.logs.join(' | '), 600));
   if (page) page.close();
   if (logcatProc) { try { logcatProc.kill(); } catch (e) { /* ignore */ } }

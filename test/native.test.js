@@ -74,6 +74,14 @@ const fetchOf = (list, seen) => (url, o) => { if (seen) seen.push({ url: String(
     await N.init({ onPerm: () => { permHits++; } });
     ok(C.channels.length === 2 && C.channels.some((c) => c.id === 'reached' && c.name === 'Reached a stop' && c.visibility === 0 && c.importance === 4) && C.channels.some((c) => c.id === 'reminders' && c.name === 'Send reminders' && c.visibility === 0), 'the two notification channels: "Reached a stop" and "Send reminders", both private', C.channels);
     ok(C.calls('LocalNotifications', 'addListener').length === 1 && C.calls('LocalNotifications', 'addListener')[0].o === 'localNotificationActionPerformed', 'one tap listener');
+    {
+      const del = C.calls('LocalNotifications', 'deleteChannel'), order = C.calls('LocalNotifications').map((x) => x.m).filter((m) => /Channel$/.test(m)).join(' ');
+      ok(del.length === 1 && del[0].o && del[0].o.id === 'default', 'the plugin\'s own "Default" channel is deleted, once', JSON.stringify(del.map((x) => x.o)));
+      ok(order === 'createChannel createChannel deleteChannel', 'the delete comes after the two channels are made', order);
+      ok(C.channels.map((c) => c.name).sort().join(' | ') === 'Reached a stop | Send reminders', 'every channel the plugin holds: only the two named ones', C.channels.map((c) => c.id + ' -> ' + c.name).join('; '));
+      await N.init();
+      ok(C.calls('LocalNotifications', 'deleteChannel').length === 1 && C.calls('LocalNotifications', 'createChannel').length === 2, 'a second init() makes and deletes nothing again');
+    }
     ok(N.loc.state() === 'prompt' && w.Notification.permission === 'default', 'first read: location "prompt", notifications "default"');
     const st = await w.navigator.permissions.query({ name: 'geolocation' });
     let changes = 0;

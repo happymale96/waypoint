@@ -20,7 +20,9 @@
  *      and set() at the next open when no day is running. Never next(). Native.ready() = notifyAppReady().
  *
  * Notification channels (the names Android's own settings screen shows): "Reached a stop" (arrival), "Send reminders" (Send the
- * rest, Test); the tracking notice's channel "Day in progress" is named in the Android project's strings.xml.
+ * rest, Test); the tracking notice's channel "Day in progress" is named in the Android project's strings.xml. The notifications
+ * plugin also makes a channel of its own, id "default", name "Default", every time it loads (LocalNotificationManager.kt); nothing
+ * here posts on it, so init() deletes it again at every start. Android then lists three categories and counts one as deleted.
  * Exports: module.exports = {create, arrivalText, idOf, stamped} (node tests) or window.Native = create(window).
  */
 (function (root, factory) {
@@ -353,6 +355,7 @@
         const quiet = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (e) { /* ignore */ } };
         quiet(() => LN().createChannel({ id: CH_REACHED, name: 'Reached a stop', importance: 4, visibility: 0 }));
         quiet(() => LN().createChannel({ id: CH_REMIND, name: 'Send reminders', importance: 4, visibility: 0 }));
+        quiet(() => LN().deleteChannel({ id: 'default' })); // the plugin's own "Default": made again at every load, never used here
         try { LN().addListener('localNotificationActionPerformed', onAction); } catch (e) { /* ignore */ }
         if (doc && doc.addEventListener) doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'visible') refresh(); });
       }

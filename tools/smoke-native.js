@@ -46,6 +46,12 @@ const PIN = Date.UTC(2026, 11, 5, 1, 0, 0); // 5 Dec 2026 09:00 MYT
 const HOME = { id: 'home', name: 'Home (Bloomsvale)', address: 'Bloomsvale', lat: 3.076, lng: 101.661, type: 'home', dwellMin: 0, closedWindows: [] };
 const place = (id, name, lat, lng, type) => ({ id, name, address: name + ' St', lat, lng, type: type || 'factory', dwellMin: 10, closedWindows: [] });
 const job = (id, o) => Object.assign({ id, pickups: [], inHandItem: '', deliveryPlaceId: null, notes: '', urgent: false, urgentRank: 0, arriveBefore: null, arriveAfter: null, status: 'pending', doneAt: null }, o);
+// block R. STRAY: every bare text node in the tab that reads "null" or "undefined" (what append() writes for a value that is not a node).
+const STRAY = '(() => { const out = []; const w = document.createTreeWalker(document.getElementById("view"), NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const t = n.textContent.trim(); if (t === "null" || t === "undefined") out.push(t + " in <" + n.parentElement.tagName.toLowerCase() + ">"); } return out; })()';
+// PADS: the padding-top the stylesheet gives the two full-height sheets (as written), and what each computes to here (no status-bar inset in a desktop browser).
+const PADS = '(() => { const o = {}; for (const s of document.styleSheets) { let rules = []; try { rules = s.cssRules; } catch (e) { continue; } for (const r of rules) { if (r.selectorText === ".sheet.picker") o.picker = r.style.paddingTop; if (r.selectorText === ".sheet.proof-sheet") o.proof = r.style.paddingTop; } }' +
+  ' const now = (cls) => { const b = document.createElement("div"); b.className = "backdrop"; b.style.visibility = "hidden"; const e = document.createElement("div"); e.className = cls; b.appendChild(e); document.body.appendChild(b); const v = getComputedStyle(e).paddingTop; b.remove(); return v; };' +
+  ' o.pickerNow = now("sheet picker"); o.proofNow = now("sheet proof-sheet"); o.plainNow = now("sheet"); return o; })()';
 const CAMOZZI = place('camozzi', 'Camozzi Malaysia Sdn Bhd', 3.14, 101.661, 'supplier');
 const SEED = {
   'waypoint:settings:main': { googleKey: '', tomtomKey: 'test-tomtom', seeded: true, defaultLang: 'ms', nav: 'waze', driverName: 'Calvin', autoReach: true, keepScreenOn: false, lunchBreakOn: false, afterStop: 'off', homePlaceId: 'home', proofCaptionFirst: false },
@@ -239,6 +245,8 @@ async function main() {
     await tab('settings');
     check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 80 m and stopped (app open)", 'the auto-Reached tick box keeps "(app open)"');
     check(await ev('!!document.getElementById("swBuild") && !document.getElementById("bgLine")'), 'the Service worker line is there; no Background location line');
+    check((await ev(STRAY)).length === 0, 'browser Settings: no stray "null" or "undefined" on the tab', await ev(STRAY));
+    { const p = await ev(PADS); check(p.picker === 'calc(14px + env(safe-area-inset-top))' && p.proof === 'calc(14px + env(safe-area-inset-top))' && p.pickerNow === '14px' && p.proofNow === '14px' && p.plainNow === '14px', 'the two full-height sheets pad their top by 14px + the status-bar inset (14px here); a plain sheet keeps 14px', p); }
     await clickText('Export JSON');
     await waitFor('window.__downloads.length === 1', 'the <a download>');
     check(/^waypoint-2026-12-05\.json$/.test((await ev('window.__downloads'))[0]) && (await bannerText()) === null, 'Export JSON: an <a download> named waypoint-2026-12-05.json, no notice');
@@ -257,7 +265,8 @@ async function main() {
     await waitFor('window.__updFetch === 1', 'the update list request');
     check((await cap('CapacitorUpdater', 'download')).length === 0 && (await cap('CapacitorUpdater', 'set')).length === 0, 'the update list is asked for once; no list there -> nothing downloaded, nothing swapped');
     const ch = await ev('Capacitor.__.channels.map((c) => c.name).sort().join(" | ")');
-    check(ch === 'Reached a stop | Send reminders', 'notification channels: "Reached a stop" and "Send reminders"', ch);
+    check(ch === 'Reached a stop | Send reminders', 'notification channels, every one the plugin holds: "Reached a stop" and "Send reminders" (its own "Default" is gone)', ch);
+    { const del = await cap('LocalNotifications', 'deleteChannel'); check(del.length === 1 && del[0] && del[0].id === 'default', 'the plugin\'s "Default" channel is deleted once at start', del); }
 
     await waitFor('document.getElementById("bgSheet")', 'the location sheet');
     if (SHOTS) await sleep(3300); // a load-time message closes first
@@ -289,6 +298,10 @@ async function main() {
     await tab('settings');
     check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 80 m and stopped", 'the auto-Reached tick box has no "(app open)"');
     check(await ev('!document.getElementById("swBuild")') && /L-Tech Waypoint v.* · build [0-9a-f]{8}$/.test(await ev('[...document.querySelectorAll("#view > .muted")].map((e) => e.textContent).find((t) => /build/.test(t))')), 'no Service worker line; the build stamp stays');
+    check((await ev(STRAY)).length === 0, 'native Settings: no stray "null" or "undefined" on the tab (item 56)', await ev(STRAY));
+    { const last = await ev('(() => { const v = document.getElementById("view"); const n = v.lastChild; return { text: n && n.textContent, el: !!(n && n.nodeType === 1) }; })()');
+      check(last.el && /^L-Tech Waypoint v.* · build [0-9a-f]{8}$/.test(last.text), 'the build line is the last thing on the native Settings tab', last); }
+    { const p = await ev(PADS); check(p.picker === 'calc(14px + env(safe-area-inset-top))' && p.proof === 'calc(14px + env(safe-area-inset-top))' && p.pickerNow === '14px' && p.proofNow === '14px', 'the shell gets the same sheet padding rule (item 57)', p); }
     const bgLine = () => ev('document.getElementById("bgLine").textContent + " [" + document.getElementById("bgBtn").textContent + "]"');
     check(await bgLine() === 'Background location: on [Turn off]', 'Settings: "Background location: on" with Turn off', await bgLine());
     const row = await ev('(() => { const r = document.querySelector(".bg-row"), l = document.getElementById("bgLine"), b = document.getElementById("bgBtn"), c = document.getElementById("reachedCard").getBoundingClientRect(); return { oneLine: l.getBoundingClientRect().height < 30, inCard: b.getBoundingClientRect().right <= c.right, in: !!r.closest("#reachedCard") }; })()');

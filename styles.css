@@ -98,7 +98,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; min-
 a.btn.primary { background: var(--brand); color: var(--brand-text); border-color: var(--brand); }
 a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 /* place picker: input on top, results scroll, sized to the visual viewport (see app.js fit()) */
-.sheet.picker { display: flex; flex-direction: column; height: 100%; max-height: 100%; overflow: hidden; }
+.sheet.picker { display: flex; flex-direction: column; height: 100%; max-height: 100%; overflow: hidden; padding-top: calc(14px + env(safe-area-inset-top)); }
 .picker-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .picker-status { min-height: 24px; margin: 6px 2px 0; }
 .picker-status.error { color: var(--danger); font-weight: 600; }
@@ -340,7 +340,7 @@ button.send-group.lead .wa-glyph { width: 20px; height: 20px; margin: 0; }
 button.send-group.lead.sent { background: var(--chip); border-color: var(--border); color: var(--muted); font-size: 16px; font-weight: 700; }
 .card.stop.done.compact .title { font-size: 17px; font-weight: 700; }
 .backdrop.proof-back { align-items: stretch; }
-.sheet.proof-sheet { max-width: none; max-height: none; height: 100%; border-radius: 0; display: flex; flex-direction: column; gap: 10px; }
+.sheet.proof-sheet { max-width: none; max-height: none; height: 100%; border-radius: 0; display: flex; flex-direction: column; gap: 10px; padding-top: calc(14px + env(safe-area-inset-top)); }
 .sheet.proof-sheet > div { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; }
 .proof-items .act { margin: 0; }
 .proof-take { display: flex; gap: 8px; }
