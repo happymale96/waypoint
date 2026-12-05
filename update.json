@@ -1,10 +1,10 @@
 {
- "version": "3ca91f91",
- "at": "2026-12-05T13:03:55.564Z",
+ "version": "629a9e74",
+ "at": "2026-12-05T17:44:13.143Z",
  "files": [
   {
    "file_name": "app.js",
-   "file_hash": "8d25f6464226474eab0c13ca4b8e09043ec12a7d3cc3ec4e78b8a3e19d76e9ca",
+   "file_hash": "d10de3e21f04b38ebef39f7a2da89e912e6842f5d24d8ff954b57430f75e756a",
    "download_url": "https://happymale96.github.io/waypoint/app.js"
   },
   {
@@ -129,7 +129,7 @@
   },
   {
    "file_name": "native.js",
-   "file_hash": "fe4fbeff277b2e0806bae7e73647710b91269734403b1919f6e7d61fda5c124b",
+   "file_hash": "21ffce4a28b89c3e0cf889c2e23b4132bacbc7021639a9bcfec7aad75c57ac74",
    "download_url": "https://happymale96.github.io/waypoint/native.js"
   },
   {
@@ -189,7 +189,7 @@
   },
   {
    "file_name": "sw.js",
-   "file_hash": "a3732a691160167b4a0d5c9d4f78f76c14f9a5ecd975c5069ec5e23702772014",
+   "file_hash": "5a2e635765a278ddab0fca9912f519deb1836aa84da76499b845e4b4fb826d3e",
    "download_url": "https://happymale96.github.io/waypoint/sw.js"
   },
   {

@@ -355,7 +355,7 @@
         const quiet = (fn) => { try { Promise.resolve(fn()).catch(() => {}); } catch (e) { /* ignore */ } };
         quiet(() => LN().createChannel({ id: CH_REACHED, name: 'Reached a stop', importance: 4, visibility: 0 }));
         quiet(() => LN().createChannel({ id: CH_REMIND, name: 'Send reminders', importance: 4, visibility: 0 }));
-        quiet(() => LN().deleteChannel({ id: 'default' })); // the plugin's own "Default": made again at every load, never used here
+        quiet(() => LN().createChannel({ id: 'default', name: 'Other', importance: 3 })); // the plugin's own "Default" (made again at every load, never used here) gets a plain name. Never deleted: Android would print "1 category deleted"
         try { LN().addListener('localNotificationActionPerformed', onAction); } catch (e) { /* ignore */ }
         if (doc && doc.addEventListener) doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'visible') refresh(); });
       }

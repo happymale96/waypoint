@@ -906,7 +906,7 @@ async function phase2() {
     let cur2 = null, same = null, tried = 'n/a';
     try { cur2 = await ev('Capacitor.Plugins.CapacitorUpdater.current()'); same = await ev('window.__u2'); tried = await ev(flagsX + '.tried'); } catch (e) { cur2 = { err: e.message }; }
     const b = cur.bundle || {}, b2 = (cur2 && cur2.bundle) || {};
-    const bad = rawSince(m0).filter((l) => /notifyAppReady was not called|roll ?back/i.test(l));
+    const bad = rawSince(m0).filter((l) => /CapgoUpdater|CapacitorUpdater/.test(l) && /notifyAppReady was not called|roll ?back/i.test(l)); // updater lines only
     const ok = b.version === live && b.id !== 'builtin' && !!w && tabs.length === 4 && stamp === live && b2.id === b.id && same === 1 && tried === undefined && !bad.length;
     verdict('U2', yn(ok), 'current() bundle id ' + b.id + ' version ' + b.version + '; title ' + (w ? 'drawn' : 'NOT found') + ', tabs [' + tabs.join(', ') + ']; Settings build ' + stamp + '; 45 s later: bundle ' + b2.id + ' ' + b2.version + ', same page ' + (same === 1) + ', flags.tried ' + J(tried) + '; rollback lines: ' + (bad.length ? short(bad.join(' // '), 200) : 'none'));
   });
@@ -919,7 +919,22 @@ async function phase2() {
   });
 }
 
-// ---------- phase 3 (block R): the road an app-only fix takes to the phone ----------
+// The app looks for an update once when it opens; its next look is 30 min later. Block R: the emulator's network came up about 15 s
+// after that first look. So wait (up to 90 s) until Android reports a validated network before the app is opened. Never fatal.
+async function waitNetwork() {
+  const t0 = Date.now();
+  let up = false;
+  while (Date.now() - t0 < 90000) {
+    const d = sh('dumpsys connectivity');
+    if (/&VALIDATED\b|\bVALIDATED&/.test(d)) { up = true; break; }
+    await sleep(3000);
+  }
+  notes.network = (up ? 'validated' : 'NOT seen as validated') + ' after ' + Math.round((Date.now() - t0) / 1000) + ' s';
+  say('emulator network before the first open: ' + notes.network);
+  if (up) await sleep(3000);
+}
+
+// ---------- phase 3 (blocks R, S): the road an app-only fix takes to the phone ----------
 // The OLD app (the build inside the APK that is on the phone) is installed fresh, takes the live update list by itself and, after a
 // restart, runs the new build. Then block R's three fixes are looked at in the real shell. No Android dialog is driven here: the two
 // first-open sheets are answered "Not now" inside the page.
@@ -928,7 +943,7 @@ async function phase3() {
   const OLD_APK = (args.find((a) => a.startsWith('--apk=')) || '').slice(6) || path.join(T, 'out', 'waypoint-debug-' + OLD_BUILD + '.apk');
   if (!fs.existsSync(OLD_APK)) throw new Error('the old debug APK is not there: ' + OLD_APK);
   if (SW_STAMP === OLD_BUILD) throw new Error('the repo is still on the old build ' + OLD_BUILD + ': nothing to update to');
-  const WANT = ['Day in progress', 'Reached a stop', 'Send reminders'];
+  const WANT = ['Day in progress', 'Other', 'Reached a stop', 'Send reminders']; // block S: the plugin's own channel stays, renamed "Other"; nothing may be deleted
   const liveNames = (list) => list.filter((c) => !c.deleted).map((c) => c.name).sort();
   const chanText = (list) => list.map((c) => c.id + ' -> ' + c.name + (c.deleted ? ' (deleted)' : '')).join('; ') || 'none';
   const same = (a, b) => J(a) === J(b);
@@ -956,6 +971,7 @@ async function phase3() {
   const m0 = rawMark();
   const live = await (async () => { try { const t = await (await fetch('https://happymale96.github.io/waypoint/update.json?v=' + Date.now())).json(); return t.version; } catch (e) { return null; } })();
   say('live update.json version: ' + live + '; repo sw.js: ' + SW_STAMP + '; old build: ' + OLD_BUILD);
+  await waitNetwork();
   front();
   await attach(45000);
   await waitPage(APP_READY, 30000);
@@ -967,9 +983,12 @@ async function phase3() {
     await settings();
     const stamp = await ev(stampX), stray = await ev(strayX), cur = await ev(bundleX);
     const ch = channelsAll();
-    notes.f1 = { stamp, stray, channels: ch };
-    verdict('F1', yn(stamp === OLD_BUILD && cur.bundle && cur.bundle.id === 'builtin' && closed), 'fresh install of the old app: Settings build ' + stamp + ', bundle ' + (cur.bundle && cur.bundle.id) +
-      '; first-open sheet ' + (sheet ? 'came up' : 'did NOT come up') + ', sheets answered "Not now" and closed: ' + closed + '; the faults as on the phone - stray words on Settings: ' + J(stray) + '; channels: ' + chanText(ch));
+    await ev('Capacitor.Plugins.LocalNotifications.deleteChannel({ id: "default" }).then(() => 1)'); // the phone's state after build 3ca91f91
+    await sleep(1500);
+    const ch1 = channelsAll();
+    notes.f1 = { stamp, stray, channels: ch, afterDelete: ch1 };
+    verdict('F1', yn(stamp === OLD_BUILD && cur.bundle && cur.bundle.id === 'builtin' && closed && ch1.filter((c) => c.deleted).length === 1), 'fresh install of the old app: Settings build ' + stamp + ', bundle ' + (cur.bundle && cur.bundle.id) +
+      '; first-open sheet ' + (sheet ? 'came up' : 'did NOT come up') + ', sheets answered "Not now" and closed: ' + closed + '; the faults as on the phone - stray words on Settings: ' + J(stray) + '; channels: ' + chanText(ch) + '; after the driver deleted "default" inside the page (the phone\'s state on 3ca91f91): ' + chanText(ch1));
   });
 
   // F2: the old app takes the new build from the live list by itself (its own check at open)
@@ -1037,18 +1056,18 @@ async function phase3() {
     verdict('F4', yn(stray.length === 0 && last.el && /· build [0-9a-f]{8}$/.test(last.text || '') && !sw), 'stray words on Settings: ' + J(stray) + '; last thing on the tab: ' + J(last) + '; Service worker line ' + sw + '; r-f4-settings-bottom.png');
   });
 
-  // F5 (the "Default" category): EVERYTHING Android holds for the app is listed; only the three named categories may be live
+  // F5 (the "Default" category, block S): EVERYTHING Android holds for the app is listed; live must be the three named categories and "Other"; none deleted
   await check('F5', async () => {
     await sleep(2000);
     const ch = channelsAll(), names = liveNames(ch), del = ch.filter((c) => c.deleted);
     fs.copyFileSync(path.join(OUT, 'r-appsettings-last.txt'), path.join(OUT, 'r-f5-appsettings.txt'));
     const inPage = await ev(pageChannelsX);
     notes.f5 = { channels: ch, inPage };
-    verdict('F5', yn(same(names, WANT) && same(inPage, WANT)), 'every channel Android holds for the app: ' + chanText(ch) + '; live [' + names.join(', ') + ']; the plugin\'s own list [' + inPage.join(', ') + ']; deleted ' + del.length +
+    verdict('F5', yn(same(names, WANT) && same(inPage, WANT) && del.length === 0), 'every channel Android holds for the app: ' + chanText(ch) + '; live [' + names.join(', ') + ']; the plugin\'s own list [' + inPage.join(', ') + ']; deleted ' + del.length +
       ' (Android\'s own settings screen would add the line "' + del.length + (del.length === 1 ? ' category' : ' categories') + ' deleted")');
   });
 
-  // F6: the plugin makes "Default" again at every start; after another start the list is the same three
+  // F6: the plugin makes "Default" again at every start; after another start the list is the same four, still none deleted
   await check('F6', async () => {
     const g = run(ADB, ['shell', 'pm', 'grant', PKG, 'android.permission.POST_NOTIFICATIONS']); // for F7 (the sheet was answered "Not now")
     sh('am force-stop ' + PKG);
@@ -1060,7 +1079,7 @@ async function phase3() {
     const ch = channelsAll(), names = liveNames(ch), del = ch.filter((c) => c.deleted);
     const inPage = await ev(pageChannelsX);
     const stamp = await (async () => { await closeSheets(); await settings(); return ev(stampX); })();
-    verdict('F6', yn(same(names, WANT) && same(inPage, WANT) && stamp === live), 'second start (build ' + stamp + '): ' + chanText(ch) + '; live [' + names.join(', ') + ']; the plugin\'s own list [' + inPage.join(', ') + ']; deleted ' + del.length + '; pm grant: ' + ((g.out + g.err).trim() || 'ok'));
+    verdict('F6', yn(same(names, WANT) && same(inPage, WANT) && del.length === 0 && stamp === live), 'second start (build ' + stamp + '): ' + chanText(ch) + '; live [' + names.join(', ') + ']; the plugin\'s own list [' + inPage.join(', ') + ']; deleted ' + del.length + '; pm grant: ' + ((g.out + g.err).trim() || 'ok'));
   });
 
   // F7: a notification still posts, on "Send reminders"

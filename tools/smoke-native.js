@@ -265,8 +265,8 @@ async function main() {
     await waitFor('window.__updFetch === 1', 'the update list request');
     check((await cap('CapacitorUpdater', 'download')).length === 0 && (await cap('CapacitorUpdater', 'set')).length === 0, 'the update list is asked for once; no list there -> nothing downloaded, nothing swapped');
     const ch = await ev('Capacitor.__.channels.map((c) => c.name).sort().join(" | ")');
-    check(ch === 'Reached a stop | Send reminders', 'notification channels, every one the plugin holds: "Reached a stop" and "Send reminders" (its own "Default" is gone)', ch);
-    { const del = await cap('LocalNotifications', 'deleteChannel'); check(del.length === 1 && del[0] && del[0].id === 'default', 'the plugin\'s "Default" channel is deleted once at start', del); }
+    check(ch === 'Other | Reached a stop | Send reminders', 'notification channels, every one the plugin holds: "Reached a stop", "Send reminders" and its own one renamed "Other" (no "Default")', ch);
+    { const del = await cap('LocalNotifications', 'deleteChannel'); check(del.length === 0, 'no notification channel is deleted at start', del); }
 
     await waitFor('document.getElementById("bgSheet")', 'the location sheet');
     if (SHOTS) await sleep(3300); // a load-time message closes first
