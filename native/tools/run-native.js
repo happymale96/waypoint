@@ -1019,7 +1019,7 @@ async function phase3() {
     let cur2 = null, samePage = null, tried = 'n/a';
     try { cur2 = await ev(bundleX); samePage = await ev('window.__f3'); tried = await ev(flagsX + '.tried'); } catch (e) { cur2 = { err: e.message }; }
     const b = cur.bundle || {}, b2 = (cur2 && cur2.bundle) || {};
-    const bad = rawSince(m0).filter((l) => /notifyAppReady was not called|roll ?back/i.test(l));
+    const bad = rawSince(m0).filter((l) => /CapgoUpdater|CapacitorUpdater/.test(l) && /notifyAppReady was not called|roll ?back/i.test(l)); // updater lines only: Android's RollbackManager logs the uninstall
     const ok = b.version === live && b.id !== 'builtin' && stamp === live && b2.id === b.id && samePage === 1 && tried === undefined && !bad.length && noSheet;
     verdict('F3', yn(ok), 'after the restart: bundle id ' + b.id + ' version ' + b.version + '; Settings build ' + stamp + '; no sheet left open ' + noSheet + '; 45 s later: bundle ' + b2.id + ' ' + b2.version + ', same page ' + (samePage === 1) +
       ', flags.tried ' + J(tried) + '; rollback lines: ' + (bad.length ? short(bad.join(' // '), 300) : 'none'));
