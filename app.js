@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '629a9e74'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'c32c4643'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1797,6 +1797,12 @@
         ? [DL.recordFuel(day, Object.assign({ nowIso, stopId: stop.placeId, name: (coordPlace(stop.placeId) || {}).name || '', places: Object.assign({}, S.plan && S.plan.ctx.places, S.places) }, rch))]
         : DL.recordDone(day, Object.assign({ nowIso, stopId: stop.placeId, actions: stop.actions, places: Object.assign({}, S.plan && S.plan.ctx.places, S.places),
           proof: proof ? Proof.summaryOf(proof) : null, proofJobIds: proof ? proof.jobIds || [] : [] }, rch));
+      if (stop.fuel) { // item 59: the real times go on the search that added this station (the next stop's Reached is in its own DONE)
+        const fp = coordPlace(stop.placeId) || {}, fi = plan ? plan.stops.findIndex((x) => x.fuel) : -1;
+        const nx = fi >= 0 ? plan.stops.slice(fi + 1).find((x) => !x.status && !x.fuel) : null;
+        DL.fuelSearchDone(day, { placeId: fp.placeId || null, name: fp.name || '', doneAt: nowIso, reachedAt: rch.reachedAt, reachedSource: rch.reachedSource, navStartedAt: rch.navStartedAt,
+          prevStopId: lastG ? lastG.stopId : null, prevDoneAt: lastG ? lastG.t : null, nextStopId: nx ? nx.placeId : 'end' });
+      }
       if (plan && prev && to) holdDriven(day, plan, prev, to, coord, nowMs); // keep the leg just driven (zero requests)
       bgSaveDay(day);
       attachFix(evs, day);
@@ -3702,7 +3708,7 @@
   function proofSettingsCard(s) {
     const line = h('div', { class: 'muted', id: 'proofLine' }, 'Checking…');
     Promise.all([Proof.usage().catch(() => ({ count: 0, bytes: 0 })), Proof.persisted()]).then(([u, prot]) => {
-      line.textContent = u.count + (u.count === 1 ? ' delivery' : ' deliveries') + ' · ' + (u.bytes / 1048576).toFixed(1) + ' MB on this phone · kept 2 years · storage: ' + (prot ? 'protected' : 'not protected');
+      line.textContent = u.count + (u.count === 1 ? ' delivery' : ' deliveries') + ' · ' + (u.bytes / 1048576).toFixed(1) + ' MB on this phone · kept 2 years' + (Native.inShell ? '' : ' · storage: ' + (prot ? 'protected' : 'not protected')); // item 58: the WebView can never grant persist(), so the native app ends at "kept 2 years"
     });
     return h('div', { class: 'card', id: 'proofCard' }, h('h2', { style: 'margin-top:0' }, 'Proof of delivery'), line,
       h('div', { class: 'muted', id: 'scanModelLine' }, scanModelText()),
@@ -4176,10 +4182,24 @@
     if (!s.tomtomKey) { banner('TomTom API key missing — add it in Settings. (The fuel stop is chosen by travel time.)', 'error'); return; }
     fuelBusy = true;
     let cancelled = false;
-    const sh = openSheet(plan0.stops.some((x) => x.fuel) ? 'Change fuel stop' : 'Add fuel stop', () => { cancelled = true; fuelBusy = false; });
+    // item 59: ONE record per search in that day's record (day.fuelSearches), written when the sheet closes: Add, Cancel or a failure
+    const change = plan0.stops.some((x) => x.fuel);
+    const lg = { at: new Date().toISOString(), done: false, stages: null, reuse: false, sorted: [], times: null, estAdded: null, cur: 0, taps: 0 };
+    const endSearch = (outcome, note) => {
+      if (lg.done) return;
+      lg.done = true;
+      try {
+        const now = Date.now(), day = dayFor(now, true);
+        const rec = Fuel.searchRecord({ at: lg.at, brand, change, reused: lg.reuse, pts, legs, stages: lg.stages || {}, sorted: lg.sorted, times: lg.times, estAdded: lg.estAdded });
+        rec.outcome = outcome; rec.addedRank = outcome === 'added' ? lg.cur + 1 : null; rec.nextBestTaps = lg.taps; rec.note = note || ''; rec.endedAt = new Date(now).toISOString();
+        DL.recordFuelSearch(day, rec);
+        bgSaveDay(day);
+      } catch (e) { /* never break the fuel sheet */ }
+    };
+    const sh = openSheet(change ? 'Change fuel stop' : 'Add fuel stop', () => { cancelled = true; fuelBusy = false; endSearch('cancelled'); });
     const status = h('div', { class: 'muted', id: 'fuelStatus', role: 'status' }, 'Starting…');
     sh.body.append(status, h('div', { class: 'sticky-actions' }, h('button', { onclick: sh.close }, 'Cancel')));
-    const fail = (msg) => { sh.close(); banner(msg, 'error'); };
+    const fail = (msg) => { endSearch('failed', msg); sh.close(); banner(msg, 'error'); };
     try {
       // --- 4b: search the whole remaining route (unless a search of this same route finished under 10 minutes ago) ---
       const samples = Fuel.samplePoints(pts, 4, 50);
@@ -4191,6 +4211,7 @@
       let searched = reuse ? fuelRun.searched : 0, rememberedOnly = false, failNote = '';
       // stage counts of this search (Export JSON: fuelLastSearch; no UI): found -> after the name filter -> after the merge -> shortlisted -> timed
       const stages = { at: new Date().toISOString(), brand, routePoints: pts.length, searchPoints: samples.length, searched: 0, found: 0, afterFilter: 0, afterMerge: null, candidates: 0, shortlisted: 0, timed: 0, requests: 0, reused: reuse };
+      lg.stages = stages; lg.reuse = reuse;
       if (!reuse) {
         if (!s.googleKey || navigator.onLine === false || budget < 1) rememberedOnly = true;
         else {
@@ -4226,6 +4247,7 @@
       const addedMin = (c) => Fuel.estAddedMin(c.a, c.station, c.b, Budget.speedFor, Budget.ROAD_FACTOR);
       const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b) => { const r = await ttLeg(a, b, null); return r && r.seconds != null ? r.seconds / 60 : null; }, 8, 16, { addedMin });
       stages.shortlisted = pick.sorted.length; stages.timed = pick.sorted.filter((c) => c.detourMin != null).length; stages.requests = pick.requests;
+      lg.sorted = pick.sorted; lg.times = pick.times; lg.estAdded = addedMin;
       saveStages();
       if (cancelled) return;
       const fzs = {};
@@ -4245,8 +4267,8 @@
           rememberedOnly ? h('div', { class: 'muted fuel-small', id: 'fuelNote' }, (failNote ? failNote + ' - ' : '') + 'Using remembered stations only') : null,
           limited && !reuse ? h('div', { class: 'muted fuel-small', id: 'fuelLimited' }, 'Search limited today (Places daily guard) - result may not be the best') : null,
           h('div', { class: 'sticky-actions' },
-            h('button', { class: 'primary', id: 'fuelAdd', onclick: async () => { const pick = sorted[cur]; sh.close(); await commitFuel(pick, fzOf(pick.station)); } }, 'Add'),
-            h('button', { id: 'fuelNext', disabled: sorted.length < 2, onclick: () => { cur = (cur + 1) % sorted.length; draw(); } }, 'Next best'),
+            h('button', { class: 'primary', id: 'fuelAdd', onclick: async () => { const pick = sorted[cur]; lg.cur = cur; endSearch('added'); sh.close(); await commitFuel(pick, fzOf(pick.station)); } }, 'Add'),
+            h('button', { id: 'fuelNext', disabled: sorted.length < 2, onclick: () => { cur = (cur + 1) % sorted.length; lg.cur = cur; lg.taps++; draw(); } }, 'Next best'),
             h('button', { id: 'fuelCancel', onclick: sh.close }, 'Cancel')),
         ].filter(Boolean));
       };

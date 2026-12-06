@@ -206,6 +206,33 @@
   // The added-minutes text on the sheet: "+N min", or "time not available" when any of the three legs is missing (never "+0").
   const detourText = (c) => (c && c.detourMin != null && isFinite(c.detourMin) ? '+' + Math.max(0, Math.round(c.detourMin)) + ' min' : 'time not available');
 
+  // Item 59 (7 Dec 2026): the record of ONE fuel search, kept in that day's record (day.fuelSearches, DayLog.recordFuelSearch) so
+  // a past search can be checked from Export JSON. Nothing on screen reads it. o: {at, brand, change (the sheet was "Change fuel
+  // stop"), reused (the 10-minute reuse), pts (the remaining route, keyed points), legs (allowed legs), stages (the stage counts),
+  // sorted (realTimeShortlist rows, in the order the sheet shows them), times (Map "a>b" -> minutes), estAdded(c) -> minutes}.
+  // Minutes rounded to 0.1. shortlist[k].from / .to are indices into route (the leg the station sits on). outcome / addedRank /
+  // nextBestTaps / note / endedAt are filled when the sheet closes (DayLog.recordFuelSearch); actual at the fuel stop's DONE.
+  const r1 = (v) => (v == null || !isFinite(v) ? null : Math.round(v * 10) / 10);
+  function searchRecord(o) {
+    const pts = o.pts || [], times = o.times || new Map();
+    const tm = (p, q) => (!p || !q ? null : p.key === q.key ? 0 : times.has(p.key + '>' + q.key) ? times.get(p.key + '>' + q.key) : null);
+    const ix = (p) => pts.findIndex((x) => p && x.key === p.key);
+    return {
+      v: 1, at: o.at, brand: o.brand || '', change: !!o.change, reused: !!o.reused,
+      route: pts.map((p) => ({ role: p.role || null, id: p.id || null, name: p.name || '', lat: p.lat, lng: p.lng, urgent: !!p.urgent })),
+      legs: (o.legs || []).map((l) => l.index),
+      stages: Object.assign({}, o.stages || {}),
+      shortlist: (o.sorted || []).map((c, k) => ({
+        rank: k + 1, name: (c.station && c.station.name) || '', placeId: (c.station && c.station.placeId) || null,
+        address: (c.station && c.station.address) || '', lat: c.station && c.station.lat, lng: c.station && c.station.lng,
+        from: ix(c.a), to: ix(c.b), between: [(c.a && c.a.name) || '', (c.b && c.b.name) || ''],
+        inMin: r1(tm(c.a, c.station)), outMin: r1(tm(c.station, c.b)), directMin: r1(tm(c.a, c.b)),
+        addedMin: r1(c.detourMin), estAddedMin: r1(typeof o.estAdded === 'function' ? o.estAdded(c) : null),
+      })),
+      outcome: null, addedRank: null, nextBestTaps: 0, note: '', endedAt: null, actual: null,
+    };
+  }
+
   // How many Places searches this tap may make.
   function searchBudget(needed, maxPerTap, callsToday, dailyGuard) {
     dailyGuard = dailyGuard == null ? DAILY_GUARD : dailyGuard;
@@ -320,6 +347,6 @@
   return {
     DAILY_GUARD, REUSE_MS, FUEL_ID,
     haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText, estAddedMin, rankByAdded,
-    searchBudget, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, stationsOfBrand, mapLimit,
+    searchBudget, searchRecord, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, stationsOfBrand, mapLimit,
   };
 });

@@ -324,6 +324,30 @@
     return appendEvent(day, Object.assign({ t: info.nowIso, type: 'done', jobId: null, stopId: info.stopId, kind: FUEL_KIND, item: info.name || '' }, reachedFields(info)));
   }
   const isFuelGroup = (g) => g.events.some((e) => e.kind === FUEL_KIND);
+  // Item 59 (7 Dec 2026): every fuel search of the day, added, cancelled or failed, in day.fuelSearches (made on first use, so
+  // older records and newDay() are unchanged; Export / Import carry the record whole). rec = Fuel.searchRecord(...) with its
+  // outcome filled in. Never an event: nothing that reads day.events sees it. -> rec
+  function recordFuelSearch(day, rec) {
+    if (!Array.isArray(day.fuelSearches)) day.fuelSearches = [];
+    day.fuelSearches.push(rec);
+    return rec;
+  }
+  // At the fuel stop's DONE: the real times go on the LAST added search whose added station is this one (by placeId, else by
+  // name). info: {placeId, name, doneAt (ISO), reachedAt (ms|null), reachedSource, navStartedAt (ms|null), prevStopId,
+  // prevDoneAt (ISO|null), nextStopId ('end' = the end point)}. A second DONE (after an Undo) overwrites it. -> the record | null
+  function fuelSearchDone(day, info) {
+    const list = (day && day.fuelSearches) || [];
+    const iso = (v) => (v == null || !isFinite(v) ? null : new Date(v).toISOString());
+    for (let i = list.length - 1; i >= 0; i--) {
+      const r = list[i], a = r && r.outcome === 'added' && r.addedRank ? (r.shortlist || [])[r.addedRank - 1] : null;
+      if (!a) continue;
+      if (info.placeId ? a.placeId !== info.placeId : a.name !== info.name) continue;
+      r.actual = { prevStopId: info.prevStopId || null, prevDoneAt: info.prevDoneAt || null, navAt: iso(info.navStartedAt),
+        reachedAt: iso(info.reachedAt), reachedSource: info.reachedSource || null, doneAt: info.doneAt, nextStopId: info.nextStopId || null };
+      return r;
+    }
+    return null;
+  }
   function recordUndo(day, info) { // info: {nowIso, stopId}
     return appendEvent(day, { t: info.nowIso, type: 'undo', stopId: info.stopId });
   }
@@ -1015,7 +1039,7 @@
     SCHEMA, KEEP_DAYS, REASONS, CSV_HEADER, CANCELLED, repair25Nov, repair27Nov, runNov27RepairOnce,
     NAV_RULE_FROM, NAV_SAME_M, navRuleOn, navReplaces, navCandidate, navStart, departState, firstReachOrDone, skipsOf, distM,
     dateKey, fmtDate, fmtTime, fmtDur, fmtKm, addDaysKey, dayStartMs, ageDays,
-    newDay, appendEvent, recordPlan, recordReplan, recordDone, splitSnap, unsplitSnap, recordFuel, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
+    newDay, appendEvent, recordPlan, recordReplan, recordDone, splitSnap, unsplitSnap, recordFuel, recordFuelSearch, fuelSearchDone, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
     ptKey, legKey, seqKey, legFromMatrices, captureLeg, holdLeg, legsFrom, missingLegs, routedPairs, plannedFromMatrices,
     summarise, closeDay, reopenDay, refreshTotals, recordFor, activityKey, hasActivity, isEmptyRecord, openDayKey, endDay, lastEventIso, closePastDay, isPastOpen, C29, cleanup29Plan,
     REPAIR_VERSION, repairHistory, runRepairOnce, exportPayload, importPayload, pruneDates, weekRange, weekTotals, historyKeys, toCSV, csvCell, toWhatsApp,

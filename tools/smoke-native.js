@@ -246,6 +246,9 @@ async function main() {
     check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 80 m and stopped (app open)", 'the auto-Reached tick box keeps "(app open)"');
     check(await ev('!!document.getElementById("swBuild") && !document.getElementById("bgLine")'), 'the Service worker line is there; no Background location line');
     check((await ev(STRAY)).length === 0, 'browser Settings: no stray "null" or "undefined" on the tab', await ev(STRAY));
+    await waitFor('document.getElementById("proofLine") && document.getElementById("proofLine").textContent !== "Checking…"', 'the browser proof line');
+    const plA = await ev('(() => { const e = document.getElementById("proofLine"); return e && e.textContent !== "Checking…" ? e.textContent : null; })()');
+    check(/ · kept 2 years · storage: (protected|not protected)$/.test(plA || ''), 'item 58: the browser proof line keeps "· storage: …"', plA);
     { const p = await ev(PADS); check(p.picker === 'calc(14px + env(safe-area-inset-top))' && p.proof === 'calc(14px + env(safe-area-inset-top))' && p.pickerNow === '14px' && p.proofNow === '14px' && p.plainNow === '14px', 'the two full-height sheets pad their top by 14px + the status-bar inset (14px here); a plain sheet keeps 14px', p); }
     await clickText('Export JSON');
     await waitFor('window.__downloads.length === 1', 'the <a download>');
@@ -299,6 +302,9 @@ async function main() {
     check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 80 m and stopped", 'the auto-Reached tick box has no "(app open)"');
     check(await ev('!document.getElementById("swBuild")') && /L-Tech Waypoint v.* · build [0-9a-f]{8}$/.test(await ev('[...document.querySelectorAll("#view > .muted")].map((e) => e.textContent).find((t) => /build/.test(t))')), 'no Service worker line; the build stamp stays');
     check((await ev(STRAY)).length === 0, 'native Settings: no stray "null" or "undefined" on the tab (item 56)', await ev(STRAY));
+    await waitFor('document.getElementById("proofLine") && document.getElementById("proofLine").textContent !== "Checking…"', 'the native proof line');
+    const plB = await ev('(() => { const e = document.getElementById("proofLine"); return e && e.textContent !== "Checking…" ? e.textContent : null; })()');
+    check(/^\d+ (delivery|deliveries) · \d+\.\d MB on this phone · kept 2 years$/.test(plB || '') && !/storage|protected/.test(plB || ''), 'item 58: the native proof line ends at "kept 2 years"', plB);
     { const last = await ev('(() => { const v = document.getElementById("view"); const n = v.lastChild; return { text: n && n.textContent, el: !!(n && n.nodeType === 1) }; })()');
       check(last.el && /^L-Tech Waypoint v.* · build [0-9a-f]{8}$/.test(last.text), 'the build line is the last thing on the native Settings tab', last); }
     { const p = await ev(PADS); check(p.picker === 'calc(14px + env(safe-area-inset-top))' && p.proof === 'calc(14px + env(safe-area-inset-top))' && p.pickerNow === '14px' && p.proofNow === '14px', 'the shell gets the same sheet padding rule (item 57)', p); }
