@@ -70,7 +70,9 @@ const INIT = `(() => {
     watchPosition(ok, err, opts) { const id = ++window.__watchSeq; window.__watchCalls++; window.__watches[id] = { ok, err, opts: opts || {} }; return id; },
     clearWatch(id) { window.__clearCalls++; delete window.__watches[id]; },
   } });
-  window.__watchFire = (p) => { const ws = Object.values(window.__watches); ws.forEach((w) => w.ok({ coords: { latitude: p.lat, longitude: p.lng, accuracy: p.accuracy, speed: p.speed !== undefined ? p.speed : 0 }, timestamp: Date.now() })); return ws.length; };
+  window.__watchFire = (p) => { const ws = Object.values(window.__watches); ws.forEach((w) => w.ok({ coords: { latitude: p.lat, longitude: p.lng, accuracy: p.accuracy, speed: p.speed !== undefined ? p.speed : 0 }, timestamp: p.ts || Date.now() })); return ws.length; };
+  // item 62: auto-Reached needs 30 s still inside the distance: a still fix stamped 30 s ago, then the same spot now
+  window.__watchStill = (p) => { window.__watchFire(Object.assign({}, p, { ts: Date.now() - 30000 })); return window.__watchFire(p); };
   // navigation links (WAZE / MAPS) never leave the page; the app's own click handler still runs
   window.__navClicks = 0;
   document.addEventListener('click', (e) => { const a = e.target && e.target.closest && e.target.closest('a[target="_blank"]'); if (a) { e.preventDefault(); window.__navClicks++; } }, true);
@@ -205,6 +207,9 @@ async function main() {
     check(col0.act === 'reached' && col0.maps && col0.btn.bg === col0.maps.bg && col0.btn.fg === col0.maps.fg, 'REACHED uses the Open in Google Maps colours', col0);
     check(await ev('![...' + card(0) + '.querySelectorAll("button")].some((b) => b.textContent === "✓ DONE")'), 'stop 1 has no DONE button', await ev('[...' + card(0) + '.querySelectorAll("button")].map((b) => b.textContent)'));
     check(await ev('[...' + card(0) + '.querySelectorAll(".stop-btns > *")].map((b) => b.textContent).join()') !== '', 'the buttons sit in the usual button row');
+    // item 61: the whole-route button leaves the start out, so Google Maps starts from where the phone is; it still ends at the end point
+    const gm = await ev('(() => { const a = [...document.querySelectorAll("a")].find((x) => x.textContent === "Open in Google Maps"); const e = WaypointDebug.S.plan.ctx.end; return { href: a ? a.getAttribute("href") : null, end: e.lat + "," + e.lng }; })()');
+    check(gm.href && gm.href.indexOf('origin=') < 0 && gm.href.indexOf('&destination=' + gm.end + '&') > 0 && /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/.test(gm.href), 'item 61: "Open in Google Maps" has no origin (starts where the phone is) and ends at the end point', gm);
     const h0 = await ev(card(0) + '.getBoundingClientRect().height');
 
     console.log('2. auto-reach from the GPS watch: loaded FAR from stop 1, then (no reload) a watch update 60 m from it, speed 0');
@@ -215,10 +220,13 @@ async function main() {
     check(await ev(planStop(ids[0]) + '.reachedAt == null'), 'loaded far from stop 1: not reached');
     const near1 = await ev('(() => { const p = WaypointDebug.S.places[' + JSON.stringify(ids[0]) + ']; return { lat: p.lat + 60 / 111190, lng: p.lng, accuracy: 20, speed: 0 }; })()');
     const gcpBefore = await ev('window.__gcp.length');
-    const fired = await ev('window.__watchFire(' + JSON.stringify(near1) + ')'); // getCurrentPosition still answers FAR: only the watch is near
+    // item 62: a tap on the button in the same moment auto-Reached fires is ignored (500 ms from when it FIRED, not from the stamped time)
+    const fired = await ev('(() => { const b = ' + card(0) + '.querySelector(".stop-btns button.ok"); const n = window.__watchStill(' + JSON.stringify(near1) + '); b.click(); return n; })()'); // getCurrentPosition still answers FAR: only the watch is near
     check(fired === 1, 'the watch update reached one watch');
     await waitFor(planStop(ids[0]) + '.reachedAt', 'the auto-stamp on stop 1');
     check(await ev('window.__gcp.length') === gcpBefore, 'the stamp came from the watch update (no getCurrentPosition in between)');
+    await sleep(300);
+    check(await ev('!document.querySelector(".sheet") && !(' + planStop(ids[0]) + ').status'), 'item 62: the tap that landed as auto-Reached fired opened no proof sheet and completed nothing');
     await gpsNear(ids[0], 60);
     const a1 = await ev('(() => { const s = ' + planStop(ids[0]) + '; return { src: s.reachedSource, at: s.reachedAt, line: ' + card(0) + '.querySelector(".reached-line").textContent, btns: [...' + card(0) + '.querySelectorAll(".stop-btns button.ok")].map((b) => b.textContent), toast: document.getElementById("toast").hidden ? "" : document.getElementById("toast").textContent, status: document.getElementById("timesFrom").textContent }; })()');
     check(a1.src === 'auto' && /^Reached \d{1,2}:\d\d [ap]m · auto\s*Undo$/.test(a1.line), 'stop 1 shows "Reached hh:mm · auto" with a small Undo', a1.line);
@@ -248,12 +256,12 @@ async function main() {
     await ev('window.__watchFire(' + JSON.stringify(near1) + ')');
     await sleep(300);
     check(await ev(planStop(ids[0]) + '.reachedAt == null'), 'a watch update near stop 1 does NOT re-stamp it either');
-    // Part 5: once he has been more than the Auto-Reached distance (80 m) away, it can fire again
+    // Part 5: once he has been more than the Auto-Reached distance (150 m) away, it can fire again
     const far1 = await ev('(() => { const p = WaypointDebug.S.places[' + JSON.stringify(ids[0]) + ']; return { lat: p.lat + 200 / 111190, lng: p.lng, accuracy: 20, speed: 0 }; })()');
     await ev('window.__watchFire(' + JSON.stringify(far1) + ')');
     await waitFor('!(' + planStop(ids[0]) + ').noAutoReach', 'the hold lifted 200 m away');
     check(await ev(planStop(ids[0]) + '.reachedAt == null'), '200 m away: the hold is lifted, nothing stamped');
-    await ev('window.__watchFire(' + JSON.stringify(near1) + ')');
+    await ev('window.__watchStill(' + JSON.stringify(near1) + ')');
     await waitFor(planStop(ids[0]) + '.reachedAt != null', 'auto-Reached again after coming back');
     check(await ev(planStop(ids[0]) + '.reachedSource') === 'auto', 'back within 60 m and stopped: auto-Reached again');
     await click('.timeline .card.stop .reached-line .link-undo'); // and undo it again: the state the next steps expect
@@ -333,7 +341,7 @@ async function main() {
     await advanceMin(25); // the drive to stop 3
     await click('#tabs button[data-tab="settings"]');
     await waitFor('document.querySelector("#autoReach")', 'the Reached card in Settings');
-    check((await text('#reachedCard label')).trim() === "Mark Reached automatically when I'm within 80 m and stopped (app open)", 'the checkbox label', await text('#reachedCard label'));
+    check((await text('#reachedCard label')).trim() === "Mark Reached automatically when I'm within 150 m and stopped (app open)", 'the checkbox label', await text('#reachedCard label'));
     check(await ev('document.querySelector("#autoReach").checked === true'), 'the setting is ON by default');
     await click('#autoReach');
     check(await ev('WaypointDebug.S.settings.autoReach === false && JSON.parse(localStorage.getItem("waypoint:settings:main")).autoReach === false'), 'turned off and stored on the device');
@@ -350,6 +358,10 @@ async function main() {
     await click('#tabs button[data-tab="route"]');
     await waitFor('document.querySelector(".timeline .card.stop")', 'the Route tab');
     await visible();
+    await sleep(800);
+    check(await ev(planStop(ids[2]) + '.reachedAt == null'), 'item 62: one still fix is not enough (30 s needed)');
+    await advanceMs(30000); // 30 s later, the same spot (the status-line tap asks for a fresh fix)
+    await click('#timesFrom');
     await waitFor(planStop(ids[2]) + '.reachedAt', 'the control auto-stamp with the setting back on');
     check(await ev(planStop(ids[2]) + '.reachedSource === "auto"'), 'control: with the setting back on, the same position does stamp stop 3');
     console.log('6b. stop 3: DONE 2 s after Reached (double-tap on leaving)');
@@ -360,7 +372,7 @@ async function main() {
     const split = await ev(`(() => { const S = WaypointDebug.S, d = Object.values(S.days)[0], sum = DayLog.summarise(d, S.jobs, S.places), sp = Reached.splitOfSummary(sum, Date.now());
       const v = sum.visits.find((x) => x.stopId === ${JSON.stringify(ids[2])}), r = sp.stops.find((x) => x.stopId === ${JSON.stringify(ids[2])});
       return { est: r.estimated, onSite: r.onSiteMin, dwell: v.dwellMin, gapMs: v.doneAt - v.reachedAt, any: sp.totals.anySplitEstimated }; })()`);
-    check(split.gapMs >= 1500 && split.gapMs < 10000, 'stop 3: Reached and Done were about 2 s apart', split);
+    check(split.gapMs >= 31500 && split.gapMs < 40000, 'stop 3: Reached (stamped when he stopped, 30 s before it fired: item 62) and Done about 32 s apart, under 60 s', split);
     check(split.est === true && split.any === true, 'stop 3: its arrival is flagged estimated', split);
     check(split.dwell > 0 && Math.abs(split.onSite - split.dwell) < 0.01, 'stop 3: on-site time is the planned dwell (' + split.dwell + ' min), not ~0', split);
     await waitFor('Object.keys(window.__watches).length === 0', 'the watch to stop (no pending stop left)');
@@ -488,7 +500,7 @@ async function main() {
     const toastText = () => ev('(() => { const t = document.getElementById("toast"); return t && !t.hidden ? t.textContent : ""; })()');
     await ev('(() => { document.getElementById("toast").hidden = true; return true; })()');
     // the position moves to D before C is Done: a GPS-watch update 60 m from D
-    await ev('(() => { const p = WaypointDebug.S.places.qD; window.__gps = { lat: p.lat + 60 / 111190, lng: p.lng, accuracy: 20 }; return window.__watchFire(window.__gps); })()');
+    await ev('(() => { const p = WaypointDebug.S.places.qD; window.__gps = { lat: p.lat + 60 / 111190, lng: p.lng, accuracy: 20 }; return window.__watchStill(window.__gps); })()');
     await sleep(400);
     check(await ev(planStop('qD') + '.reachedAt == null'), 'at D before C is Done: D is NOT marked Reached');
     check(!/Reached/.test(await toastText()), 'no "Reached … (auto)" toast', await toastText());
@@ -499,6 +511,9 @@ async function main() {
     await advanceMs(2000);
     await clickPrimary(await idxOf('qC'));
     await waitFor(planStop('qC') + '.status === "done"', 'DONE at C');
+    await sleep(800);
+    await advanceMs(30000); // item 62: still at D for 30 s after C is Done (the status-line tap asks for a fresh fix)
+    await click('#timesFrom');
     await waitFor(planStop('qD') + '.reachedAt != null', 'D Reached by itself after DONE at C', 8000);
     check(await ev(planStop('qD') + '.reachedSource') === 'auto', 'D becomes Reached by itself (auto) once its pickup C is Done');
     check(/Reached Deliver D .*\(auto\)/.test(await toastText()), 'the auto-reach toast names D', await toastText());

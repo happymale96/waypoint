@@ -155,7 +155,7 @@ console.log('Part B: item 52, Signed DO lines work like invoice lines');
   DL.recordPlan(day, { nowIso: new Date(at(9, 0)).toISOString(), start: { lat: 3, lng: 101 }, departAtIso: new Date(at(9, 0)).toISOString(), jobs: [], places: {}, stopOrder: [] });
   const H2 = OnBoard.handIn(L, 'signeddo_pj', at(15, 0));
   const txt = Summary.text(day, { jobs: [], places: {}, loose: H2, nowMs: at(17, 0) });
-  ok(/• Signed DO: Eastern Press/.test(txt) && !/JUJIN/.test(txt), 'group text: only the one not handed in under Still with me', txt);
+  ok(!/Signed DO/.test(txt) && !/JUJIN/.test(txt), 'group text: no Signed DO lines at all (item 64)', txt);
   const scr = Summary.lines(day, { jobs: [], places: {}, loose: H2, nowMs: at(17, 0) }).map((l) => l.text).join('\n');
   ok(/Signed DO: Eastern Press/.test(scr) && !/JUJIN/.test(scr), 'screen summary: the same', scr);
 }

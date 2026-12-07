@@ -330,7 +330,7 @@ async function main() {
     measured.jujin = { rowPx: jj.h, namePx: jj.nameH, lines: jj.lines };
     check(jj.lines <= 2, 'the Jujin row is at most 2 text lines (' + jj.lines + ' lines, row ' + jj.h + ' px)', jj);
     const g1 = await copyGroupText();
-    check(/\n• Signed DO: Eastern Press(\n|$)/.test(g1), 'the group text has "• Signed DO: Eastern Press"', g1);
+    check(!/Signed DO/.test(g1), 'item 64: the group text lists no Signed DO (the With you bar still does)', g1);
     await openBar();
     await touchEl('[...document.querySelectorAll("#onBoardList .ob-row")].find((r) => r.querySelector(".ob-name").textContent.startsWith("Signed DO: Eastern Press")).querySelector("button[data-act=handin]")', 'Handed in (Eastern Press)');
     await waitFor('WaypointDebug.S.loose.some((x) => x.id === "signeddo_pe" && x.status === "handed")', 'Handed in');
@@ -343,7 +343,7 @@ async function main() {
     await touchEl('[...document.querySelectorAll("#onBoardList .ob-row")].find((r) => r.querySelector(".ob-name").textContent.startsWith("Signed DO: Eastern Press")).querySelector("button[data-act=handin]")', 'Handed in again');
     await waitFor('WaypointDebug.S.loose.some((x) => x.id === "signeddo_pe" && x.status === "handed")', 'Handed in again');
     const g2 = await copyGroupText();
-    check(!/Signed DO: Eastern Press/.test(g2) && /• Signed DO: JUJIN/.test(g2), 'after Handed in the group text no longer lists it (Jujin still does)', g2);
+    check(!/Signed DO/.test(g2), 'item 64: after Handed in the group text still lists no Signed DO', g2);
 
     // ======================= World 3 (item 50) =======================
     console.log('World 3 (item 50): the pills move to the item line');

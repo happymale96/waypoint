@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'c32c4643'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '0b727ffb'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -94,7 +94,7 @@
     await runPinMigration(false); // once per device: every office-type place is pinned (no toast)
     await runTomTomMigration(); // once per device: TomTom service = Routing; the Bahasa Malaysia template's old default -> the new one
     await runPlacesRepair(); // once per device: Google Places "this month" never below "today"
-    await runAutoReachMigration(); // once per device: Auto-Reached distance = 80 m
+    await runAutoReachMigration(); // once per device: Auto-Reached distance = 80 m (2026-11-25), then 80 -> 150 m (item 62)
     try { await runFuelStationsClean(); } catch (e) { /* never block the launch */ } // once per device: no shops in the station memory
     await loadDays();
     S.loose = (await WPStore.list('loose')).filter((x) => x && x.id);
@@ -184,12 +184,19 @@
   }
   // One-time (2026-11-25, flag meta/migrations.autoReach80_2026_11_25): the Auto-Reached distance is set to 80 m on every device that
   // already has the app (it behaved like 150 m before). A distance changed later in Settings is never touched again.
+  // One-time (2026-12-08, item 62, flag meta/migrations.autoReach150_2026_12_08): a distance still at the old default 80 m becomes
+  // 150 m (the new still-for-30-s rule makes 150 m safe); any other distance he set is left alone.
   async function runAutoReachMigration() {
     const rec = (await WPStore.get('meta', 'migrations')) || { done: [] };
-    if (rec[Reached.RADIUS_FLAG]) return;
-    S.settings.autoReachM = Reached.RADIUS_M;
-    await saveSettings();
-    rec[Reached.RADIUS_FLAG] = true;
+    if (!rec[Reached.RADIUS_FLAG]) {
+      S.settings.autoReachM = Reached.RADIUS_M;
+      await saveSettings();
+      rec[Reached.RADIUS_FLAG] = true;
+      await WPStore.set('meta', 'migrations', rec);
+    }
+    if (rec[Reached.RADIUS_FLAG_150]) return;
+    if (Reached.radiusOf(S.settings.autoReachM) === 80) { S.settings.autoReachM = 150; await saveSettings(); }
+    rec[Reached.RADIUS_FLAG_150] = true;
     await WPStore.set('meta', 'migrations', rec);
   }
   // One-time (2026-11-26, flag meta/migrations.fuelStationsClean2026_11_26): the station memory (the app's own cache, never the
@@ -2199,8 +2206,9 @@
 
   // ---------- ROUTE tab ----------
   const mapsLl = (p) => p.lat + ',' + p.lng;
+  // origin null: Google Maps starts from the phone's own location (item 61: the whole-route button and Leg 1)
   function gmapsUrl(origin, dest, waypoints) {
-    return 'https://www.google.com/maps/dir/?api=1&origin=' + mapsLl(origin) + '&destination=' + mapsLl(dest) +
+    return 'https://www.google.com/maps/dir/?api=1' + (origin ? '&origin=' + mapsLl(origin) : '') + '&destination=' + mapsLl(dest) +
       (waypoints.length ? '&waypoints=' + waypoints.map(mapsLl).join('%7C') : '') + '&travelmode=driving';
   }
   const wazeUrl = (p) => 'https://waze.com/ul?ll=' + mapsLl(p) + '&navigate=yes';
@@ -2271,11 +2279,11 @@
     const wps = remaining.map((s) => S.places[s.placeId] || ctx.places[s.placeId]);
     const navRow = h('div', { class: 'row' });
     if (wps.length <= 9) {
-      navRow.append(h('a', { class: 'btn primary grow', href: gmapsUrl(ctx.start, ctx.end, wps), target: '_blank', rel: 'noopener' }, 'Open in Google Maps'));
+      navRow.append(h('a', { class: 'btn primary grow', href: gmapsUrl(null, ctx.end, wps), target: '_blank', rel: 'noopener' }, 'Open in Google Maps'));
     } else {
       const half = Math.ceil(wps.length / 2);
       navRow.append(
-        h('a', { class: 'btn primary grow', href: gmapsUrl(ctx.start, wps[half - 1], wps.slice(0, half - 1)), target: '_blank', rel: 'noopener' }, 'Google Maps — Leg 1'),
+        h('a', { class: 'btn primary grow', href: gmapsUrl(null, wps[half - 1], wps.slice(0, half - 1)), target: '_blank', rel: 'noopener' }, 'Google Maps — Leg 1'),
         h('a', { class: 'btn primary grow', href: gmapsUrl(wps[half - 1], ctx.end, wps.slice(half)), target: '_blank', rel: 'noopener' }, 'Google Maps — Leg 2'));
     }
     const fuelNow = plan.stops.find((s) => s.fuel);
@@ -2422,7 +2430,7 @@
   function navButtons(place, onTap) {
     const nav = S.settings.nav || 'waze', btns = [];
     if (nav === 'waze' || nav === 'both') btns.push(h('a', { class: 'btn small nav-btn', href: wazeUrl(place), target: '_blank', rel: 'noopener', onclick: onTap || null }, 'WAZE'));
-    if (nav === 'google' || nav === 'both') btns.push(h('a', { class: 'btn small nav-btn', href: gmapsUrl(S.plan.ctx.start, place, []).replace(/origin=[^&]*&/, ''), target: '_blank', rel: 'noopener', onclick: onTap || null }, 'MAPS'));
+    if (nav === 'google' || nav === 'both') btns.push(h('a', { class: 'btn small nav-btn', href: gmapsUrl(null, place, []), target: '_blank', rel: 'noopener', onclick: onTap || null }, 'MAPS'));
     return btns;
   }
   // The previous departure for travel timing: the last done stop's done time, else the day's start / the plan's departure.
@@ -2705,9 +2713,10 @@
     if (S.tab === 'route') render();
     await savePlan();
   }
-  function reachStop(stop, source) { // stamps the live stop; false when it cannot be reached (done, skipped, already reached)
+  function reachStop(stop, source, at) { // stamps the live stop; false when it cannot be reached (done, skipped, already reached)
     if (!stop || stop.status || Reached.isReached(stop)) return false;
-    Object.assign(stop, Reached.stampReached(stop, Date.now(), source));
+    const now = Date.now(), t = at != null && isFinite(at) && at <= now ? at : now; // auto: the time he stopped (item 62)
+    Object.assign(stop, Reached.stampReached(stop, t, source));
     delete stop.noAutoReach; // a REACHED (tap or auto) lifts an earlier Undo's hold (stampReached has none; assign keeps old keys)
     return true;
   }
@@ -2725,7 +2734,9 @@
     await afterReachChange();
     refreshFromLocation({ trigger: 'undo' });
   }
-  // The one primary button: REACHED first, then DONE. For 500 ms after the stop became reached it ignores taps.
+  // The one primary button: REACHED first, then DONE. For 500 ms after the stop became reached it ignores taps. An auto-Reached is
+  // stamped with the time he stopped (item 62), so its guard runs from the moment it fired (arFired), not from that stamp.
+  let arFired = null; // {id, at}: the last auto-Reached and when it fired (memory only)
   function primaryTap(stop0, i0) {
     if (previewShowing()) return; // Plan for tomorrow is showing: nothing on it can be done, reached, skipped or moved
     stopTapped();
@@ -2733,6 +2744,7 @@
     if (!ls) return;
     if (!Reached.isReached(ls.stop)) return markReached(stop0, i0);
     if (Reached.tapIgnored(ls.stop, Date.now())) return;
+    if (arFired && arFired.id === ls.stop.placeId && Date.now() - arFired.at >= 0 && Date.now() - arFired.at < Reached.TAP_GUARD_MS) return;
     if (isProofStopNow(ls.stop) && !keptProof(ls.stop)) return openProofSheet(stop0, i0); // the proof sheet completes it (markDone with the proof)
     return markDone(stop0, i0); // (a proof kept with "Save & send, still here" completes it here)
   }
@@ -2754,7 +2766,8 @@
       const jobs = {}; // the jobs as they are NOW (a pickup's done flag is set by DONE at that pickup): Reached.canAutoReach
       ((P.ctx && P.ctx.jobs) || []).forEach((j) => { jobs[j.id] = j; });
       S.jobs.forEach((j) => { jobs[j.id] = j; });
-      // within the Auto-Reached distance AND stopped (speed <= 2 m/s, or no speed and inside for 20 s): Reached.autoReachStep
+      // within the Auto-Reached distance AND still (below 1.4 m/s, or no speed) for 30 s; never while he is within the distance of a stop he
+      // reached and has not marked DONE: Reached.autoReachStep (item 62). The Reached time is when he stopped (step.at).
       const step = Reached.autoReachStep(S.arTrack, fix, stops, { enabled: S.settings.autoReach !== false, visible: document.visibilityState === 'visible' || Native.bg.running(), now: Date.now(), jobs, radiusM: Reached.radiusOf(S.settings.autoReachM) });
       S.arTrack = step.track;
       // an Undo of Reached holds auto-Reached off for that stop until a fix puts the driver more than the distance away
@@ -2766,7 +2779,8 @@
       const id = step.id;
       if (!id) return false;
       const idx = plan.stops.findIndex((s) => s.placeId === id && !s.status), live = plan.stops[idx];
-      if (!reachStop(live, 'auto')) return false;
+      if (!reachStop(live, 'auto', step.at)) return false;
+      arFired = { id: live.placeId, at: Date.now() };
       afterReachChange();
       toastUndo('Reached ' + dName((placeOfStop(live) || {}).name || '') + ' ' + fmt(live.reachedAt) + ' (auto)', () => undoReachedTap(live, idx));
       arrivalNote(live); // native app: the arrival notification
@@ -3641,9 +3655,9 @@
     t.hidden = false;
     clearTimeout(toastTimer); // no timer: it stays until OK (or the next message)
   }
-  function nativeSave(blob, name, loud) {
+  function nativeSave(blob, name, loud) { // loud = Export JSON / Download CSV: "Saved to Download" for 3 s (item 63), or the failure with OK
     const failed = () => { if (loud) toastOk('Could not save the file'); };
-    Native.saveFile(name, blob).then((ok) => { if (!ok) failed(); }, failed);
+    Native.saveFile(name, blob).then((ok) => { if (!ok) failed(); else if (loud) toast('Saved to Download'); }, failed);
   }
   // a file to the phone's Download album (<a download>); throws nothing
   function downloadBlob(blob, name) {

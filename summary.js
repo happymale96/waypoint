@@ -18,7 +18,7 @@
  * <pickup place>" (a collected item), "item" (in hand; and on a Collected only line, which already says " from <place>").
  * lines() gives the screen text one line at a time (every group); a Still with me line carries ref {looseId | jobId} (the With you
  * row it came from). text() is what SEND TO GROUP shares and Copy summary copies: the same, without the Not accepted and Cancelled
- * groups and without the "• Invoice: ..." lines.
+ * groups and without the "• Invoice: ..." and "• Signed DO: ..." lines (item 64).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./daylog.js'), require('./onboard.js'), require('./clock.js'));
@@ -166,9 +166,10 @@
   }
   // the whole text one line at a time: [{text, group?, ref?}] - the head line, a blank line, then each non-empty group (header + its
   // lines), groups apart by a blank line
-  // forGroup (text()): the Not accepted and Cancelled groups and the "• Invoice: ..." lines are left out
+  // forGroup (text()): the Not accepted and Cancelled groups, the "• Invoice: ..." lines and (item 64) the "• Signed DO: ..." lines are
+  // left out; the screen keeps them all
   const TEXT_LEFT_OUT = ['Not accepted', 'Cancelled'];
-  const isInvoiceLine = (t) => /^• Invoice: /.test(t);
+  const isInvoiceLine = (t) => /^• (Invoice|Signed DO): /.test(t); // the paper lines the office does not need in the text (item 64)
   function linesOf(day, o, forGroup) {
     const b = build(day, o);
     const out = [{ text: headLine(b.endMs) }];

@@ -77,7 +77,8 @@ console.log('U3. no auto-Reached again until he has been more than the distance 
   const opts = { enabled: true, visible: true, now: NOW, radiusM: 80 };
   const stopsOf = (s) => [{ id: 'A', lat: A.lat, lng: A.lng, status: s.status, reachedAt: s.reachedAt, noAutoReach: s.noAutoReach, actions: s.actions }];
   let stop = { placeId: 'A' };
-  let r = Reached.autoReachStep(null, fixAt(0.0003, NOW - 30000), stopsOf(stop), opts); // ~33 m, stopped
+  const still30 = (t) => ({ stopId: 'A', since: t - 30000 }); // item 62: inside and still for the 30 s before this fix
+  let r = Reached.autoReachStep(still30(NOW - 30000), fixAt(0.0003, NOW - 30000), stopsOf(stop), opts); // ~33 m, still for 30 s
   ok(r.id === 'A', 'before: inside 33 m and stopped -> auto-Reached');
   stop = Reached.undoReached(Reached.stampReached(stop, NOW - 30000, 'auto')); // the driver taps Undo
   const apply = (res) => { if (res.rearm.indexOf('A') >= 0) delete stop.noAutoReach; };
@@ -91,8 +92,8 @@ console.log('U3. no auto-Reached again until he has been more than the distance 
   ok(r.id === null && r.rearm.join() === 'A', 'a good fix 100 m away (more than 80) -> rearm A, and no Reached on that fix');
   apply(r);
   ok(!('noAutoReach' in stop), 'the hold is lifted');
-  r = Reached.autoReachStep(null, fixAt(0.0003, NOW - 5000), stopsOf(stop), opts); apply(r);
-  ok(r.id === 'A', 'back inside and stopped -> auto-Reached again');
+  r = Reached.autoReachStep(still30(NOW - 5000), fixAt(0.0003, NOW - 5000), stopsOf(stop), opts); apply(r);
+  ok(r.id === 'A', 'back inside and still for 30 s -> auto-Reached again');
   // a distance from Settings (150 m): 100 m away is still inside, nothing lifts
   const s2 = Reached.undoReached({ placeId: 'A', reachedAt: NOW, reachedSource: 'tap' });
   r = Reached.autoReachStep(null, fixAt(0.0009, NOW - 5000), stopsOf(s2), Object.assign({}, opts, { radiusM: 150 }));

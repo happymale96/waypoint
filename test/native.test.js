@@ -241,7 +241,7 @@ const fetchOf = (list, seen) => (url, o) => { if (seen) seen.push({ url: String(
     C.fix(3.14, 101.661, { speed: 0.4, accuracy: 12, time: 1796400000000 });
     ok(fixes.length === 1 && JSON.stringify(fixes[0]) === JSON.stringify({ ok: true, lat: 3.14, lng: 101.661, accuracy: 12, speed: 0.4, at: 1796400000000 }), 'a location arrives in the app\'s own fix shape', fixes[0]);
     C.fix(3.14, 101.661, { speed: null });
-    ok(fixes[1].speed === null, 'no speed -> null (the 20 s still rule then applies)');
+    ok(fixes[1].speed === null, 'no speed -> null (counts as still for the 30 s rule)');
     await N.bg.stop();
     ok(N.bg.running() === false && C.calls('BackgroundGeolocation', 'removeWatcher').length === 1 && C.calls('BackgroundGeolocation', 'removeWatcher')[0].o.id === '1', 'stop removes the watcher by the id addWatcher gave');
     await N.bg.stop();

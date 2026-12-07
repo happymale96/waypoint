@@ -13,13 +13,15 @@
 })(typeof self !== 'undefined' ? self : this, function (Solver) {
   'use strict';
 
-  const RADIUS_M = 80;             // auto-reach: within this distance of the stop (Settings -> Auto-Reached distance, 30-300)
+  const RADIUS_M = 150;            // auto-reach: within this distance of the stop (Settings -> Auto-Reached distance, 30-300; 150 since item 62)
   const RADIUS_MIN = 30, RADIUS_MAX = 300;
-  const STOPPED_MPS = 2;           // a fix reporting a speed counts as stopped at 2 m/s or less
-  const STILL_MS = 20000;          // no speed: inside the distance for at least 20 s (no fix outside in between)
-  // the stored setting -> a whole number of metres in 30..300 (anything else = the default 80)
+  const STOPPED_MPS = 1.4;         // item 62: a fix counts as still below walking speed (1.4 m/s = 5 km/h); a fix with no speed counts as still
+  const STILL_MS = 30000;          // item 62: still and inside the distance for 30 s in a row (no fix outside or faster in between)
+  const GAP_MS = 120000;           // item 62: a still run with no usable fix for more than 2 min starts again (never an old Reached time)
+  // the stored setting -> a whole number of metres in 30..300 (anything else = the default 150)
   const radiusOf = (v) => { const n = Math.round(Number(v)); return isFinite(n) && n >= RADIUS_MIN && n <= RADIUS_MAX && v !== '' && v != null ? n : RADIUS_M; };
   const RADIUS_FLAG = 'autoReach80_2026_11_25';
+  const RADIUS_FLAG_150 = 'autoReach150_2026_12_08'; // item 62: a distance still at the old default 80 becomes 150, once
   const MAX_ACCURACY_M = 100;      // auto-reach: fix accuracy 100 m or better
   const TAP_GUARD_MS = 500;        // after REACHED the button ignores taps for this long
   const MIN_ON_SITE_MS = 60000;    // under this between Reached and Done = a double-tap: arrival is estimated instead
@@ -142,6 +144,8 @@
     opts = opts || {};
     if (!usableFix(fix, opts)) return null;
     const r = radiusOf(opts.radiusM);
+    // item 62: while he is still within the distance of a stop he reached and has not marked DONE, no other stop is auto-Reached
+    if ((stops || []).some((s) => isPending(s) && isReached(s) && !s.isEnd && s.lat != null && s.lng != null && Solver.distanceM(fix, s) <= r)) return null;
     const inRange = (stops || []).filter((s) => isPending(s) && !isReached(s) && !s.noAutoReach && s.lat != null && s.lng != null
       && canAutoReach(s, opts.jobs) && Solver.distanceM(fix, s) <= r);
     if (inRange.length !== 1 || inRange[0].isEnd) return null;
@@ -153,11 +157,14 @@
     if (!(fix.accuracy <= MAX_ACCURACY_M)) return false;
     return Solver.originFresh({ usedAt: fix.at }, opts.now);
   }
-  // Auto-Reached with the "stopped" rule. track = {stopId, since} | null: the stop the last fixes were inside the distance of, and
-  // the time of the first of them (no speed, nothing outside in between). Fires only when the fix is inside the distance (the rule
-  // above) AND (a) it reports a speed of at most 2 m/s, or (b) it reports no speed and a fix at least 20 s older was inside the
-  // distance of the same stop with no fix outside in between. Inside at more than 2 m/s never fires and resets (b). A fix that is
-  // not usable (stale, poor accuracy, page hidden, setting off) changes nothing. -> {id | null, track}
+  // Auto-Reached with the "still" rule (item 62). track = {stopId, since} | null: the stop the last fixes were inside the distance
+  // of while still, and the time of the first of them. A fix is still when its speed is below 1.4 m/s or it reports no speed. Fires
+  // when a usable fix is inside the distance (the rule above) and still, and the track on the same stop began at least 30 s before
+  // it: -> {id, at: track.since} (the Reached time is when he stopped, not 30 s later). A fix inside at 1.4 m/s or more, a fix
+  // outside, or a fix inside another stop's distance resets the track. A fix that is not usable (stale, poor accuracy, page hidden,
+  // setting off) changes nothing. A still run is only continued by a fix at most 2 min (GAP_MS) after its last one: after a longer
+  // silence (tracking stopped, the page hidden in a browser) the run starts again at this fix, so the Reached time is never older
+  // than 30 s + 2 min before the fix that fired. track = {stopId, since, last}. -> {id | null, at?, track, rearm}
   // rearm = the ids of stops held off by an Undo of Reached (noAutoReach) that this usable fix puts MORE than the distance away:
   // the caller lifts their hold (they can fire again on a later fix, never on this one: they are outside).
   function autoReachStep(track, fix, stops, opts) {
@@ -168,9 +175,11 @@
     const id = autoReachTarget(fix, stops, opts);
     if (!id) return { id: null, track: null, rearm };
     const speed = fix.speed == null || !isFinite(fix.speed) ? null : Number(fix.speed);
-    if (speed != null) return speed <= STOPPED_MPS ? { id, track: null, rearm } : { id: null, track: null, rearm };
-    if (track && track.stopId === id && track.since != null && fix.at - track.since >= STILL_MS) return { id, track: null, rearm };
-    return { id: null, track: track && track.stopId === id && track.since != null ? track : { stopId: id, since: fix.at }, rearm };
+    if (speed != null && speed >= STOPPED_MPS) return { id: null, track: null, rearm };
+    const last = track && track.last != null ? track.last : track ? track.since : null;
+    const run = track && track.stopId === id && track.since != null && fix.at >= track.since && fix.at - last <= GAP_MS ? track : null;
+    if (run && fix.at - run.since >= STILL_MS) return { id, at: run.since, track: null, rearm };
+    return { id: null, track: { stopId: id, since: run ? run.since : fix.at, last: fix.at }, rearm };
   }
 
   // ---------- driving / on site / between stops / lunch ----------
@@ -484,7 +493,7 @@
     return p.join(' · ');
   }
 
-  return { RADIUS_M, RADIUS_MIN, RADIUS_MAX, RADIUS_FLAG, STOPPED_MPS, STILL_MS, radiusOf, autoReachStep, MAX_ACCURACY_M, TAP_GUARD_MS, MIN_ON_SITE_MS, isReached, buttonLabel, tapIgnored, stampReached, undoReached, undoDone, carryForward,
+  return { RADIUS_M, RADIUS_MIN, RADIUS_MAX, RADIUS_FLAG, RADIUS_FLAG_150, STOPPED_MPS, STILL_MS, GAP_MS, radiusOf, autoReachStep, MAX_ACCURACY_M, TAP_GUARD_MS, MIN_ON_SITE_MS, isReached, buttonLabel, tapIgnored, stampReached, undoReached, undoDone, carryForward,
     keptState, keepStateOf, stampNav, WATCH_OPTS, WATCH_RETIME_MS, shouldWatch, retimeDue,
     reachedText, onSiteText, doneLine, onSiteStop, canAutoReach, autoReachTarget, daySplit, dayTimeline, timelineEventsOfSummary, splitOfSummary, splitLine, stopLine, navReplaces };
 });

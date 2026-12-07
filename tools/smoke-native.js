@@ -243,7 +243,7 @@ async function main() {
     await waitFor('window.__swReg === 1', 'the service worker registration');
     check(true, 'the service worker is registered as before');
     await tab('settings');
-    check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 80 m and stopped (app open)", 'the auto-Reached tick box keeps "(app open)"');
+    check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 150 m and stopped (app open)", 'the auto-Reached tick box keeps "(app open)" (150 m since item 62)');
     check(await ev('!!document.getElementById("swBuild") && !document.getElementById("bgLine")'), 'the Service worker line is there; no Background location line');
     check((await ev(STRAY)).length === 0, 'browser Settings: no stray "null" or "undefined" on the tab', await ev(STRAY));
     await waitFor('document.getElementById("proofLine") && document.getElementById("proofLine").textContent !== "Checking…"', 'the browser proof line');
@@ -299,7 +299,7 @@ async function main() {
 
     console.log('World B: Settings');
     await tab('settings');
-    check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 80 m and stopped", 'the auto-Reached tick box has no "(app open)"');
+    check(await ev('document.getElementById("autoReach").parentElement.textContent.trim()') === "Mark Reached automatically when I'm within 150 m and stopped", 'the auto-Reached tick box has no "(app open)"');
     check(await ev('!document.getElementById("swBuild")') && /L-Tech Waypoint v.* · build [0-9a-f]{8}$/.test(await ev('[...document.querySelectorAll("#view > .muted")].map((e) => e.textContent).find((t) => /build/.test(t))')), 'no Service worker line; the build stamp stays');
     check((await ev(STRAY)).length === 0, 'native Settings: no stray "null" or "undefined" on the tab (item 56)', await ev(STRAY));
     await waitFor('document.getElementById("proofLine") && document.getElementById("proofLine").textContent !== "Checking…"', 'the native proof line');
@@ -339,7 +339,9 @@ async function main() {
     const exported = await ev('JSON.parse(decodeURIComponent(escape(atob(Capacitor.__.files["EXTERNAL_STORAGE/Download/waypoint-2026-12-05.json"]))))');
     check(exported.app === 'waypoint' && exported.places.length === 4 && exported.jobs.length === 2 && !('tomtomKey' in exported.settings), 'the file is the export itself (4 places, 2 jobs, no keys)');
     await sleep(300);
-    check((await bannerText()) === null && (await toastText()) === null, 'a save that works shows nothing');
+    check((await bannerText()) === null && (await toastText()) === 'Saved to Download', 'item 63: a save that works shows "Saved to Download"', await toastText());
+    await sleep(3200);
+    check((await toastText()) === null, 'item 63: it closes by itself after 3 s');
     await ev('Capacitor.__.state.fsFail = ["*"]');
     await clickText('Export JSON');
     await waitFor('(() => { const t = document.getElementById("toast"); return t && !t.hidden; })()', 'the notice');
@@ -378,8 +380,13 @@ async function main() {
     check(await ev(planStop('camozzi') + '.reachedAt == null'), 'a location on the road marks nothing');
     await ev('Capacitor.__.fix(' + CAMOZZI.lat + ', ' + CAMOZZI.lng + ', { speed: 9 })');
     check(await ev(planStop('camozzi') + '.reachedAt == null'), 'at the stop but still moving (9 m/s): not yet');
+    // item 62: still (below 1.4 m/s) for 30 s: a still fix stamped 30 s ago, then one now
+    const stillFrom = await ev('Date.now() - 30000');
+    await ev('Capacitor.__.fix(' + CAMOZZI.lat + ', ' + CAMOZZI.lng + ', { speed: 0.3, time: ' + stillFrom + ' })');
+    check(await ev(planStop('camozzi') + '.reachedAt == null'), 'at the stop and still, but not yet for 30 s: not yet');
     await ev('Capacitor.__.fix(' + CAMOZZI.lat + ', ' + CAMOZZI.lng + ', { speed: 0.3 })');
     await waitFor(planStop('camozzi') + '.reachedAt != null', 'Reached while hidden');
+    check(await ev(planStop('camozzi') + '.reachedAt') === stillFrom, 'item 62: the Reached time is when he stopped (30 s before it fired)');
     check(await ev(planStop('camozzi') + '.reachedSource') === 'auto', 'at the stop and stopped: Reached is marked with the page hidden (auto)');
     await waitFor('Capacitor.__.delivered.some((d) => /^Reached /.test(d.title))', 'the arrival notification');
     const an = await ev('Capacitor.__.delivered.find((d) => /^Reached /.test(d.title))');
