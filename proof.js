@@ -16,7 +16,7 @@
   const KEEP_DAYS = 730;
   const DAY_MS = 86400000;
   const GPS_MAX_AGE_MS = 2 * 60000;
-  const MAX_PHOTOS = 6;
+  const MAX_PHOTOS = 12; // per kind (item 67): 12 item photos and 12 DO / invoice photos
   const RECEIVER_MAX = 40;
   const ITEMS_MAX = 60;
   const REASONS = ['Photos not allowed', 'Left at guard house', 'Camera problem', 'Other'];
@@ -407,6 +407,21 @@
     if (blob.size > MAX_BYTES) blob = await toBlob(c, Q2);
     return blob;
   }
+  // shrink(rawBitmapOrBlob, longSide) -> JPEG Blob: EXIF orientation honoured, long side at most longSide (1600 default), quality
+  // 0.92, nothing drawn on it. Item 66: an item photo is shrunk once when it is accepted, so the stamp at Save decodes a 1600 px
+  // picture instead of the camera's full-size still (compose then keeps its size: k = 1).
+  const PREP_Q = 0.92;
+  async function shrink(input, longSide) {
+    const bmp = await bitmapOf(input);
+    const L = longSide || LONG_SIDE;
+    const k = Math.min(1, L / Math.max(bmp.width, bmp.height));
+    const W = Math.max(1, Math.round(bmp.width * k)), H = Math.max(1, Math.round(bmp.height * k));
+    const c = root.document.createElement('canvas');
+    c.width = W; c.height = H;
+    c.getContext('2d').drawImage(bmp, 0, 0, W, H);
+    if (bmp.close && bmp !== input) bmp.close();
+    return toBlob(c, PREP_Q);
+  }
   // composeDo(rawBitmapOrBlob) -> JPEG Blob of a DO photo: no band, no logo, no text; EXIF orientation honoured, long side at most
   // 2000 px, quality 0.85, 0.75 when over 600 KB.
   const DO_LONG = 2000, DO_Q1 = 0.85, DO_Q2 = 0.75, DO_MAX_BYTES = 600 * 1024;
@@ -427,6 +442,6 @@
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
     isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, extrasDue, addPhotos, extrasSent, sendStateOf, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
     open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, voidAndPurge, saveStamped, usage, runRetention, persistOnce, persisted,
-    compose, composeDo, composePlain, loadLogo,
+    compose, composeDo, composePlain, shrink, loadLogo,
   };
 });

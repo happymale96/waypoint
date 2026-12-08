@@ -1,5 +1,5 @@
 'use strict';
-// In-app camera (camera.js, pure parts): pickBackDevice, nextBackDevice, and the stream chain (acquire) over a fake mediaDevices.
+// In-app camera (camera.js, pure parts): pickBackDevice, nextBackDevice, lensFor / stillMaxFor (item 68), and the stream chain (acquire) over a fake mediaDevices.
 // Run: node test/camera.test.js
 const Camera = require('../camera.js');
 
@@ -104,6 +104,20 @@ const err = (name) => { const e = new Error(name); e.name = name; return e; };
     ok(Camera.useFrame({ w: 1280, h: 960 }, { w: 1280, h: 720 }) === false, 'a 1280 px still and a smaller video: the still');
     ok(Camera.useFrame({ w: 4000, h: 3000 }, { w: 1920, h: 1080 }) === false, 'a 4000 x 3000 still: the still');
     ok(Camera.useFrame({ w: 1600, h: 1200 }, { w: 1920, h: 1080 }) === false, 'a still of exactly 1600 px: the still');
+  }
+  console.log('item 68: the lens and the still size per kind');
+  {
+    eq([Camera.STILL_DO, Camera.STILL_ITEM, Camera.stillMaxFor('do'), Camera.stillMaxFor('item'), Camera.stillMaxFor(undefined)], [3000, 2000, 3000, 2000, 2000], 'DO / invoice 3000 px, item 2000 px (anything else = item)');
+    const s4 = Camera.photoSize({ imageWidth: { min: 1, max: 4000, step: 1 }, imageHeight: { min: 1, max: 3000, step: 1 } }, Camera.stillMaxFor('do'));
+    eq(s4, { imageWidth: 3000, imageHeight: 2250 }, 'a 4000 x 3000 sensor, DO: 3000 x 2250');
+    const s5 = Camera.photoSize({ imageWidth: { min: 1, max: 4000, step: 1 }, imageHeight: { min: 1, max: 3000, step: 1 } }, Camera.stillMaxFor('item'));
+    eq(s5, { imageWidth: 2000, imageHeight: 1500 }, 'a 4000 x 3000 sensor, item: 2000 x 1500');
+    eq(id(Camera.lensFor(DEVS, 'do')), 'b0', 'DO / invoice: the first back camera (the main 1x lens)');
+    eq(id(Camera.lensFor(DEVS, 'item')), 'b2', 'item: the second back camera (the wide lens)');
+    const one = DEVS.filter((d) => d.deviceId !== 'b2' && d.deviceId !== 'b3');
+    eq([id(Camera.lensFor(one, 'do')), id(Camera.lensFor(one, 'item'))], ['b0', 'b0'], 'one back camera: both kinds use it');
+    const blank = DEVS.map((d) => Object.assign({}, d, { label: '' }));
+    eq([Camera.lensFor(blank, 'do'), Camera.lensFor(blank, 'item'), Camera.lensFor([], 'do')], [null, null, null], 'labels not known yet, or no camera: null (the facing-mode chain decides)');
   }
   console.log('\n' + passes + ' passed, ' + failures + ' failed');
   process.exit(failures ? 1 : 0);

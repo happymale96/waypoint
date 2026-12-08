@@ -1,6 +1,6 @@
 'use strict';
-// Auto-Reached only within the Auto-Reached distance (default 150 m) AND still for 30 s (Reached.autoReachStep), on a fake clock.
-// Item 62 (block U): still = below 1.4 m/s (walking speed), or no speed; 30 s in a row; the Reached time is the first still fix;
+// Auto-Reached only within the Auto-Reached distance (default 150 m) AND still for 25 s (Reached.autoReachStep; 30 s in block U, 25 s since item 65), on a fake clock.
+// Item 62 (block U): still = below 1.4 m/s (walking speed), or no speed; 25 s in a row (item 65); the Reached time is the first still fix;
 // no auto-Reached while he is within the distance of a stop he reached and has not marked DONE.
 // Run as its own node script: node test/stopped.test.js
 const Reached = require('../reached.js');
@@ -37,15 +37,16 @@ const run = (fixes, radiusM, list) => runAt(fixes, radiusM, list).ids;
 console.log('auto-Reached distance: default and range');
 eq(Reached.RADIUS_M, 150, 'default 150 m');
 eq([Reached.radiusOf(80), Reached.radiusOf(30), Reached.radiusOf(300), Reached.radiusOf(29), Reached.radiusOf(301), Reached.radiusOf('abc'), Reached.radiusOf(undefined)], [80, 30, 300, 150, 150, 150, 150], 'whole number 30..300, else 150');
-eq([Reached.STOPPED_MPS, Reached.STILL_MS], [1.4, 30000], 'still = below 1.4 m/s, for 30 s');
+eq([Reached.STOPPED_MPS, Reached.STILL_MS], [1.4, 25000], 'still = below 1.4 m/s, for 25 s (item 65)');
 
 console.log('S1-S8 (setting 150 m unless said)');
 eq(run([fix(200, 0, 0), fix(200, 40, 0)], 150), [null, null], 'S1. 200 m away, speed 0, 40 s: never (outside)');
 eq(run([fix(140, 0, 0)], 150), [null], 'S2. one fix 140 m away, speed 0: not yet (no 30 s)');
 eq(run([fix(140, 0, 0), fix(130, 10, 0.5), fix(120, 20, 1.0), fix(120, 30, 0)], 150), [null, null, null, 'A'], 'S3. 140 m at 0 s, still fixes at 10, 20, 30 s: fires at 30 s');
 eq(runAt([fix(140, 0, 0), fix(130, 10, 0.5), fix(120, 20, 1.0), fix(120, 30, 0)], 150).at, T0, 'S3. the Reached time is 0 s (when he stopped), not 30 s');
-eq(run([fix(140, 0, 0), fix(130, 29, 0)], 150), [null, null], 'S4. still for 29 s: not yet');
-eq(run([fix(140, 0, 0), fix(130, 15, 1.4), fix(120, 30, 0), fix(120, 59, 0), fix(120, 60, 0)], 150), [null, null, null, null, 'A'], 'S5. a fix at exactly 1.4 m/s (walking) at 15 s resets; still again from 30 s: not at 59 s, fires at 60 s');
+eq(run([fix(140, 0, 0), fix(130, 24, 0)], 150), [null, null], 'S4. still for 24 s: not yet');
+eq(run([fix(140, 0, 0), fix(130, 25, 0)], 150), [null, 'A'], 'S4b. still for exactly 25 s: fires (item 65)');
+eq(run([fix(140, 0, 0), fix(130, 15, 1.4), fix(120, 30, 0), fix(120, 54, 0), fix(120, 55, 0)], 150), [null, null, null, null, 'A'], 'S5. a fix at exactly 1.4 m/s (walking) at 15 s resets; still again from 30 s: not at 54 s, fires at 55 s');
 eq(run([fix(140, 0, null), fix(120, 30, null)], 150), [null, 'A'], 'S6. no speed, inside for 30 s: fires');
 eq(run([fix(140, 0, 0), fix(160, 10, 0), fix(140, 30, 0)], 150), [null, null, null], 'S7. a fix outside (160 m) at 10 s resets: no fire at 30 s');
 eq(run([fix(140, 0, 0), Object.assign(fix(500, 10, 0), { accuracy: 300 }), fix(140, 30, 0)], 150), [null, null, 'A'], 'S8. a poor fix in between changes nothing');
@@ -61,7 +62,7 @@ console.log('a still run does not survive a long silence (GAP_MS 2 min)');
 eq(Reached.GAP_MS, 120000, 'gap 2 min');
 eq(runAt([fix(140, 0, 0), fix(140, 100, 0)], 150), { ids: [null, 'A'], at: T0 }, 'G1. still fixes 100 s apart (under 2 min): fires at 100 s, Reached = 0 s');
 eq(runAt([fix(140, 0, 0), fix(140, 120, 0)], 150), { ids: [null, 'A'], at: T0 }, 'G2. exactly 120 s apart: still one run');
-eq(runAt([fix(140, 0, 0), fix(140, 600, 0), fix(140, 629, 0), fix(140, 630, 0)], 150), { ids: [null, null, null, 'A'], at: T0 + 600000 }, 'G3. silence of 10 min: the run starts again at 600 s; fires at 630 s with Reached = 600 s, never 0 s');
+eq(runAt([fix(140, 0, 0), fix(140, 600, 0), fix(140, 624, 0), fix(140, 625, 0)], 150), { ids: [null, null, null, 'A'], at: T0 + 600000 }, 'G3. silence of 10 min: the run starts again at 600 s; fires at 625 s with Reached = 600 s, never 0 s');
 eq(run([fix(140, 0, 0), fix(140, 121, 0)], 150), [null, null], 'G4. 121 s apart: a new run, nothing yet');
 
 console.log('the hold while on site at another stop (item 62)');

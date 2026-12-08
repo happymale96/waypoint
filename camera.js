@@ -1,11 +1,14 @@
 /* L-Tech Waypoint — camera.js: the in-app camera of the proof sheet (back lens, full-size stills). No library, no network.
  * Pure (node + browser): isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire (the stream chain, given a
- * mediaDevices object), photoSize (the takePhoto() size from getPhotoCapabilities(): the largest, long side capped at 4096 px),
+ * mediaDevices object), photoSize (the takePhoto() size from getPhotoCapabilities(): the largest, long side capped at maxLong),
+ * stillMaxFor (the cap per kind, item 68: DO / invoice 3000 px, item 2000 px), lensFor (the lens a kind opens on, item 68),
  * useFrame (the video frame wins when takePhoto() failed or gave a long side under 1600 px while the frame is larger).
  * Every still says its own pixel size to onShot ({srcW, srcH}).
- * Browser only: open(kind, hooks) shows a full-screen camera view (live preview, shutter, "2 of 6", Done, Switch lens when there is
- * more than one back camera); close() stops every track. The last lens used is remembered (localStorage, the deviceId only).
- * The stream chain, first that works: the remembered lens; facingMode {exact: "environment"}; {ideal: "environment"}; a videoinput
+ * Browser only: open(kind, hooks) shows a full-screen camera view (live preview, shutter, "2 of 12", Done, Switch lens when there is
+ * more than one back camera); close() stops every track. No lens is remembered (item 68): every open starts on its kind's lens
+ * (DO / invoice: the first back camera, the phone's main 1x lens; item: the second back camera, the wide lens, when there is one);
+ * Switch lens lasts until the camera view closes.
+ * The stream chain, first that works: the kind's lens; facingMode {exact: "environment"}; {ideal: "environment"}; a videoinput
  * labelled back / rear / environment by deviceId; any video device. The front camera is never asked for.
  */
 (function (root, factory) {
@@ -16,7 +19,9 @@
   const LENS_KEY = 'waypoint:meta:cameraLens';
   const SIZE = { width: { ideal: 4000 }, height: { ideal: 3000 } };
   const TAKE_PHOTO_MS = 8000, CAPS_MS = 3000;
-  const STILL_MAX = 4096; // the long side asked of takePhoto(), at most
+  const STILL_MAX = 4096; // the long side asked of takePhoto(), at most (photoSize's default)
+  const STILL_DO = 3000, STILL_ITEM = 2000; // item 68: the long side asked per kind (a DO page fills ~70% of the frame; kept at 2000)
+  const stillMaxFor = (kind) => (kind === 'do' ? STILL_DO : STILL_ITEM);
   const STILL_MIN = 1600; // a still with a shorter long side loses to a larger video frame
 
   // photoSize(caps, maxLong) -> {imageWidth, imageHeight} for takePhoto(): the largest size getPhotoCapabilities() offers, scaled
@@ -58,6 +63,14 @@
     }
     return backDevices(devices)[0] || null;
   }
+  // lensFor(devices, kind) -> the device a kind opens on, or null (labels not known yet: the facing-mode chain decides): DO / invoice
+  // = the first back camera (Android lists the main lens first); item = the second back camera (on Samsung the wide lens), else the
+  // first. Item 68.
+  function lensFor(devices, kind) {
+    const back = backDevices(devices);
+    if (!back.length) return null;
+    return kind === 'do' ? back[0] : back[1] || back[0];
+  }
   // nextBackDevice(devices, currentId) -> the next back lens after currentId (cycling; the first when currentId is not a back lens),
   // null when no back lens is known
   function nextBackDevice(devices, currentId) {
@@ -68,7 +81,7 @@
   }
 
   const isDenied = (e) => !!e && (e.name === 'NotAllowedError' || e.name === 'SecurityError' || e.name === 'PermissionDeniedError');
-  // acquire(md, rememberedId) -> {stream, step, error}: step 0 remembered lens, 1 exact environment, 2 ideal environment,
+  // acquire(md, rememberedId) -> {stream, step, error}: step 0 the lens asked for (the kind's lens, or Switch lens's), 1 exact environment, 2 ideal environment,
   // 3 a back-labelled device by deviceId, 4 any video device. A permission refusal stops the chain (error 'denied');
   // nothing working -> error 'nocamera'.
   async function acquire(md, rememberedId) {
@@ -110,8 +123,7 @@
     kids.flat().forEach((c) => { if (c != null) e.append(c.nodeType ? c : root.document.createTextNode(String(c))); });
     return e;
   }
-  function remembered() { try { return root.localStorage.getItem(LENS_KEY) || null; } catch (e) { return null; } }
-  function remember(id) { try { if (id && id.length < 300) root.localStorage.setItem(LENS_KEY, id); } catch (e) { /* ignore */ } }
+  function forgetLens() { try { root.localStorage.removeItem(LENS_KEY); } catch (e) { /* ignore */ } } // item 68: the old remembered lens goes
   const stopStream = (s) => { if (s) s.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* ignore */ } }); };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   function frameBlob(video) {
@@ -139,7 +151,7 @@
       try {
         if (!st.ic || st.icTrack !== st.track) { st.ic = new root.ImageCapture(st.track); st.icTrack = st.track; st.photoSettings = undefined; }
         if (st.photoSettings === undefined) {
-          try { st.photoSettings = photoSize(await withTimeout(st.ic.getPhotoCapabilities(), CAPS_MS), STILL_MAX); } catch (e) { st.photoSettings = null; }
+          try { st.photoSettings = photoSize(await withTimeout(st.ic.getPhotoCapabilities(), CAPS_MS), st.maxLong || STILL_MAX); } catch (e) { st.photoSettings = null; }
         }
         try { blob = await withTimeout(st.photoSettings ? st.ic.takePhoto(st.photoSettings) : st.ic.takePhoto(), TAKE_PHOTO_MS); }
         catch (e) {
@@ -181,7 +193,8 @@
       msg,
       el('div', { class: 'cam-bar' }, el('div', { class: 'cam-slot' }, sw), shutter, el('div', { class: 'cam-slot' }, done)));
     root.document.body.append(view);
-    const st = { kind, view, stream: null, track: null, deviceId: null, busy: false, closed: false, starting: null, hooks: H, popped: false };
+    const st = { kind, view, stream: null, track: null, deviceId: null, busy: false, closed: false, starting: null, hooks: H, popped: false, maxLong: stillMaxFor(kind) };
+    forgetLens();
     cur = st;
     const n = () => (H.count ? H.count(kind) : 0);
     const paint = () => {
@@ -201,14 +214,16 @@
     async function start(preferId) {
       if (st.closed) return;
       const p = (async () => {
-        const r = await acquire(md, preferId || remembered());
+        let want = preferId || null;
+        if (!want) { try { const l = lensFor(md && md.enumerateDevices ? await md.enumerateDevices() : [], kind); want = l ? l.deviceId : null; } catch (e) { want = null; } }
+        if (st.closed || cur !== st) return;
+        const r = await acquire(md, want);
         if (st.closed || cur !== st) { stopStream(r.stream); return; }
         if (!r.stream) { fail(r.error); return; }
         st.stream = r.stream; st.step = r.step;
         st.track = r.stream.getVideoTracks()[0] || null;
         const set = st.track && st.track.getSettings ? st.track.getSettings() : {};
         st.deviceId = set.deviceId || null;
-        if (st.deviceId && set.facingMode !== 'user' && !isFrontLabel(st.track && st.track.label)) remember(st.deviceId);
         video.srcObject = r.stream;
         try { await video.play(); } catch (e) { /* autoplay muted: fine */ }
         msg.hidden = true;
@@ -244,8 +259,7 @@
       const next = nextBackDevice(devs, st.deviceId);
       if (!next || next.deviceId === st.deviceId) return;
       stopTracks();
-      remember(next.deviceId);
-      await start(next.deviceId);
+      await start(next.deviceId); // this camera view only (item 68)
     });
     st.onVis = () => {
       if (st.closed) return;
@@ -280,5 +294,5 @@
   const refresh = () => { if (cur && cur.paint) cur.paint(); }; // the counter again (photos added from the gallery)
   const lastStill = () => (cur && cur.last ? Object.assign({}, cur.last) : null);
 
-  return { LENS_KEY, STILL_MAX, STILL_MIN, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
+  return { LENS_KEY, STILL_MAX, STILL_MIN, STILL_DO, STILL_ITEM, stillMaxFor, lensFor, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
 });

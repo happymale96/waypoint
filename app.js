@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '0b727ffb'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '321708ba'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -2766,7 +2766,7 @@
       const jobs = {}; // the jobs as they are NOW (a pickup's done flag is set by DONE at that pickup): Reached.canAutoReach
       ((P.ctx && P.ctx.jobs) || []).forEach((j) => { jobs[j.id] = j; });
       S.jobs.forEach((j) => { jobs[j.id] = j; });
-      // within the Auto-Reached distance AND still (below 1.4 m/s, or no speed) for 30 s; never while he is within the distance of a stop he
+      // within the Auto-Reached distance AND still (below 1.4 m/s, or no speed) for 25 s; never while he is within the distance of a stop he
       // reached and has not marked DONE: Reached.autoReachStep (item 62). The Reached time is when he stopped (step.at).
       const step = Reached.autoReachStep(S.arTrack, fix, stops, { enabled: S.settings.autoReach !== false, visible: document.visibilityState === 'visible' || Native.bg.running(), now: Date.now(), jobs, radiusM: Reached.radiusOf(S.settings.autoReachM) });
       S.arTrack = step.track;
@@ -3393,6 +3393,30 @@
       saveBtn.disabled = busy || !photos.length;
       stayBtn.disabled = busy || !photos.length;
     }
+    // Item 66: every accepted photo is prepared once, in the background, one at a time, while he takes the next one: a DO / invoice
+    // photo -> Proof.composeDo (final), an item photo at a collection -> Proof.composePlain (final), an item photo at a delivery ->
+    // Proof.shrink to 1600 px (the stamp is drawn at Save, because "Received by" is typed last). Save then only waits for what is
+    // not ready yet and stamps the small copy. A photo restored from a draft is prepared on demand at Save.
+    const prepQ = new Map();
+    let prepChain = Promise.resolve();
+    function prepOf(ph) {
+      let p = prepQ.get(ph.id);
+      if (!p) {
+        const k = Proof.kindOf(ph);
+        const run = () => (k === 'do' ? Proof.composeDo(ph.blob) : coll ? Proof.composePlain(ph.blob) : Proof.shrink(ph.blob));
+        p = prepChain.then(run, run);
+        prepChain = p.catch(() => {});
+        prepQ.set(ph.id, p);
+      }
+      return p;
+    }
+    // the photo as it is sent: the prepared copy, stamped when it is a delivery's item photo; the photo as taken when it cannot be read
+    async function finalOf(ph) {
+      try {
+        const src = await prepOf(ph);
+        return Proof.kindOf(ph) === 'do' || coll ? src : await Proof.compose(src, proof, { takenAt: ph.takenAt, gps: ph.gps || null });
+      } catch (e) { return ph.blob; }
+    }
     // a photo of kind k into the draft (IndexedDB) the moment it is taken; at = the capture time; src = {srcW, srcH}: the pixel
     // size of the still the camera (or the picked file) gave
     async function addPhoto(blob, k, at, src, copy) {
@@ -3403,6 +3427,7 @@
       photos.push(ph);
       paint();
       try { await Proof.putPhoto(ph); await saveDraft(); status.textContent = ''; } catch (e) { status.textContent = 'Could not save the photo on this phone'; }
+      prepOf(ph).catch(() => { /* Save falls back to the photo as taken */ });
       if (copy) galleryCopy(ph); // after the photo is safe in the draft; never awaited, never blocks or loses it
       return ph;
     }
@@ -3414,7 +3439,7 @@
       try {
         const n = photos.filter((p) => Proof.kindOf(p) === Proof.kindOf(ph)).indexOf(ph) + 1 || 1;
         const name = Proof.galleryName(proof, Proof.kindOf(ph), n, ph.takenAt);
-        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : coll ? Proof.composePlain(ph.blob) : Proof.compose(ph.blob, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null });
+        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : coll ? prepOf(ph) : prepOf(ph).then((b) => Proof.compose(b, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null }));
         make.then((b) => downloadBlob(b, name)).catch(() => { /* no gallery copy; the proof photo is kept */ });
       } catch (e) { /* never block the proof */ }
     }
@@ -3458,6 +3483,7 @@
     async function removePhoto(id) {
       if (busy) return;
       photos = photos.filter((p) => p.id !== id);
+      prepQ.delete(id);
       paint();
       try { await Proof.deletePhoto(id); await saveDraft(); } catch (e) { /* ignore */ }
     }
@@ -3490,8 +3516,7 @@
         const stamped = [];
         for (const ph of photos) {
           const k = Proof.kindOf(ph);
-          let blob;
-          try { blob = k === 'do' ? await Proof.composeDo(ph.blob) : coll ? await Proof.composePlain(ph.blob) : await Proof.compose(ph.blob, proof, { takenAt: ph.takenAt, gps: ph.gps || null }); } catch (e) { blob = ph.blob; }
+          const blob = await finalOf(ph); // item 66: the prepared copy (made while he took the photos)
           stamped.push({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null });
         }
         const base = (await Proof.getProof(addTo.id).catch(() => null)) || addTo;
@@ -3536,9 +3561,9 @@
         if (reason == null) {
           for (const ph of photos) {
             const k = Proof.kindOf(ph);
-            let blob;
-            // item: the band, logo and stamp lines (1600 px; at a collection no stamp); DO / invoice: no band, no text (2000 px)
-            try { blob = k === 'do' ? await Proof.composeDo(ph.blob) : coll ? await Proof.composePlain(ph.blob) : await Proof.compose(ph.blob, proof, { takenAt: ph.takenAt, gps: ph.gps || null }); } catch (e) { blob = ph.blob; } // undecodable: kept as taken
+            // item: the band, logo and stamp lines (1600 px; at a collection no stamp); DO / invoice: no band, no text (2000 px);
+            // item 66: from the copy prepared at the shutter; undecodable: kept as taken
+            const blob = await finalOf(ph);
             stamped.push({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null });
           }
           proof.noPhotoReason = '';

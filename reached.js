@@ -16,7 +16,7 @@
   const RADIUS_M = 150;            // auto-reach: within this distance of the stop (Settings -> Auto-Reached distance, 30-300; 150 since item 62)
   const RADIUS_MIN = 30, RADIUS_MAX = 300;
   const STOPPED_MPS = 1.4;         // item 62: a fix counts as still below walking speed (1.4 m/s = 5 km/h); a fix with no speed counts as still
-  const STILL_MS = 30000;          // item 62: still and inside the distance for 30 s in a row (no fix outside or faster in between)
+  const STILL_MS = 25000;          // item 62 / 65: still and inside the distance for 25 s in a row (no fix outside or faster in between)
   const GAP_MS = 120000;           // item 62: a still run with no usable fix for more than 2 min starts again (never an old Reached time)
   // the stored setting -> a whole number of metres in 30..300 (anything else = the default 150)
   const radiusOf = (v) => { const n = Math.round(Number(v)); return isFinite(n) && n >= RADIUS_MIN && n <= RADIUS_MAX && v !== '' && v != null ? n : RADIUS_M; };
@@ -159,12 +159,12 @@
   }
   // Auto-Reached with the "still" rule (item 62). track = {stopId, since} | null: the stop the last fixes were inside the distance
   // of while still, and the time of the first of them. A fix is still when its speed is below 1.4 m/s or it reports no speed. Fires
-  // when a usable fix is inside the distance (the rule above) and still, and the track on the same stop began at least 30 s before
-  // it: -> {id, at: track.since} (the Reached time is when he stopped, not 30 s later). A fix inside at 1.4 m/s or more, a fix
+  // when a usable fix is inside the distance (the rule above) and still, and the track on the same stop began at least 25 s (STILL_MS) before
+  // it: -> {id, at: track.since} (the Reached time is when he stopped, not 25 s later). A fix inside at 1.4 m/s or more, a fix
   // outside, or a fix inside another stop's distance resets the track. A fix that is not usable (stale, poor accuracy, page hidden,
   // setting off) changes nothing. A still run is only continued by a fix at most 2 min (GAP_MS) after its last one: after a longer
   // silence (tracking stopped, the page hidden in a browser) the run starts again at this fix, so the Reached time is never older
-  // than 30 s + 2 min before the fix that fired. track = {stopId, since, last}. -> {id | null, at?, track, rearm}
+  // than 25 s + 2 min before the fix that fired. track = {stopId, since, last}. -> {id | null, at?, track, rearm}
   // rearm = the ids of stops held off by an Undo of Reached (noAutoReach) that this usable fix puts MORE than the distance away:
   // the caller lifts their hold (they can fire again on a later fix, never on this one: they are outside).
   function autoReachStep(track, fix, stops, opts) {

@@ -306,18 +306,18 @@ async function main() {
     await click('#proofItemBtn');
     await waitFor('document.getElementById("camView") && !document.getElementById("camShutter").disabled', 'the camera view with a live stream', 15000);
     const cam = await ev('(() => { const v = document.getElementById("camVideo"), r = document.getElementById("camView").getBoundingClientRect(); return { count: document.getElementById("camCount").textContent, full: r.width >= document.documentElement.clientWidth && r.height >= innerHeight, vw: v.videoWidth, vh: v.videoHeight, done: !!document.getElementById("camDone"), sw: document.getElementById("camSwitch").hidden, gum: window.__gum }; })()');
-    check(cam.full && cam.count === '0 of 6' && cam.done && cam.vw > 0, 'full-screen live preview, counter "0 of 6", Done', cam);
+    check(cam.full && cam.count === '0 of 12' && cam.done && cam.vw > 0, 'full-screen live preview, counter "0 of 12", Done', cam);
     check(cam.gum.length >= 2 && cam.gum[0].c.video.facingMode && cam.gum[0].c.video.facingMode.exact === 'environment' && cam.gum[0].c.video.width.ideal === 4000 && !cam.gum[0].ok && cam.gum[cam.gum.length - 1].ok,
       'the chain: exact "environment" first (refused by the fake device), then a later step gives the stream', cam.gum.map((g) => ({ v: g.c.video, ok: g.ok, err: g.err })));
     check(cam.gum.every((g) => !/"user"/.test(JSON.stringify(g.c))) && cam.gum.every((g) => g.c.audio === false), 'the front camera is never asked for; no audio', cam.gum.map((g) => g.c));
     check(cam.sw === true, 'Switch lens hidden: the fake device is not more than one back camera');
     await ev('window.__watchFire({ lat: 3.125 + 20 / 111190, lng: 101.705, accuracy: 12 })'); // a fresh fix at capture
     await click('#camShutter');
-    await waitFor('document.getElementById("camCount").textContent === "1 of 6"', 'shot 1', 15000);
+    await waitFor('document.getElementById("camCount").textContent === "1 of 12"', 'shot 1', 15000);
     check(await ev('document.getElementById("camFlash").classList.contains("on")'), 'a flash shows the shot was taken');
     await advance(2000);
     await click('#camShutter');
-    await waitFor('document.getElementById("camCount").textContent === "2 of 6"', 'shot 2', 15000);
+    await waitFor('document.getElementById("camCount").textContent === "2 of 12"', 'shot 2', 15000);
     await waitFor('Proof.listProofs().then((a) => a.some((p) => p.state === "draft" && p.photoIds.length === 2))', 'the draft in IndexedDB');
     const d1 = (await proofs()).find((p) => p.state === 'draft');
     const d1ph = await ev('Proof.photosOf(' + JSON.stringify(d1 && d1.id) + ').then((a) => a.map((p) => ({ kind: p.kind, takenAt: p.takenAt, gps: !!p.gps, bytes: p.bytes, srcW: p.srcW, srcH: p.srcH })))');
@@ -347,10 +347,26 @@ async function main() {
     await waitFor('document.getElementById("proofSheet") && document.querySelectorAll("#proofThumbs .proof-thumb").length === 2', 'the sheet reopened with the draft photos after the reload');
     check(true, 'reload with a draft for a pending stop: the sheet reopens with its photos');
 
+    console.log('2a2. item 68: each kind opens on its own lens, nothing remembered (the fake device ignores the asked still size: test/camera.test.js checks the 3000 / 2000 px asks)');
+    check(await ev('localStorage.getItem(Camera.LENS_KEY) === null'), 'no lens is remembered (item 68)');
+    // a phone with two back lenses (Samsung-like labels); the ids do not exist, so the chain goes on to a stream as before
+    await ev('(() => { const md = navigator.mediaDevices; window.__realEnum = md.enumerateDevices.bind(md); md.enumerateDevices = async () => [{ kind: "videoinput", deviceId: "main1x", label: "camera2 0, facing back", groupId: "" }, { kind: "videoinput", deviceId: "front", label: "camera2 1, facing front", groupId: "" }, { kind: "videoinput", deviceId: "wide", label: "camera2 2, facing back", groupId: "" }]; })()');
+    for (const [btn, want] of [['#proofItemBtn', 'wide'], ['#proofDoBtn', 'main1x'], ['#proofItemBtn', 'wide']]) {
+      const n0 = await ev('window.__gum.length');
+      await click(btn);
+      await waitFor('document.getElementById("camView") && window.__gum.length > ' + n0, 'the camera asked for a lens', 15000);
+      const first = await ev('window.__gum[' + n0 + '].c.video');
+      check(first && first.deviceId && first.deviceId.exact === want, (btn === '#proofDoBtn' ? 'DO' : 'item') + ' camera opens on the ' + (want === 'wide' ? 'second back lens (wide)' : 'first back lens (1x)'), first);
+      await waitFor('!document.getElementById("camShutter").disabled || document.getElementById("camMsg").hidden === false', 'the camera settled', 15000);
+      await click('#camDone');
+      await waitFor('!document.getElementById("camView")', 'the camera view closed');
+    }
+    await ev('navigator.mediaDevices.enumerateDevices = window.__realEnum');
+
     console.log('2b. DO shots: the corner screen (drag, Use), Keep as shot, Retake');
     await click('#proofDoBtn');
     await waitFor('document.getElementById("camView") && !document.getElementById("camShutter").disabled', 'the camera view (DO)', 15000);
-    check(await ev('document.getElementById("camCount").textContent') === '0 of 6', 'DO counter "0 of 6" (counted per kind)');
+    check(await ev('document.getElementById("camCount").textContent') === '0 of 12', 'DO counter "0 of 12" (counted per kind)');
     await click('#camShutter');
     await waitFor('document.getElementById("scanScreen") && document.querySelectorAll("#scanScreen .scan-handle").length === 4 && document.getElementById("scanImg").width > 0', 'the corner screen', 15000);
     const hs = await ev('(() => { const im = document.getElementById("scanImg").getBoundingClientRect(); return { img: { l: im.left, t: im.top, r: im.right, b: im.bottom }, hs: [...document.querySelectorAll("#scanScreen .scan-handle")].map((x) => { const r = x.getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height }; }), lines: !!document.querySelector("#scanScreen .scan-lines polygon[points]"), btns: [...document.querySelectorAll("#scanScreen .scan-actions button")].map((b) => b.textContent) }; })()');
@@ -377,20 +393,20 @@ async function main() {
     const h2b = await ev('(() => { const r = document.querySelectorAll("#scanScreen .scan-handle")[2].getBoundingClientRect(); return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()');
     check(inImg(h2b, hs.img), 'a handle cannot leave the image', { h2b, img: hs.img });
     await click('#scanUse');
-    await waitFor('!document.getElementById("scanScreen") && document.getElementById("camCount").textContent === "1 of 6"', 'Use: back to the camera, DO 1 of 6', 20000);
+    await waitFor('!document.getElementById("scanScreen") && document.getElementById("camCount").textContent === "1 of 12"', 'Use: back to the camera, DO 1 of 12', 20000);
     const doRec = await ev('Proof.listProofs().then((a) => a.find((p) => p.state === "draft")).then((p) => Proof.photosOf(p.id)).then((a) => a.filter((x) => x.kind === "do")).then(async (a) => ({ n: a.length, size: a.length ? await window.__bottom(a[0].blob) : null }))');
     check(doRec.n === 1 && doRec.size && Math.max(doRec.size.w, doRec.size.h) <= 2000, 'Use: the straightened page saved as the DO photo (long side <= 2000 px), the original not kept', doRec);
     await advance(3000);
     await click('#camShutter');
     await waitFor('document.getElementById("scanScreen")', 'the corner screen (2)', 15000);
     await click('#scanKeep');
-    await waitFor('!document.getElementById("scanScreen") && document.getElementById("camCount").textContent === "2 of 6"', 'Keep as shot: DO 2 of 6', 15000);
+    await waitFor('!document.getElementById("scanScreen") && document.getElementById("camCount").textContent === "2 of 12"', 'Keep as shot: DO 2 of 12', 15000);
     await click('#camShutter');
     await waitFor('document.getElementById("scanScreen")', 'the corner screen (3)', 15000);
     await click('#scanRetake');
     await waitFor('!document.getElementById("scanScreen") && !!document.getElementById("camView")', 'Retake: back to the camera', 15000);
     await sleep(300);
-    check(await ev('document.getElementById("camCount").textContent') === '2 of 6', 'Retake: the shot discarded (still 2 of 6)');
+    check(await ev('document.getElementById("camCount").textContent') === '2 of 12', 'Retake: the shot discarded (still 2 of 12)');
     await waitFor('window.__downloads.length === 2', 'the DO gallery copies');
     const dl2 = await ev('window.__downloads');
     const doBlobs = await ev('Proof.listProofs().then((a) => a.find((p) => p.state === "draft")).then((p) => Proof.photosOf(p.id)).then((a) => a.filter((x) => x.kind === "do").map((x) => x.blob.size))');
@@ -619,7 +635,7 @@ async function main() {
     await ev('window.__scanSeen = false; window.__scanObs = new MutationObserver(() => { if (document.getElementById("scanScreen")) window.__scanSeen = true; }); window.__scanObs.observe(document.body, { childList: true, subtree: true }); true');
     await ev('window.__pickGallery(2)');
     await waitFor('document.querySelectorAll("#proofThumbs .proof-group[data-kind=do] .proof-thumb").length === 3', 'two DO photos from the gallery');
-    check(!(await ev('window.__scanSeen')) && await ev('document.getElementById("camCount").textContent') === '3 of 6', 'From gallery: two DO photos added without the corner screen; the counter reads 3 of 6');
+    check(!(await ev('window.__scanSeen')) && await ev('document.getElementById("camCount").textContent') === '3 of 12', 'From gallery: two DO photos added without the corner screen; the counter reads 3 of 12');
     await ev('window.__scanObs.disconnect(); true');
     const galRec = await ev('Proof.listProofs().then((a) => a.find((p) => p.state === "draft")).then((p) => Proof.photosOf(p.id)).then((a) => a.filter((x) => x.kind === "do").sort((x, y) => x.takenAt - y.takenAt).slice(1).map((x) => ({ srcW: x.srcW, srcH: x.srcH, type: x.blob.type })))');
     check(galRec.length === 2 && galRec.every((x) => x.srcW === 1200 && x.srcH === 1700), 'gallery photos record their own size (1200 x 1700)', galRec);
