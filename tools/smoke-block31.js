@@ -246,7 +246,9 @@ async function main() {
     await ev('window.__gps = { lat: 3.09, lng: 101.66, accuracy: 20 }, true');
     check(await tapPrimary('Xing Supply') === 'REACHED', 'Xing Supply: REACHED');
     await advance(5 * 60000);
-    await tapPrimary('Xing Supply');
+    check(await tapPrimary('Xing Supply') === '📷 PROOF', 'Xing Supply (a customer factory pickup): 📷 PROOF (block W, item 69)');
+    await waitFor('document.getElementById("proofNoPhoto")', 'the collection proof sheet at Xing Supply');
+    await click('#proofNoPhoto');
     await waitFor(planStop('pX') + '.status === "done"', 'DONE at Xing Supply');
     await waitFor('document.getElementById("reorderChecked") || document.getElementById("reorderNotice") || document.getElementById("reorderCard")', 'the re-check', 15000);
     const rc = await ev('(() => { const e = document.getElementById("reorderChecked"); return e ? { text: e.textContent, role: e.getAttribute("role"), notice: !!document.getElementById("reorderNotice") } : null; })()');

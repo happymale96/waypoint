@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '321708ba'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'c5538f4e'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1803,7 +1803,7 @@
       const evs = stop.fuel // the fuel stop is logged as a stop (kind 'fuel'), never as a job action
         ? [DL.recordFuel(day, Object.assign({ nowIso, stopId: stop.placeId, name: (coordPlace(stop.placeId) || {}).name || '', places: Object.assign({}, S.plan && S.plan.ctx.places, S.places) }, rch))]
         : DL.recordDone(day, Object.assign({ nowIso, stopId: stop.placeId, actions: stop.actions, places: Object.assign({}, S.plan && S.plan.ctx.places, S.places),
-          proof: proof ? Proof.summaryOf(proof) : null, proofJobIds: proof ? proof.jobIds || [] : [] }, rch));
+          proof: proof ? Proof.summaryOf(proof) : null, proofJobIds: proof ? proof.jobIds || [] : [], proofKind: proof && Proof.isCollection(proof) ? 'collect' : 'deliver' }, rch));
       if (stop.fuel) { // item 59: the real times go on the search that added this station (the next stop's Reached is in its own DONE)
         const fp = coordPlace(stop.placeId) || {}, fi = plan ? plan.stops.findIndex((x) => x.fuel) : -1;
         const nx = fi >= 0 ? plan.stops.slice(fi + 1).find((x) => !x.status && !x.fuel) : null;

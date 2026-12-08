@@ -42,11 +42,13 @@
     const apply = (split && split.apply) || [];
     return apply.some((a) => a && a.kind === 'deliver');
   }
-  // A collection proof stop (block G): at least one pickup still to collect (doneSplit's apply list), NO delivery action on the stop,
-  // not the fuel stop / end point, and the place's type is "supplier". An Office pickup, a stop that also delivers (it keeps the
-  // delivery proof only) and every other stop are not.
+  // A collection proof stop (block G; item 69, 8 Dec 2026: every place type but office and home): at least one pickup still to
+  // collect (doneSplit's apply list), NO delivery action on the stop, not the fuel stop / end point, and the place's type is not
+  // "office" or "home". An Office or Home pickup, a stop that also delivers (it keeps the delivery proof only) and every other
+  // stop are not.
+  const NO_COLLECT_PROOF = ['office', 'home'];
   function isCollectionStop(stop, split, placeType) {
-    if (!stop || stop.fuel || stop.end || stop.isEnd || placeType !== 'supplier') return false;
+    if (!stop || stop.fuel || stop.end || stop.isEnd || NO_COLLECT_PROOF.indexOf(placeType) >= 0) return false;
     if ((stop.actions || []).some((a) => a && a.kind === 'deliver')) return false;
     return ((split && split.apply) || []).some((a) => a && a.kind === 'pickup');
   }

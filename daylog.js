@@ -297,10 +297,15 @@
   // A pickup's event also carries collectedAt (the time the item was collected: the CSV "collected time"); older records have none.
   // A delivery completed with a proof of delivery carries proofId + the proof's summary {id, photos, itemPhotos, doPhotos, noPhotoReason, receiver}
   // (info.proof; info.proofJobIds = the deliveries it covers, all of them when absent). The photos stay in IndexedDB (proof.js).
-  function recordDone(day, info) { // info: {nowIso, stopId, actions:[{jobId,kind,item}], places{}, reachedAt?, reachedSource?, dwellMin?, proof?, proofJobIds?}
+  // Item 69 (8 Dec 2026): a collection proof (info.proofKind 'collect') goes on the pickups it covers as collectProofId + collectProof
+  // (the same summary), never as proof: nothing that reads a delivery's proof sees it. Without proofKind a proof is a delivery proof.
+  function recordDone(day, info) { // info: {nowIso, stopId, actions:[{jobId,kind,item}], places{}, reachedAt?, reachedSource?, dwellMin?, proof?, proofJobIds?, proofKind?}
     snapPlace(day, info.places, info.stopId);
     const pj = info.proofJobIds && info.proofJobIds.length ? info.proofJobIds : null;
-    const proofOf = (a) => (info.proof && a.kind === 'deliver' && (!pj || pj.indexOf(a.jobId) >= 0) ? { proofId: info.proof.id, proof: Object.assign({}, info.proof) } : {});
+    const coll = info.proofKind === 'collect';
+    const covers = (a) => !!info.proof && (!pj || pj.indexOf(a.jobId) >= 0);
+    const proofOf = (a) => (!covers(a) ? {} : coll ? (a.kind === 'pickup' ? { collectProofId: info.proof.id, collectProof: Object.assign({}, info.proof) } : {})
+      : a.kind === 'deliver' ? { proofId: info.proof.id, proof: Object.assign({}, info.proof) } : {});
     return info.actions.map((a) => appendEvent(day, Object.assign({ t: info.nowIso, type: 'done', jobId: a.jobId || null, stopId: info.stopId, kind: a.kind, item: a.item || '' },
       a.kind === 'pickup' ? { collectedAt: info.nowIso } : {}, proofOf(a), reachedFields(info))));
   }
@@ -315,6 +320,21 @@
       return photosText(p.itemPhotos != null ? p.itemPhotos : p.photos - dos, 'item') + ', ' + photosText(dos, 'DO');
     }
     return 'no photo: ' + String(p.noPhotoReason || '').trim();
+  }
+  // Item 69: the photos taken at a job's pickups (collectProof summaries, added up): "<a> item photo(s), <b> invoice photo(s)";
+  // '' when none. A collect-only row's proof cell is this; a delivery row adds " · at pickup: " and this after its own cell.
+  function collectCell(list) {
+    const ps = (list || []).filter((p) => p && p.photos > 0);
+    if (!ps.length) return '';
+    const dos = ps.reduce((n, p) => n + (p.doPhotos > 0 ? p.doPhotos : 0), 0);
+    const items = ps.reduce((n, p) => n + (p.itemPhotos != null ? p.itemPhotos : p.photos - (p.doPhotos > 0 ? p.doPhotos : 0)), 0);
+    return photosText(items, 'item') + ', ' + photosText(dos, 'invoice');
+  }
+  function proofCellFor(r, pf) {
+    const cc = collectCell(r.collectProofs);
+    if (r.type === 'collect') return cc;
+    const own = proofCell(pf);
+    return cc ? (own ? own + ' · at pickup: ' : 'at pickup: ') + cc : own;
   }
   // The fuel stop: recorded as a stop with its done time (kind 'fuel', no job). It is never a job: job counts ignore it and
   // closeDay never carries it forward. info: {nowIso, stopId, name, places{}}
@@ -533,6 +553,7 @@
         status: complete ? 'done' : withYou ? 'collected, not delivered' : 'not done',
         notes: (live && live.notes) || base.notes || '',
         proof: dl.length && dl[dl.length - 1].proof ? dl[dl.length - 1].proof : null, // the last active delivery's proof summary
+        collectProofs: pk.filter((e) => e.collectProof).map((e) => e.collectProof), // item 69: the photos taken at its pickups
       };
     };
     // "Took back an item": a delivered job whose every item came back is not delivered (takenBack 'all'); some of them -> 'some'.
@@ -1006,7 +1027,7 @@
       const pf = !r.cancelled && r.type !== 'errand' && r.type !== 'collect' && r.complete ? r.proof : null; // empty for non-deliveries
       const item = r.type !== 'errand' && !String(r.item || '').trim() ? '(item)' : r.item; // a blank item reads "(item)"
       lines.push([fmtDate(sum.date), sum.driverId, r.type, item, r.from, r.to, tm(r.collectedMs), tm(r.doneMs), status, r.reason, r.urgent ? 'yes' : 'no', r.late ? 'yes' : 'no',
-        pf ? pf.receiver || '' : '', proofCell(pf)].map(csvCell).join(','));
+        pf ? pf.receiver || '' : '', r.cancelled ? '' : proofCellFor(r, pf)].map(csvCell).join(','));
     });
     return lines.join('\r\n') + '\r\n';
   }
@@ -1039,7 +1060,7 @@
     SCHEMA, KEEP_DAYS, REASONS, CSV_HEADER, CANCELLED, repair25Nov, repair27Nov, runNov27RepairOnce,
     NAV_RULE_FROM, NAV_SAME_M, navRuleOn, navReplaces, navCandidate, navStart, departState, firstReachOrDone, skipsOf, distM,
     dateKey, fmtDate, fmtTime, fmtDur, fmtKm, addDaysKey, dayStartMs, ageDays,
-    newDay, appendEvent, recordPlan, recordReplan, recordDone, splitSnap, unsplitSnap, recordFuel, recordFuelSearch, fuelSearchDone, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
+    newDay, appendEvent, recordPlan, recordReplan, recordDone, splitSnap, unsplitSnap, recordFuel, recordFuelSearch, fuelSearchDone, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, collectCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
     ptKey, legKey, seqKey, legFromMatrices, captureLeg, holdLeg, legsFrom, missingLegs, routedPairs, plannedFromMatrices,
     summarise, closeDay, reopenDay, refreshTotals, recordFor, activityKey, hasActivity, isEmptyRecord, openDayKey, endDay, lastEventIso, closePastDay, isPastOpen, C29, cleanup29Plan,
     REPAIR_VERSION, repairHistory, runRepairOnce, exportPayload, importPayload, pruneDates, weekRange, weekTotals, historyKeys, toCSV, csvCell, toWhatsApp,

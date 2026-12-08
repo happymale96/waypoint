@@ -250,6 +250,16 @@ async function main() {
       await waitFor(planStop(pid) + '.status === "done"', what + ' done');
       await ttQuiet();
     };
+    const reachCollect = async (pid, what) => { // block W (item 69): a pickup-only stop at a place not typed office / home reads 📷 PROOF; No photo completes it
+      await reach(pid, what);
+      await ttQuiet();
+      check(await primaryText(pid) === '📷 PROOF', what + ': 📷 PROOF (item 69)', await primaryText(pid));
+      await touchEl(await primaryOf(pid), what + ' PROOF');
+      await waitFor('document.getElementById("proofNoPhoto")', what + ' proof sheet');
+      await touch('#proofNoPhoto');
+      await waitFor(planStop(pid) + '.status === "done"', what + ' done');
+      await ttQuiet();
+    };
     const skipToday = async (pid, what) => {
       await ttQuiet();
       await touchEl(await btnOf(pid, 'SKIP'), what + ' SKIP');
@@ -413,7 +423,7 @@ async function main() {
     const e3 = await ev(stopsX + '.map((s) => s.placeId + ":" + (s.status || "open"))');
     check(e3.indexOf('eastern:open') < 0 && e3.indexOf('ct:open') < 0, 'PLAN: Eastern Press is not on the plan (no open stop)', e3);
     check(await ev('WaypointDebug.S.jobs.find((j) => j.id === "jP").status') === 'pending', 'the Pump repair job stays pending (rolls to tomorrow)');
-    await reachDone('camozzi', 'Camozzi');
+    await reachCollect('camozzi', 'Camozzi');
     await skipToday('autolub', 'Autolub');
     check(!(await ev(planStop('kj') + '.status')), 'Kumpulan Jebco stays (Camozzi\'s item is collected)');
     await reach('kj', 'Kumpulan Jebco');
