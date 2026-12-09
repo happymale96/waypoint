@@ -244,7 +244,7 @@ async function main() {
     const sl = sm.text.split('\n');
     check(sl[0] === 'Day done 10:28 pm · 30 Nov', 'line 1: "Day done 10:28 pm · 30 Nov"', sl[0]);
     check(sl[1] === '' && !/ stops? · | min out/.test(sm.text), 'line 2 blank: no "N stops · km · out" line (block G)', sl[1]);
-    check(sm.text.indexOf('Still with me\n• Gear → Alpha Works (tomorrow)\n• Pump → Beta Supply (tomorrow)') >= 0 && sm.text.indexOf('Pay bill') < 0 && sm.text.indexOf('Delivered') < 0, 'Still with me lists both in-hand items; errands not listed; empty groups left out', sl);
+    check(sm.text.indexOf('Still with me\n• Alpha Works (tomorrow): Gear\n• Beta Supply (tomorrow): Pump') >= 0 && sm.text.indexOf('Pay bill') < 0 && sm.text.indexOf('Delivered') < 0, 'Still with me lists both in-hand items; errands not listed; empty groups left out', sl);
     check(sm.label === 'SEND TO GROUP' && sm.bg === 'rgb(37, 211, 102)' && !sm.rec && !sm.old, 'SEND TO GROUP, WhatsApp green; the old recap / Still with you lists are gone', sm);
     await click('#sumSend');
     await waitFor('window.__shares.length === 1', 'the summary share');

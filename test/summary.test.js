@@ -60,21 +60,19 @@ const EXPECTED = [
   'Day done 5:58 pm · 30 Nov',
   '',
   'Delivered',
-  '• Fotek → Kumpulan Jebco (M)',
-  '• Delta servo → Eastern Press',
-  '• Supmea Flowmeter → Eastern Press',
-  '• Hydroseal → Carrier International',
-  '• item from CL Hardware → Carrier International',
+  '• Kumpulan Jebco: Fotek',
+  '• Eastern Press: Delta servo, Supmea Flowmeter',
+  '• Carrier International: Hydroseal, item from CL Hardware',
   '',
   'Collected only',
-  '• Collect belt sample from Eastern Press',
+  '• Eastern Press: Collect belt sample',
   '',
   'Still with me',
-  '• 3 invoice do, to sign only → Futuristic Store Fixtures (tomorrow)',
-  '• Ball → CL Hardware (tomorrow)',
+  '• Futuristic Store (tomorrow): 3 invoice do, to sign only',
+  '• CL Hardware (tomorrow): Ball',
   '',
   'Cancelled',
-  '• Tape → Carrier International',
+  '• Carrier International: Tape',
 ].join('\n');
 {
   const w = world();
@@ -97,9 +95,9 @@ const EXPECTED = [
   w.loose = OB.takeBack(w.loose, cand, at(30, 16, 50));
   DL.recordTakeBack(w.day, { nowIso: isoAt(30, 16, 50), jobId: 'J4', item: 'Hydroseal', place: 'Carrier International', looseId: cand.id });
   const b = Summary.build(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
-  ok(!b.groups.Delivered.some((l) => /Hydroseal/.test(l)) && b.groups.Delivered.length === 4, 'taken back: not under Delivered', b.groups.Delivered);
-  ok(JSON.stringify(b.groups['Not accepted']) === JSON.stringify(['• Hydroseal → Carrier International']), 'taken back: "• Hydroseal → Carrier International" under Not accepted', b.groups['Not accepted']);
-  ok(JSON.stringify(b.groups['Still with me']) === JSON.stringify(['• Hydroseal', '• 3 invoice do, to sign only → Futuristic Store Fixtures (tomorrow)', '• Ball → CL Hardware (tomorrow)']), 'taken back: "• Hydroseal" under Still with me (collected first)', b.groups['Still with me']);
+  ok(!b.groups.Delivered.some((l) => /Hydroseal/.test(l)) && b.groups.Delivered.length === 3, 'taken back: not under Delivered (item 74: one line per place)', b.groups.Delivered);
+  ok(JSON.stringify(b.groups['Not accepted']) === JSON.stringify(['• Carrier International: Hydroseal']), 'taken back: "• Carrier International: Hydroseal" under Not accepted', b.groups['Not accepted']);
+  ok(JSON.stringify(b.groups['Still with me']) === JSON.stringify(['• Hydroseal', '• Futuristic Store (tomorrow): 3 invoice do, to sign only', '• CL Hardware (tomorrow): Ball']), 'taken back: "• Hydroseal" under Still with me (collected first)', b.groups['Still with me']);
   const txt = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) }).map((l) => l.text).join('\n');
   ok(txt.indexOf('\n\nNot accepted\n') > txt.indexOf('\n\nStill with me\n') && txt.indexOf('\n\nCancelled\n') > txt.indexOf('\n\nNot accepted\n'), 'group order: Delivered, Collected only, Still with me, Not accepted, Cancelled');
 }
@@ -110,7 +108,7 @@ const EXPECTED = [
   w.loose = OB.dropOff(w.loose, 'loose_J6', at(30, 17, 0), 'Office');
   const b = Summary.build(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) });
   ok(b.groups['Collected only'].length === 0, 'a just-collect item dropped off before End day is not "with me"', b.groups['Collected only']);
-  ok(b.groups['Still with me'][b.groups['Still with me'].length - 1] === '• Signed DO: Kumpulan Jebco (M)', 'Signed DOs last: "• Signed DO: Kumpulan Jebco (M)"', b.groups['Still with me']);
+  ok(b.groups['Still with me'][b.groups['Still with me'].length - 1] === '• Signed DO: Kumpulan Jebco', 'Signed DOs last: "• Signed DO: Kumpulan Jebco"', b.groups['Still with me']);
   const txt = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum: figures(w, 148.9) }).map((l) => l.text).join('\n');
   ok(txt.indexOf('Collected only') < 0 && txt.indexOf('Not accepted') < 0, 'empty groups are omitted (no header)');
 }

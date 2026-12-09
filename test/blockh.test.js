@@ -80,15 +80,15 @@ function world() {
   const got = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose }).map((l) => l.text).join('\n');
   const L = got.split('\n');
   const has = (line, name) => ok(L.indexOf(line) >= 0, name + ': "' + line + '"', L);
-  has('• Panel → Carrier International', 'Delivered: "Carrier International Sdn Bhd" -> "Carrier International"');
-  has('• Bolt → Sdn Bhd', 'a place literally named "Sdn Bhd" stays "Sdn Bhd"');
-  has('• Belt sample from Eastern Press', 'Collected only: "Eastern Press S/B" -> "Eastern Press"');
-  has('• Fuse → Kumpulan Jebco (M) (tomorrow)', 'Still with me: "Kumpulan Jebco (M) Sdn. Bhd." -> "Kumpulan Jebco (M)"');
-  has('• Signed DO: Kumpulan Jebco (M)', 'Signed DO: the customer without the suffix');
+  has('• Carrier International: Panel', 'Delivered: "Carrier International Sdn Bhd" -> "Carrier International"');
+  has('• Sdn Bhd: Bolt', 'a place literally named "Sdn Bhd" stays "Sdn Bhd"');
+  has('• Eastern Press: Belt sample', 'Collected only: "Eastern Press S/B" -> "Eastern Press"');
+  has('• Kumpulan Jebco (tomorrow): Fuse', 'Still with me: "Kumpulan Jebco (M) Sdn. Bhd." -> "Kumpulan Jebco" (suffix, then two words: item 74)');
+  has('• Signed DO: Kumpulan Jebco', 'Signed DO: the customer without the suffix');
   has('• Invoice: Eastern Press', 'Invoice: the supplier without the suffix');
-  has('• Hydroseal → Carrier International', 'Not accepted: the place without the suffix');
-  has('• Tape → Kumpulan Jebco (M)', 'Cancelled: the place without the suffix');
-  ok(!/Sdn\.? ?Bhd\.?(?!$)| S\/B|Asia Bhd/i.test(L.filter((l) => l !== '• Bolt → Sdn Bhd').join('\n')), 'no other line carries a company suffix', L);
+  has('• Carrier International: Hydroseal', 'Not accepted: the place without the suffix');
+  has('• Kumpulan Jebco: Tape', 'Cancelled: the place without the suffix');
+  ok(!/Sdn\.? ?Bhd\.?(?!$)| S\/B|Asia Bhd/i.test(L.filter((l) => l !== '• Sdn Bhd: Bolt').join('\n')), 'no other line carries a company suffix', L);
   // stored names are untouched
   ok(w.day.places && Object.keys(w.day.places).every((k) => !NAMES[k] || w.day.places[k].name === NAMES[k]), 'the day record keeps the stored names');
   ok(places.CI.name === 'Carrier International Sdn Bhd' && places.KJ.name === 'Kumpulan Jebco (M) Sdn. Bhd.', 'the places keep their stored names');
@@ -97,7 +97,7 @@ function world() {
   w2.jobs.find((x) => x.id === 'J4').inHandItem = 'Seal Bhd';
   (w2.day.jobsSnap || {}).J4 && (w2.day.jobsSnap.J4.inHandItem = 'Seal Bhd');
   const t2 = Summary.lines(w2.day, { jobs: w2.jobs, places, loose: w2.loose }).map((l) => l.text).join('\n');
-  ok(t2.split('\n').indexOf('• Seal Bhd → Kumpulan Jebco (M) (tomorrow)') >= 0, 'an item name keeps its words ("Seal Bhd")', t2.split('\n'));
+  ok(t2.split('\n').indexOf('• Kumpulan Jebco (tomorrow): Seal Bhd') >= 0, 'an item name keeps its words ("Seal Bhd")', t2.split('\n'));
 }
 
 console.log('\n' + passes + ' passed, ' + failures + ' failed');

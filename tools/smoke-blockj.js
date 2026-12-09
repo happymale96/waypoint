@@ -334,8 +334,8 @@ async function main() {
     await waitFor('document.getElementById("sumText") && document.getElementById("sumSend")', 'the day summary');
     const scr = await ev('document.getElementById("sumText").textContent');
     const sec = sections(scr);
-    check((sec['Not accepted'] || []).length === 1 && /^• 2 box light/.test(sec['Not accepted'][0]) && /Eastern Press/.test(sec['Not accepted'][0]), 'the summary screen: "2 box light" under Not accepted', sec);
-    check((sec.Delivered || []).length === 1 && /^• Belt/.test(sec.Delivered[0]) && !(sec.Delivered || []).some((l) => /2 box light/.test(l)), 'the summary screen: Delivered has only Belt', sec.Delivered);
+    check((sec['Not accepted'] || []).length === 1 && /^• Eastern Press: 2 box light$/.test(sec['Not accepted'][0]) && /Eastern Press/.test(sec['Not accepted'][0]), 'the summary screen: "2 box light" under Not accepted', sec);
+    check((sec.Delivered || []).length === 1 && /^• Eastern Press: Belt$/.test(sec.Delivered[0]) && !(sec.Delivered || []).some((l) => /2 box light/.test(l)), 'the summary screen: Delivered has only Belt', sec.Delivered);
     await ev('window.__shares = []; true');
     await click('#sumSend');
     await waitFor('window.__shares.length === 1', 'the summary share');

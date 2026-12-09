@@ -112,6 +112,28 @@
     if (prev) day.jobsSnap[jobId] = prev;
     delete day.jobsSnap[restId];
   }
+  // Items 72 / 73: a job edited while today's record is open (not closed) and already holding its snapshot gets a fresh snapshot, so
+  // the summary and the CSV show the job as it is now (an errand turned into a job, a pickup moved off a place he deleted). What
+  // stays from the old snapshot: each pickup's prior-collected flag (collected BEFORE today). A pickup of the edited job matches an
+  // old one by place + item, then by place alone, then by item alone (each old pickup used once) and keeps its flag; a pickup with no
+  // match is prior-collected only when the live job says done AND no pickup event of this job at that place is in today's record
+  // (collected today = never prior). The job's places go into the day's place list. -> true when the snapshot was refreshed.
+  function refreshSnap(day, job, places) {
+    if (!day || day.closed || !job || !job.id || !day.jobsSnap || !day.jobsSnap[job.id]) return false;
+    const old = day.jobsSnap[job.id];
+    const sn = snapJob(job);
+    const left = (old.pickups || []).map((p) => ({ placeId: p.placeId, item: p.item || '', done: !!p.done, used: false }));
+    const take = (test) => { const o = left.find((x) => !x.used && test(x)); if (o) o.used = true; return o; };
+    const todayAt = new Set(day.events.filter((e) => e.type === 'done' && !e.voided && e.kind === 'pickup' && e.jobId === job.id).map((e) => e.stopId));
+    const matched = sn.pickups.map((p) => take((x) => x.placeId === p.placeId && x.item === p.item));
+    sn.pickups.forEach((p, i) => { if (!matched[i]) matched[i] = take((x) => x.placeId === p.placeId); });
+    sn.pickups.forEach((p, i) => { if (!matched[i] && p.item) matched[i] = take((x) => x.item === p.item); });
+    sn.pickups.forEach((p, i) => { p.done = matched[i] ? matched[i].done : !!p.done && !todayAt.has(p.placeId); });
+    day.jobsSnap[job.id] = sn;
+    const ids = [sn.deliveryPlaceId, sn.errandPlaceId].concat(sn.pickups.map((p) => p.placeId)).filter(Boolean);
+    ids.forEach((id) => snapPlace(day, places, id));
+    return true;
+  }
   function snapPlace(day, places, id) {
     const p = places && places[id];
     if (p) day.places[id] = { name: p.name, lat: p.lat, lng: p.lng };
@@ -1060,7 +1082,7 @@
     SCHEMA, KEEP_DAYS, REASONS, CSV_HEADER, CANCELLED, repair25Nov, repair27Nov, runNov27RepairOnce,
     NAV_RULE_FROM, NAV_SAME_M, navRuleOn, navReplaces, navCandidate, navStart, departState, firstReachOrDone, skipsOf, distM,
     dateKey, fmtDate, fmtTime, fmtDur, fmtKm, addDaysKey, dayStartMs, ageDays,
-    newDay, appendEvent, recordPlan, recordReplan, recordDone, splitSnap, unsplitSnap, recordFuel, recordFuelSearch, fuelSearchDone, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, collectCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
+    newDay, appendEvent, recordPlan, recordReplan, recordDone, splitSnap, unsplitSnap, refreshSnap, recordFuel, recordFuelSearch, fuelSearchDone, recordUndo, recordArrivedEnd, recordUndoArrivedEnd, recordNav, recordSkip, recordUndoSkip, recordDropoff, recordUndoDropoff, recordTakeBack, removeTakeBack, removeTakeBacksOf, takeBacksOf, csvRows, proofCell, collectCell, recordCancel, recordUndoCancel, cancelsOf, recordBreakStart, recordBreakEnd, TIME_SPLIT_V, arrivedEnd, doneGroups, hasActiveDone,
     ptKey, legKey, seqKey, legFromMatrices, captureLeg, holdLeg, legsFrom, missingLegs, routedPairs, plannedFromMatrices,
     summarise, closeDay, reopenDay, refreshTotals, recordFor, activityKey, hasActivity, isEmptyRecord, openDayKey, endDay, lastEventIso, closePastDay, isPastOpen, C29, cleanup29Plan,
     REPAIR_VERSION, repairHistory, runRepairOnce, exportPayload, importPayload, pruneDates, weekRange, weekTotals, historyKeys, toCSV, csvCell, toWhatsApp,

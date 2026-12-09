@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'c5538f4e'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '5f251708'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1098,6 +1098,15 @@
       S.jobs = res.jobs;
       for (const id of res.changedIds) await saveJob(S.jobs.find((x) => x.id === id));
       if (before.length !== S.jobs.length) throw new Error('job count changed');
+      // items 72 / 73: today's open record keeps the edited job's snapshot current (prior-collected flags kept); never blocks the save
+      try {
+        const dk = S.plan ? planDayKey() : null, day = dk ? S.days[dk] : null;
+        if (day && !day.closed) {
+          let n = 0;
+          for (const id of res.changedIds) if (DL.refreshSnap(day, S.jobs.find((x) => x.id === id), S.places)) n++;
+          if (n) await saveDay(day);
+        }
+      } catch (e) { /* the job is saved; the record keeps its old snapshot */ }
       if (S.plan) { S.plan.jobsChanged = true; await savePlan(); } // the route is NOT re-planned: the owner taps PLAN
       sh.close();
       render();

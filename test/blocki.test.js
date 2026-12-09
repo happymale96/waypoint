@@ -224,9 +224,9 @@ console.log('Part 46. Group text');
   ok(T.indexOf('Not accepted') < 0 && T.indexOf('Cancelled') < 0 && !T.some((l) => /Invoice:/.test(l)), 'the group text has no Not accepted, Cancelled or Invoice line', T);
   const cut = L.slice(0, L.indexOf('Not accepted') - 1).filter((l) => !/^• Invoice: /.test(l));
   eq(T, cut, 'the group text = the screen lines without those');
-  ok(L.indexOf('• item from Kokuyo → Office (L-Tech)') >= 0 && T.indexOf('• item from Kokuyo → Office (L-Tech)') >= 0, '"• item from Kokuyo → Office (L-Tech)" (was "• (item) → Office (L-Tech)")', L);
-  ok(L.indexOf('• item → Kumpulan Jebco (M)') >= 0, 'an in-hand job with no item: "• item → Kumpulan Jebco (M)"', L);
-  ok(L.indexOf('• item from Eastern Press') >= 0 && L.indexOf('Collected only') >= 0, 'Collected only with no item: "• item from Eastern Press"', L);
+  ok(L.indexOf('• Office (L-Tech): item from Kokuyo') >= 0 && T.indexOf('• Office (L-Tech): item from Kokuyo') >= 0, '"• Office (L-Tech): item from Kokuyo" (was "• Office (L-Tech): (item)")', L);
+  ok(L.indexOf('• Kumpulan Jebco: item') >= 0, 'an in-hand job with no item: "• Kumpulan Jebco: item"', L);
+  ok(L.indexOf('• Eastern Press: item') >= 0 && L.indexOf('Collected only') >= 0, 'Collected only with no item: "• Eastern Press: item"', L);
   ok(!L.concat(T).some((l) => /\(item\)/.test(l)), 'no "(item)" on screen or in the text');
   ok(/,\(item\),/.test(DL.toCSV(sum)), 'the CSV keeps "(item)"');
 }

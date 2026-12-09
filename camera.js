@@ -6,7 +6,7 @@
  * Every still says its own pixel size to onShot ({srcW, srcH}).
  * Browser only: open(kind, hooks) shows a full-screen camera view (live preview, shutter, "2 of 12", Done, Switch lens when there is
  * more than one back camera); close() stops every track. No lens is remembered (item 68): every open starts on its kind's lens
- * (DO / invoice: the first back camera, the phone's main 1x lens; item: the second back camera, the wide lens, when there is one);
+ * (DO / invoice: "camera2 0", the main 1x lens; item: the first other back camera, the wide lens on a Samsung; item 70);
  * Switch lens lasts until the camera view closes.
  * The stream chain, first that works: the kind's lens; facingMode {exact: "environment"}; {ideal: "environment"}; a videoinput
  * labelled back / rear / environment by deviceId; any video device. The front camera is never asked for.
@@ -63,12 +63,17 @@
     }
     return backDevices(devices)[0] || null;
   }
-  // lensFor(devices, kind) -> the device a kind opens on, or null (labels not known yet: the facing-mode chain decides): DO / invoice
-  // = the first back camera (Android lists the main lens first); item = the second back camera (on Samsung the wide lens), else the
-  // first. Item 68.
+  // Android names its cameras "camera2 <id>, facing back"; id 0 is the phone's main (1x) camera on every Android phone (item 70).
+  const isMainLabel = (label) => /\bcamera2 0\b/i.test(String(label || ''));
+  // lensFor(devices, kind) -> the device a kind opens on, or null (labels not known yet: the facing-mode chain decides).
+  // Item 70: when a back camera is labelled "camera2 0", DO / invoice = that camera (main 1x) and item = the first OTHER back camera
+  // in the list (the wide lens on a Samsung), else camera2 0 too. No "camera2 0" label (another browser): item 68's order rule -
+  // DO / invoice = the first back camera, item = the second, else the first.
   function lensFor(devices, kind) {
     const back = backDevices(devices);
     if (!back.length) return null;
+    const main = back.find((d) => isMainLabel(d.label));
+    if (main) return kind === 'do' ? main : back.find((d) => d !== main) || main;
     return kind === 'do' ? back[0] : back[1] || back[0];
   }
   // nextBackDevice(devices, currentId) -> the next back lens after currentId (cycling; the first when currentId is not a back lens),
@@ -294,5 +299,5 @@
   const refresh = () => { if (cur && cur.paint) cur.paint(); }; // the counter again (photos added from the gallery)
   const lastStill = () => (cur && cur.last ? Object.assign({}, cur.last) : null);
 
-  return { LENS_KEY, STILL_MAX, STILL_MIN, STILL_DO, STILL_ITEM, stillMaxFor, lensFor, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
+  return { LENS_KEY, STILL_MAX, STILL_MIN, STILL_DO, STILL_ITEM, stillMaxFor, lensFor, isMainLabel, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
 });

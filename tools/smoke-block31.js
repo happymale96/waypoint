@@ -409,8 +409,8 @@ async function main() {
     await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'the summary (B)');
     const smt = await ev('(document.getElementById("sumText") || {}).textContent || ""');
     const blk = (h) => smt.split('\n\n').find((b) => b.split('\n')[0] === h) || '';
-    check(blk('Delivered') === 'Delivered\n• Hydroseal → Carrier International', 'Delivered one line fewer: only Hydroseal (block F summary lines)', smt);
-    check(blk('Not accepted') === 'Not accepted\n• item from CL Hardware → Carrier International', 'the line "• item from CL Hardware → Carrier International" under Not accepted (on screen)', smt);
+    check(blk('Delivered') === 'Delivered\n• Carrier International: Hydroseal', 'Delivered one line fewer: only Hydroseal (block F summary lines)', smt);
+    check(blk('Not accepted') === 'Not accepted\n• Carrier International: item from CL Hardware', 'the line "• item from CL Hardware → Carrier International" under Not accepted (on screen)', smt);
     check(blk('Still with me').split('\n').indexOf('• item from CL Hardware') > 0, 'the item is listed under Still with me as "• item from CL Hardware"', smt);
     await ev('document.querySelector(".backdrop").click(), true');
     const csv = await ev('(() => { const S = WaypointDebug.S; return DayLog.toCSV(DayLog.summarise(S.days["2026-11-30"], S.jobs, S.places)).trim().split("\\r\\n"); })()');

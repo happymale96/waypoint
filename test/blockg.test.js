@@ -87,28 +87,28 @@ function world() {
     'Day done 5:58 pm · 30 Nov',
     '',
     'Delivered',
-    '• Fotek → Kumpulan Jebco (M)',
-    '• Ball → CL Hardware',
+    '• Kumpulan Jebco: Fotek',
+    '• CL Hardware: Ball',
     '',
     'Collected only',
-    '• Collect belt sample from Eastern Press',
+    '• Eastern Press: Collect belt sample',
     '',
     'Still with me',
-    '• Supmea Flowmeter → Eastern Press (tomorrow)',
+    '• Eastern Press (tomorrow): Supmea Flowmeter',
     '• Hydroseal',
-    '• 3 invoice do, to sign only → Futuristic Store Fixtures (tomorrow)',
-    '• Signed DO: Kumpulan Jebco (M)',
-    '• Invoice: Sin Hai Cheong (M)',
+    '• Futuristic Store (tomorrow): 3 invoice do, to sign only',
+    '• Signed DO: Kumpulan Jebco',
+    '• Invoice: Sin Hai',
     '',
     'Not accepted',
-    '• Hydroseal → Carrier International',
+    '• Carrier International: Hydroseal',
     '',
     'Cancelled',
-    '• Tape → Carrier International',
+    '• Carrier International: Tape',
   ].join('\n');
   ok(got === WANT, 'one day holding every group: the whole text', got.split('\n'));
   ok(!/ stops? · |min out/.test(got), 'no "N stops · N km · H h MM min out" line');
-  ok(got.indexOf('Supmea Flowmeter from') < 0 && got.indexOf('• Supmea Flowmeter → Eastern Press (tomorrow)') > got.indexOf('Still with me'), 'a carried collect -> deliver item is a Still with me "(tomorrow)" line, not Collected only');
+  ok(got.indexOf('Supmea Flowmeter from') < 0 && got.indexOf('• Eastern Press (tomorrow): Supmea Flowmeter') > got.indexOf('Still with me'), 'a carried collect -> deliver item is a Still with me "(tomorrow)" line, not Collected only');
   // the Ball: Delivered only; the CSV has its done row and no cancelled row
   ok(!(sum.cancelledRows || []).some((r) => r.jobId === 'J8'), 'Ball: summarise no longer counts the cancel next to its active deliver event');
   const csv = DL.toCSV(sum).split('\r\n');
@@ -118,14 +118,14 @@ function world() {
   ok(csv[0].split(',').length === DL.toCSV({ date: '2026-11-30', driverId: 'x', rows: [], cancelledRows: [] }).split('\r\n')[0].split(',').length, 'CSV header unchanged in width');
   // the lines carry the With you row they came from (the tappable Still with me lines on screen)
   const ls = Summary.lines(w.day, { jobs: w.jobs, places, loose: w.loose, sum });
-  const inv = ls.find((l) => l.text === '• Invoice: Sin Hai Cheong (M)');
+  const inv = ls.find((l) => l.text === '• Invoice: Sin Hai');
   ok(inv && inv.group === 'Still with me' && inv.ref && inv.ref.looseId === 'invoice_pc1', 'the invoice line carries its loose id', inv);
   ok(ls.map((l) => l.text).join('\n') === got, 'lines() is the same text, line by line');
   // a line with no destination is just "• <item>"; a blank in-hand item reads "item" (block I)
   const w2 = world();
   w2.day.jobsSnap.J1.inHandItem = '';
   const t2 = Summary.lines(w2.day, { jobs: w2.jobs, places, loose: w2.loose }).map((l) => l.text).join('\n');
-  ok(t2.indexOf('• item → Kumpulan Jebco (M)') >= 0, 'a blank in-hand item reads "item"', t2.split('\n'));
+  ok(t2.indexOf('• Kumpulan Jebco: item') >= 0, 'a blank in-hand item reads "item"', t2.split('\n'));
 }
 
 // ---------- Part 4: time on site ----------

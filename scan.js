@@ -582,27 +582,43 @@
   function toBlob(canvas, q) {
     return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))), 'image/jpeg', q));
   }
+  // warpPlan(corners, size, span, imgW, imgH) -> how straighten samples the still (pure; item 71): the crop box (x0, y0, sw, sh: the
+  // corners' bounding box + 2 px, inside the image), the size it is drawn at (cw, ch: shrunk so the page spans at most PRE_X times the
+  // output's long side, never enlarged), the scale per axis (kx, ky) and ss (the warp's samples per axis: the page's span in the drawn
+  // crop over the output's long side, minus 0.25, rounded up, 1..SS_MAX).
+  const PRE_X = 2, SS_MAX = 2;
+  function warpPlan(corners, size, span, imgW, imgH) {
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 2), y0 = Math.max(0, Math.floor(Math.min(...ys)) - 2);
+    const x1 = Math.min(imgW, Math.ceil(Math.max(...xs)) + 2), y1 = Math.min(imgH, Math.ceil(Math.max(...ys)) + 2);
+    const sw = Math.max(1, x1 - x0), sh = Math.max(1, y1 - y0);
+    const outLong = Math.max(size.w, size.h, 1), spanLong = Math.max(span.w, span.h, 1);
+    const k = Math.min(1, (PRE_X * outLong) / spanLong);
+    const cw = Math.max(1, Math.round(sw * k)), ch = Math.max(1, Math.round(sh * k));
+    const kx = cw / sw, ky = ch / sh;
+    const ss = Math.max(1, Math.min(SS_MAX, Math.ceil((spanLong * Math.max(kx, ky)) / outLong - 0.25)));
+    return { x0, y0, sw, sh, cw, ch, kx, ky, ss };
+  }
   // the warped page as a JPEG: long side min(maxLong, what the corners span in the still) - never upscaled. The warp samples the
-  // FULL still (only cropped to the corners' bounding box, at full resolution); opts.clean: enhancePage on the result.
+  // still cropped to the corners' bounding box, pre-shrunk by the browser (drawImage, high quality) so the page spans at most twice
+  // the output (item 71: a 4000 px still into a 2000 px page no longer warps 9 samples per pixel); opts.clean: enhancePage on the result.
   async function straighten(bmp, corners, maxLong, opts) {
     const size = outputSize(corners, maxLong || MAX_LONG);
     const span = outputSize(corners, 1e9);
-    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
-    const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 2), y0 = Math.max(0, Math.floor(Math.min(...ys)) - 2);
-    const x1 = Math.min(bmp.width, Math.ceil(Math.max(...xs)) + 2), y1 = Math.min(bmp.height, Math.ceil(Math.max(...ys)) + 2);
-    const sw = Math.max(1, x1 - x0), sh = Math.max(1, y1 - y0);
-    const sc = root.document.createElement('canvas'); sc.width = sw; sc.height = sh;
-    const sg = sc.getContext('2d'); sg.drawImage(bmp, x0, y0, sw, sh, 0, 0, sw, sh);
-    const src = sg.getImageData(0, 0, sw, sh).data;
+    const wp = warpPlan(corners, size, span, bmp.width, bmp.height);
+    const { x0, y0, sw, sh, cw, ch, kx, ky, ss } = wp;
+    const sc = root.document.createElement('canvas'); sc.width = cw; sc.height = ch;
+    const sg = sc.getContext('2d'); sg.imageSmoothingEnabled = true; sg.imageSmoothingQuality = 'high';
+    sg.drawImage(bmp, x0, y0, sw, sh, 0, 0, cw, ch);
+    const src = sg.getImageData(0, 0, cw, ch).data;
     sc.width = sc.height = 1; // let the crop go
-    const from = corners.map((p) => ({ x: p.x - x0, y: p.y - y0 }));
+    const from = corners.map((p) => ({ x: (p.x - x0) * kx, y: (p.y - y0) * ky }));
     const H = homography(from, [{ x: 0, y: 0 }, { x: size.w, y: 0 }, { x: size.w, y: size.h }, { x: 0, y: size.h }]);
-    const ss = Math.max(1, Math.min(3, Math.ceil(Math.max(span.w, span.h) / Math.max(size.w, size.h) - 0.25)));
     const dc = root.document.createElement('canvas'); dc.width = size.w; dc.height = size.h;
     const dg = dc.getContext('2d');
     const img = dg.createImageData(size.w, size.h);
     if (H) {
-      let px = warp(src, sw, sh, H, size.w, size.h, ss);
+      let px = warp(src, cw, ch, H, size.w, size.h, ss);
       if (opts && opts.clean) px = enhancePage(px, size.w, size.h);
       img.data.set(px);
     }
@@ -841,6 +857,6 @@
   const closeCornerScreen = () => { if (current) current.close(); };
   const cornerScreenOpen = () => !!current;
 
-  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, expandQuad, pickCorners, orderCorners, homography, apply, outputSize, warp, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
+  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, expandQuad, pickCorners, orderCorners, homography, apply, outputSize, warpPlan, PRE_X, SS_MAX, warp, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
     mlCorners, mlLoad, mlState, mlCached, mlPrefetch, ML_FILES, _setMl: setMl, _setMlLoad: setMlLoad, _cornersFor: cornersFor };
 });

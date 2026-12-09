@@ -367,7 +367,7 @@ async function main() {
     await click('#routeEndDay');
     await waitFor('document.getElementById("closeDay") && document.getElementById("sumLines")', 'End day: the summary');
     const sm = await ev('(() => { const s = document.querySelector(".sheet.summary"), r = document.getElementById("sumLines"), kids = [...s.querySelector("div").children]; return { dayRecap: !!document.getElementById("dayRecap"), idx: kids.indexOf(r), txt: (document.getElementById("sumText") || {}).textContent || "", drop: [...document.querySelectorAll(".sum-dropped")].map((x) => x.textContent), all: s.textContent }; })()');
-    check(!sm.dayRecap && sm.idx === 1 && /\nDelivered\n• Panel → Carrier International\n• Fuse → Delta Works(\n|$)/.test(sm.txt), 'no extra sheet: the summary lines (done today) are at the top of the summary (block F)', sm);
+    check(!sm.dayRecap && sm.idx === 1 && /\nDelivered\n• Carrier International: Panel\n• Delta Works: Fuse(\n|$)/.test(sm.txt), 'no extra sheet: the summary lines (done today) are at the top of the summary (block F)', sm);
     check(sm.drop.length === 0 && !/Signed DO: Carrier International/.test(sm.txt) && !/Signed DO - Carrier International/.test(sm.all) && sm.all.indexOf('()') < 0, 'the Signed DO handed in leaves the summary: no Dropped off line, not under Still with me, never empty brackets', { drop: sm.drop, txt: sm.txt });
     await click('#closeDay');
     await waitFor('document.getElementById("reopenDay")', 'Close day from that same summary');

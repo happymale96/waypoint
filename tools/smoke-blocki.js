@@ -379,13 +379,13 @@ async function main() {
     await click('#endDayBtn');
     await waitFor('document.getElementById("sumText") && document.getElementById("sumSend")', 'the summary');
     const scr = await text('#sumText');
-    check(/\nCancelled\n• Docs → Carrier International/.test(scr) && /\n• Invoice: Kokuyo(\n|$)/.test(scr), 'the screen keeps Cancelled and the Invoice line', scr);
-    check(/\n• item from Kokuyo → Office \(L-Tech\) \(tomorrow\)\n/.test(scr) && !/\(item\)/.test(scr), 'the unnamed Kokuyo item reads "• item from Kokuyo → Office (L-Tech) (tomorrow)" (Still with me)', scr);
+    check(/\nCancelled\n• Carrier International: Docs(\n|$)/.test(scr) && /\n• Invoice: Kokuyo(\n|$)/.test(scr), 'the screen keeps Cancelled and the Invoice line', scr);
+    check(/\n• Office \(L-Tech\) \(tomorrow\): item from Kokuyo\n/.test(scr) && !/\(item\)/.test(scr), 'the unnamed Kokuyo item reads "• Office (L-Tech) (tomorrow): item from Kokuyo" (Still with me)', scr);
     await ev('window.__shares = []; true');
     await click('#sumSend');
     await waitFor('window.__shares.length === 1', 'the summary share');
     const sh = await ev('window.__shares[0]');
-    check(sh.keys === 'text' && !/Cancelled|Not accepted|Invoice/.test(sh.text) && sh.text.split('\n')[0] === scr.split('\n')[0] && /• item from Kokuyo/.test(sh.text), 'the shared text has no Cancelled / Not accepted / Invoice lines', sh.text);
+    check(sh.keys === 'text' && !/Cancelled|Not accepted|Invoice/.test(sh.text) && sh.text.split('\n')[0] === scr.split('\n')[0] && /: item from Kokuyo/.test(sh.text), 'the shared text has no Cancelled / Not accepted / Invoice lines', sh.text);
 
     if (page.logs.length) console.log('page errors: ' + page.logs.join(' | '));
     check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'no uncaught page exceptions', page.logs);

@@ -563,6 +563,19 @@ async function main() {
     check(await ev('!document.querySelector("#afterBanner")'), 'no red After banner');
     await tab('plan');
     check(await afterLineOf() === 'deliver after Asian Automotive, Carrier', 'the Plan row still shows the after line after PLAN', await afterLineOf());
+    // block X (items 72 / 73): an edit while today's record is open refreshes the job's day-log snapshot
+    const snapOf = (jid) => ev('(() => { const d = Object.values(WaypointDebug.S.days || {}).find((x) => !x.closed && x.jobsSnap && x.jobsSnap[' + JSON.stringify(jid) + ']); return d ? d.jobsSnap[' + JSON.stringify(jid) + '] : null; })()');
+    const sx0 = await snapOf('jS');
+    check(sx0 && sx0.notes !== 'Ring first', 'block X: the PLAN snapped jS into today\'s record', sx0);
+    await ev('document.querySelector(".card.job[data-job=jS] .job-main").click()');
+    await waitFor('document.querySelector(".sheet #afterList")', 'the edit form again');
+    await ev('(() => { const n = [...document.querySelectorAll(".sheet input")].find((i) => i.placeholder === "Optional"); n.value = "Ring first"; n.dispatchEvent(new Event("input", { bubbles: true })); return true; })()');
+    await sheetBtn('Save changes');
+    await waitFor('!document.querySelector(".sheet")', 'the form closes');
+    await sleep(300);
+    const sx1 = await snapOf('jS');
+    check(sx1 && sx1.notes === 'Ring first' && JSON.stringify(sx1.pickups) === JSON.stringify(sx0.pickups), 'block X: the edit is in today\'s snapshot, pickups (and their flags) unchanged', sx1);
+    check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'block X: no page error after the edit', page.logs);
 
     console.log('11. the contact name on Route cards (Part 4) and ▲ / ▼ (Part 6), world s4');
     await fresh('s4');
