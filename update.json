@@ -1,10 +1,10 @@
 {
- "version": "5f251708",
- "at": "2026-12-09T16:57:52.842Z",
+ "version": "a60c1bec",
+ "at": "2026-12-09T18:33:27.010Z",
  "files": [
   {
    "file_name": "app.js",
-   "file_hash": "a079b8e9f4f6e56585ad3089efbb8749b1b8c609d2c57a4dce7ad152784686d7",
+   "file_hash": "dd74eceadc099cc20f48a1eba5158e890005d394d934fbf744d6e98739414f48",
    "download_url": "https://happymale96.github.io/waypoint/app.js"
   },
   {
@@ -19,7 +19,7 @@
   },
   {
    "file_name": "camera.js",
-   "file_hash": "964badea00642531c4e4420a01aac9fdd68293e6b57ee541c9ab05dae4b1cc71",
+   "file_hash": "0bd9779fe404646b35ea8b072f06ef4c61b5292562ed4363047f9b59f5eb78cb",
    "download_url": "https://happymale96.github.io/waypoint/camera.js"
   },
   {
@@ -189,7 +189,7 @@
   },
   {
    "file_name": "sw.js",
-   "file_hash": "0f25ded8b0c6db6bc679a8dcd2423953e27db91242f97cff53ea27d0b29cdd72",
+   "file_hash": "d7791c61395c3d594b172ec8a671dec1ba271b98ca39d23261118a0169f2482a",
    "download_url": "https://happymale96.github.io/waypoint/sw.js"
   },
   {

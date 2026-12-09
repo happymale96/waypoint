@@ -63,11 +63,12 @@
     }
     return backDevices(devices)[0] || null;
   }
-  // Android names its cameras "camera2 <id>, facing back"; id 0 is the phone's main (1x) camera on every Android phone (item 70).
-  const isMainLabel = (label) => /\bcamera2 0\b/i.test(String(label || ''));
+  // Android names its cameras "camera <id>, facing back" (Chrome / the WebView on his S23 Ultra, seen 10 Dec) or, in older
+  // builds, "camera2 <id>, facing back"; id 0 is the phone's main (1x) camera (item 70; block Y). "camera 10" / "camera 02" never match.
+  const isMainLabel = (label) => /\bcamera2? 0\b/i.test(String(label || ''));
   // lensFor(devices, kind) -> the device a kind opens on, or null (labels not known yet: the facing-mode chain decides).
-  // Item 70: when a back camera is labelled "camera2 0", DO / invoice = that camera (main 1x) and item = the first OTHER back camera
-  // in the list (the wide lens on a Samsung), else camera2 0 too. No "camera2 0" label (another browser): item 68's order rule -
+  // Item 70: when a back camera is labelled "camera 0" / "camera2 0", DO / invoice = that camera (main 1x) and item = the first OTHER
+  // back camera in the list (the wide lens on a Samsung), else camera 0 too. No such label (another browser): item 68's order rule -
   // DO / invoice = the first back camera, item = the second, else the first.
   function lensFor(devices, kind) {
     const back = backDevices(devices);
