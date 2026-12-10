@@ -1,7 +1,7 @@
 /* L-Tech Waypoint — camera.js: the in-app camera of the proof sheet (back lens, full-size stills). No library, no network.
  * Pure (node + browser): isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire (the stream chain, given a
  * mediaDevices object), photoSize (the takePhoto() size from getPhotoCapabilities(): the largest, long side capped at maxLong),
- * stillMaxFor (the cap per kind, item 68: DO / invoice 3000 px, item 2000 px), lensFor (the lens a kind opens on, item 68),
+ * stillMaxFor (the cap per kind: since block Z, item 77, no cap - both kinds ask the camera's own largest size), lensFor (the lens a kind opens on, item 68),
  * useFrame (the video frame wins when takePhoto() failed or gave a long side under 1600 px while the frame is larger).
  * Every still says its own pixel size to onShot ({srcW, srcH}).
  * Browser only: open(kind, hooks) shows a full-screen camera view (live preview, shutter, "2 of 12", Done, Switch lens when there is
@@ -20,7 +20,12 @@
   const SIZE = { width: { ideal: 4000 }, height: { ideal: 3000 } };
   const TAKE_PHOTO_MS = 8000, CAPS_MS = 3000;
   const STILL_MAX = 4096; // the long side asked of takePhoto(), at most (photoSize's default)
-  const STILL_DO = 3000, STILL_ITEM = 2000; // item 68: the long side asked per kind (a DO page fills ~70% of the frame; kept at 2000)
+  // Item 77 (block Z, 10 Dec 2026): both kinds ask the camera's own largest size, no cap. Chrome on Android takes the listed JPEG
+  // size closest to the one asked, by |width difference| + |height difference| (VideoCaptureCamera2 findClosestSizeInArray), so a
+  // scaled-down ask (3000 x 2250 under block V's 3000 px cap) could land on a square size (2992 x 2992 on his S23 Ultra's main
+  // lens) and cut the page's top and bottom. The largest width and height are an exact listed size, so it is always the one taken.
+  // The app shrinks every photo itself afterwards (DO 2000 px, item 1600 px), so what is kept is unchanged.
+  const STILL_DO = Infinity, STILL_ITEM = Infinity; // block V's 3000 / 2000 px caps are gone (item 77)
   const stillMaxFor = (kind) => (kind === 'do' ? STILL_DO : STILL_ITEM);
   const STILL_MIN = 1600; // a still with a shorter long side loses to a larger video frame
 
@@ -148,8 +153,8 @@
       return r;
     } catch (e) { return null; }
   }
-  // still(st, video) -> {blob, w, h} | null: ImageCapture.takePhoto() at the largest size getPhotoCapabilities() offers (capped at
-  // a 4096 px long side; asked once per track), takePhoto() with no size when that fails, then the video frame when it is the
+  // still(st, video) -> {blob, w, h} | null: ImageCapture.takePhoto() at the largest size getPhotoCapabilities() offers (no cap
+  // since block Z, item 77; asked once per track), takePhoto() with no size when that fails, then the video frame when it is the
   // larger source (useFrame)
   async function still(st, video) {
     let blob = null, dims = null;

@@ -107,11 +107,11 @@ const err = (name) => { const e = new Error(name); e.name = name; return e; };
   }
   console.log('item 68: the lens and the still size per kind');
   {
-    eq([Camera.STILL_DO, Camera.STILL_ITEM, Camera.stillMaxFor('do'), Camera.stillMaxFor('item'), Camera.stillMaxFor(undefined)], [3000, 2000, 3000, 2000, 2000], 'DO / invoice 3000 px, item 2000 px (anything else = item)');
+    eq([Camera.STILL_DO, Camera.STILL_ITEM, Camera.stillMaxFor('do'), Camera.stillMaxFor('item'), Camera.stillMaxFor(undefined)], [Infinity, Infinity, Infinity, Infinity, Infinity], 'no cap for any kind since block Z (item 77)');
     const s4 = Camera.photoSize({ imageWidth: { min: 1, max: 4000, step: 1 }, imageHeight: { min: 1, max: 3000, step: 1 } }, Camera.stillMaxFor('do'));
-    eq(s4, { imageWidth: 3000, imageHeight: 2250 }, 'a 4000 x 3000 sensor, DO: 3000 x 2250');
+    eq(s4, { imageWidth: 4000, imageHeight: 3000 }, 'a 4000 x 3000 sensor, DO: 4000 x 3000 (the full size)');
     const s5 = Camera.photoSize({ imageWidth: { min: 1, max: 4000, step: 1 }, imageHeight: { min: 1, max: 3000, step: 1 } }, Camera.stillMaxFor('item'));
-    eq(s5, { imageWidth: 2000, imageHeight: 1500 }, 'a 4000 x 3000 sensor, item: 2000 x 1500');
+    eq(s5, { imageWidth: 4000, imageHeight: 3000 }, 'a 4000 x 3000 sensor, item: 4000 x 3000 (the full size)');
     eq(id(Camera.lensFor(DEVS, 'do')), 'b0', 'DO / invoice: the first back camera (the main 1x lens)');
     eq(id(Camera.lensFor(DEVS, 'item')), 'b2', 'item: the second back camera (the wide lens)');
     const one = DEVS.filter((d) => d.deviceId !== 'b2' && d.deviceId !== 'b3');
