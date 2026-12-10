@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '130471f5'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '549355e1'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1799,6 +1799,13 @@
     const tos = plan.stops.filter((s) => !s.status && !s.fuel).map((s) => c(s.placeId)).concat([{ lat: m.end.lat, lng: m.end.lng }]);
     return Object.assign({}, prev, DL.legsFrom(m.matrices, pts, from, tos, Date.now()));
   }
+  // the delivery proof's summary for the day log: a combined proof whose Delivered section has no photo and no "No photo" reason
+  // (only collected photos were saved) leaves no delivery proof record (its delivery's CSV cell stays empty, not "no photo: ")
+  function proofSumForLog(proof) {
+    if (!proof) return null;
+    const s = Proof.summaryOf(proof);
+    return Proof.isCombined(proof) && !s.photos && !s.noPhotoReason ? null : s;
+  }
   function logDone(stop, nowIso, proof) {
     try {
       const nowMs = Date.parse(nowIso), day = dayFor(nowMs, true);
@@ -1812,7 +1819,8 @@
       const evs = stop.fuel // the fuel stop is logged as a stop (kind 'fuel'), never as a job action
         ? [DL.recordFuel(day, Object.assign({ nowIso, stopId: stop.placeId, name: (coordPlace(stop.placeId) || {}).name || '', places: Object.assign({}, S.plan && S.plan.ctx.places, S.places) }, rch))]
         : DL.recordDone(day, Object.assign({ nowIso, stopId: stop.placeId, actions: stop.actions, places: Object.assign({}, S.plan && S.plan.ctx.places, S.places),
-          proof: proof ? Proof.summaryOf(proof) : null, proofJobIds: proof ? proof.jobIds || [] : [], proofKind: proof && Proof.isCollection(proof) ? 'collect' : 'deliver' }, rch));
+          proof: proofSumForLog(proof), proofJobIds: proof ? proof.jobIds || [] : [], proofKind: proof && Proof.isCollection(proof) ? 'collect' : 'deliver',
+          collectProof: proof ? Proof.collectSummaryOf(proof) : null, collectJobIds: proof && Proof.isCombined(proof) ? proof.collect.jobIds || [] : [] }, rch)); // item 78
       if (stop.fuel) { // item 59: the real times go on the search that added this station (the next stop's Reached is in its own DONE)
         const fp = coordPlace(stop.placeId) || {}, fi = plan ? plan.stops.findIndex((x) => x.fuel) : -1;
         const nx = fi >= 0 ? plan.stops.slice(fi + 1).find((x) => !x.status && !x.fuel) : null;
@@ -3134,7 +3142,7 @@
     closeSendSheet();
     const n = (m.photoIds || []).length, two = !!S.settings.proofCaptionFirst;
     const rest = Proof.restDue(n, two, m.sendStep === 1 ? 1 : 0, m.sentAt);
-    const sh = openSheet(rest ? 'Step 2 of 2 - send the DO photos' : (m.placeName || 'Send to group'), () => {
+    const sh = openSheet(rest ? Proof.step2Title(m) : (m.placeName || 'Send to group'), () => { // item 78: "Step 2 of 2 - send the rest" at a combined stop
       if (PF.sendSheet && PF.sendSheet.sh === sh) PF.sendSheet = null;
       if (orderChecked) orderCheckedShow(); // "Order checked" stays 3 s more once the sheet is closed
       if (rest) clearStep2(m); // the Step 2 sheet closed: its "Send the rest" notification goes
@@ -3317,6 +3325,10 @@
     if (window.Scan && Scan.mlLoad) Scan.mlLoad(); // block J: the page finder starts loading now, before the first DO photo (never awaited, never throws)
     const coll = pkind === 'collect'; // a collection at a supplier: Item photo + Invoice / DO photo, no Received by, No photo = done
     const adding = !!addTo;
+    // item 78 (block AA): a combined stop (it delivers AND has a pickup to collect, place type not office / home): the sheet has a
+    // "Delivered" section (as a delivery's sheet today) above a "Collected" one (items, Item photo, Invoice / DO photo); one Save.
+    // Add photos on a combined proof shows both sections too. Every other stop: the sheet as before.
+    const both = !coll && (adding ? Proof.isCombined(addTo) : Proof.combinedPickups(stop, split, stopPlaceType(stop)).length > 0);
     let draft = draft0 || null;
     if (!draft && !adding) { try { draft = await findDraft(stop.placeId); } catch (e) { draft = null; } }
     let oldPh = []; // add mode: the proof's saved photos (counted for the limit, never shown or changed)
@@ -3326,6 +3338,7 @@
     if (!adding) {
       if (coll) proof.kind = 'collect'; else delete proof.kind;
       proof.items = stopItems(split, coll); proof.jobIds = stopJobIds(split, coll);
+      if (both) proof.collect = { items: stopItems(split, true), jobIds: stopJobIds(split, true) }; else delete proof.collect; // item 78
     }
     // item 48: a delivery of 2 or more items (not a collection, not Add photos): a tap crosses out an item that stays with him
     // (proof.notAccepted, saved with the draft); the last item left can never be crossed. At Save the crossed items leave the
@@ -3337,6 +3350,7 @@
     }
     let photos = [];
     if (draft) { try { photos = (await Proof.photosOf(draft.id)).sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0)); } catch (e) { photos = []; } }
+    if (!both) photos.forEach((ph) => { delete ph.part; }); // a draft from a stop no longer combined: every photo is a Delivered one
     const urls = [];
     let busy = false;
     const sh = openSheet(proof.placeName || dName((placeOfStop(stop) || {}).name || ''), () => {
@@ -3347,19 +3361,26 @@
     sh.sheet.id = 'proofSheet'; sh.sheet.classList.add('proof-sheet'); sh.back.classList.add('proof-back'); // full screen: Cancel / Save / No photo close it
     const close = () => sh.close();
     const MAXK = Proof.MAX_PER_KIND;
-    const nOf = (k) => photos.filter((p) => Proof.kindOf(p) === k).length + oldPh.filter((p) => Proof.kindOf(p) === k).length; // add mode: old + new
+    // per kind AND per section (item 78: 12 + 12 in each section); add mode: old + new
+    const isK = (k, pt) => (p) => Proof.kindOf(p) === k && Proof.partOf(p) === (pt || 'deliver');
+    const nOf = (k, pt) => photos.filter(isK(k, pt)).length + oldPh.filter(isK(k, pt)).length;
     // the phone's own camera app (the in-app camera's fallback when it cannot open): one shot per pick
     const fileIn = h('input', { type: 'file', id: 'proofFile', accept: 'image/*', capture: 'environment', hidden: true });
     // "From gallery" in the DO camera view: already-scanned pages (no capture attribute; several at once, up to the DO limit).
     // They skip the corner screen and the clean-up; only orientation and the 2000 px cap apply (Proof.composeDo at Save & done).
     const galleryIn = h('input', { type: 'file', id: 'proofGallery', accept: 'image/*', multiple: true, hidden: true });
-    let fileKind = 'item';
-    const pickFile = (k) => { fileKind = k; fileIn.value = ''; fileIn.click(); };
+    let fileKind = 'item', filePart = 'deliver', galleryPart = 'deliver'; // the section a fallback / gallery pick goes to (item 78)
+    const pickFile = (k, pt) => { fileKind = k; filePart = pt || 'deliver'; fileIn.value = ''; fileIn.click(); };
     // two capture buttons side by side: each opens the in-app camera (camera.js) for that kind
     const itemBtn = h('button', { class: 'primary', id: 'proofItemBtn', type: 'button', 'data-kind': 'item', onclick: () => openCamera('item') }, 'Item photo');
     const doLabel = coll ? 'Invoice / DO photo' : 'DO photo';
     const doBtn = h('button', { class: 'primary', id: 'proofDoBtn', type: 'button', 'data-kind': 'do', onclick: () => openCamera('do') }, doLabel);
     const thumbs = h('div', { class: 'proof-thumbs', id: 'proofThumbs' });
+    // item 78: the Collected section's own buttons and thumbnails (a combined stop only)
+    const collDoLabel = 'Invoice / DO photo';
+    const collItemBtn = both ? h('button', { class: 'primary', id: 'proofCollItemBtn', type: 'button', 'data-kind': 'item', 'data-part': 'collect', onclick: () => openCamera('item', 'collect') }, 'Item photo') : null;
+    const collDoBtn = both ? h('button', { class: 'primary', id: 'proofCollDoBtn', type: 'button', 'data-kind': 'do', 'data-part': 'collect', onclick: () => openCamera('do', 'collect') }, collDoLabel) : null;
+    const collThumbs = both ? h('div', { class: 'proof-thumbs', id: 'proofCollThumbs' }) : null;
     const rcv = h('input', { id: 'proofReceiver', maxlength: String(Proof.RECEIVER_MAX), autocomplete: 'off', value: proof.receiver || '', placeholder: 'Name (optional)' });
     const saveBtn = h('button', { class: 'ok', id: 'proofSave', type: 'button' }, 'Save & done');
     // Save & send, still here: the same save and the same WhatsApp share, but the stop stays open (he taps DONE when he leaves; the
@@ -3390,14 +3411,16 @@
         return h('div', { class: 'proof-thumb', 'data-kind': Proof.kindOf(ph) }, h('img', { src: u, alt: (Proof.kindOf(ph) === 'do' ? 'DO photo ' : 'Item photo ') + fmt(ph.takenAt) }),
           h('button', { class: 'proof-del', type: 'button', 'aria-label': 'Remove photo', onclick: () => removePhoto(ph.id) }, '×'));
       };
-      const group = (k, title) => {
-        const list = photos.filter((p) => Proof.kindOf(p) === k);
-        return list.length ? h('div', { class: 'proof-group', 'data-kind': k }, h('div', { class: 'proof-group-h' }, title), h('div', { class: 'proof-grid' }, list.map(thumb))) : null;
+      const group = (k, title, pt) => {
+        const list = photos.filter(isK(k, pt));
+        return list.length ? h('div', Object.assign({ class: 'proof-group', 'data-kind': k }, pt === 'collect' ? { 'data-part': 'collect' } : {}), h('div', { class: 'proof-group-h' }, title), h('div', { class: 'proof-grid' }, list.map(thumb))) : null;
       };
       thumbs.replaceChildren(...[group('item', 'Item'), group('do', 'DO')].filter(Boolean));
-      [[itemBtn, 'item', 'Item photo'], [doBtn, 'do', doLabel]].forEach(([b, k, t]) => {
-        b.disabled = busy || nOf(k) >= MAXK;
-        b.textContent = nOf(k) >= MAXK ? t + ' (' + MAXK + ' max)' : t;
+      if (collThumbs) collThumbs.replaceChildren(...[group('item', 'Item', 'collect'), group('do', 'DO', 'collect')].filter(Boolean));
+      [[itemBtn, 'item', 'Item photo'], [doBtn, 'do', doLabel], [collItemBtn, 'item', 'Item photo', 'collect'], [collDoBtn, 'do', collDoLabel, 'collect']].forEach(([b, k, t, pt]) => {
+        if (!b) return;
+        b.disabled = busy || nOf(k, pt) >= MAXK;
+        b.textContent = nOf(k, pt) >= MAXK ? t + ' (' + MAXK + ' max)' : t;
       });
       saveBtn.disabled = busy || !photos.length;
       stayBtn.disabled = busy || !photos.length;
@@ -3412,7 +3435,7 @@
       let p = prepQ.get(ph.id);
       if (!p) {
         const k = Proof.kindOf(ph);
-        const run = () => (k === 'do' ? Proof.composeDo(ph.blob) : coll ? Proof.composePlain(ph.blob) : Proof.shrink(ph.blob));
+        const run = () => (k === 'do' ? Proof.composeDo(ph.blob) : coll || Proof.partOf(ph) === 'collect' ? Proof.composePlain(ph.blob) : Proof.shrink(ph.blob)); // a Collected item photo: plain, as at a collection
         p = prepChain.then(run, run);
         prepChain = p.catch(() => {});
         prepQ.set(ph.id, p);
@@ -3423,15 +3446,16 @@
     async function finalOf(ph) {
       try {
         const src = await prepOf(ph);
-        return Proof.kindOf(ph) === 'do' || coll ? src : await Proof.compose(src, proof, { takenAt: ph.takenAt, gps: ph.gps || null });
+        return Proof.kindOf(ph) === 'do' || coll || Proof.partOf(ph) === 'collect' ? src : await Proof.compose(src, proof, { takenAt: ph.takenAt, gps: ph.gps || null });
       } catch (e) { return ph.blob; }
     }
     // a photo of kind k into the draft (IndexedDB) the moment it is taken; at = the capture time; src = {srcW, srcH}: the pixel
     // size of the still the camera (or the picked file) gave
-    async function addPhoto(blob, k, at, src, copy) {
-      if (!blob || nOf(k) >= MAXK || !PF.sheet) return null;
+    async function addPhoto(blob, k, at, src, copy, pt) {
+      if (!blob || nOf(k, pt) >= MAXK || !PF.sheet) return null;
       // add mode: the raw photo waits under "<proofId>:add" (never in the proof's own photos) until Save replaces it with the stamped one
       const ph = { id: uid('ph'), proofId: adding ? proof.id + ':add' : proof.id, kind: k, blob, bytes: blob.size, takenAt: at, gps: proofFix(at), srcW: (src && src.srcW) || null, srcH: (src && src.srcH) || null };
+      if (both && pt === 'collect') ph.part = 'collect'; // item 78: taken under Collected
       if (ph.gps) proof.gps = ph.gps;
       photos.push(ph);
       paint();
@@ -3446,26 +3470,27 @@
     // Name: Waypoint_<yyyymmdd>_<hhmm>_<customer>_<item|DO><n>.jpg. Any failure is swallowed: the proof photo is already saved.
     function galleryCopy(ph) {
       try {
-        const n = photos.filter((p) => Proof.kindOf(p) === Proof.kindOf(ph)).indexOf(ph) + 1 || 1;
+        const n = photos.filter((p) => Proof.kindOf(p) === Proof.kindOf(ph)).indexOf(ph) + 1 || 1; // counts across both sections: names never clash
         const name = Proof.galleryName(proof, Proof.kindOf(ph), n, ph.takenAt);
-        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : coll ? prepOf(ph) : prepOf(ph).then((b) => Proof.compose(b, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null }));
+        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : coll || Proof.partOf(ph) === 'collect' ? prepOf(ph) : prepOf(ph).then((b) => Proof.compose(b, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null }));
         make.then((b) => downloadBlob(b, name)).catch(() => { /* no gallery copy; the proof photo is kept */ });
       } catch (e) { /* never block the proof */ }
     }
     // a DO shot: the corner screen first (Use = straightened, Keep as shot, Retake = discarded) -> true when a photo was kept
-    async function doShot(blob, at, parent) {
+    async function doShot(blob, at, parent, pt) {
       const r = await Scan.cornerScreen(blob, { parent, maxLong: Proof.DO_LONG });
       if (r.action === 'retake' || !r.blob) return false;
-      await addPhoto(r.blob, 'do', at, { srcW: r.srcW, srcH: r.srcH }, true);
+      await addPhoto(r.blob, 'do', at, { srcW: r.srcW, srcH: r.srcH }, true, pt);
       return true;
     }
-    function openCamera(k) {
-      if (busy || nOf(k) >= MAXK) return;
+    // pt: the section the camera fills ('collect' = Collected, item 78; else Delivered)
+    function openCamera(k, pt) {
+      if (busy || nOf(k, pt) >= MAXK) return;
       Camera.open(k, {
-        label: k === 'do' ? doLabel : 'Item photo', max: MAXK, count: nOf,
-        onShot: async (blob, kk, src) => { const at = Date.now(); if (kk === 'do') await doShot(blob, at, Camera.view()); else await addPhoto(blob, 'item', at, src, true); },
-        onFallback: (kk) => pickFile(kk), // inside the tap: the file input opens the phone's camera app
-        onGallery: k === 'do' ? () => { galleryIn.value = ''; galleryIn.click(); } : null, // inside the tap
+        label: k === 'do' ? (pt === 'collect' ? collDoLabel : doLabel) : 'Item photo', max: MAXK, count: (kk) => nOf(kk, pt),
+        onShot: async (blob, kk, src) => { const at = Date.now(); if (kk === 'do') await doShot(blob, at, Camera.view(), pt); else await addPhoto(blob, 'item', at, src, true, pt); },
+        onFallback: (kk) => pickFile(kk, pt), // inside the tap: the file input opens the phone's camera app
+        onGallery: k === 'do' ? () => { galleryPart = pt || 'deliver'; galleryIn.value = ''; galleryIn.click(); } : null, // inside the tap
         onClose: () => { if (PF.sheet === sh) paint(); },
       });
     }
@@ -3473,10 +3498,11 @@
       const fs = [...(galleryIn.files || [])];
       galleryIn.value = '';
       const at = Date.now();
+      const gp = galleryPart;
       let added = 0;
-      for (let i = 0; i < fs.length && nOf('do') < MAXK && PF.sheet === sh; i++) {
+      for (let i = 0; i < fs.length && nOf('do', gp) < MAXK && PF.sheet === sh; i++) {
         const size = await Scan.sizeOf(fs[i]);
-        await addPhoto(fs[i], 'do', at + i, size ? { srcW: size.w, srcH: size.h } : null); // picked order = capture order
+        await addPhoto(fs[i], 'do', at + i, size ? { srcW: size.w, srcH: size.h } : null, false, gp); // picked order = capture order
         added++;
         Camera.refresh();
       }
@@ -3498,14 +3524,14 @@
     }
     fileIn.addEventListener('change', async () => {
       const f = fileIn.files && fileIn.files[0];
-      const k = fileKind;
-      fileKind = 'item';
-      if (!f || nOf(k) >= MAXK) return;
+      const k = fileKind, pt = filePart;
+      fileKind = 'item'; filePart = 'deliver';
+      if (!f || nOf(k, pt) >= MAXK) return;
       const at = Date.now();
-      if (k !== 'do') { const size = await Scan.sizeOf(f); await addPhoto(f, 'item', at, size ? { srcW: size.w, srcH: size.h } : null, true); return; }
+      if (k !== 'do') { const size = await Scan.sizeOf(f); await addPhoto(f, 'item', at, size ? { srcW: size.w, srcH: size.h } : null, true, pt); return; }
       // a DO photo from the phone's camera app still goes through the corner screen; Retake opens the phone camera again
-      const kept = await doShot(f, at, null);
-      if (!kept && PF.sheet === sh) pickFile('do');
+      const kept = await doShot(f, at, null, pt);
+      if (!kept && PF.sheet === sh) pickFile('do', pt);
     });
     rcv.addEventListener('change', () => { if (draft) saveDraft().catch(() => {}); });
     saveBtn.onclick = () => finish(null);
@@ -3516,6 +3542,8 @@
     // Add photos: the new photos stamped exactly as below, added with saveStamped (old photos stay), the record from Proof.addPhotos
     // (photoIds old + new, counts over all; sent already -> extraIds). Save & send, still here: the share (only the extras when it
     // was sent), the stop stays open; Save & done: markDone with this proof (the kept one), the send sheet follows.
+    // item 78: a Collected photo keeps its section on the saved photo
+    const partField = (ph) => (both && Proof.partOf(ph) === 'collect' ? { part: 'collect' } : {});
     async function finishAdd(stay) {
       if (busy || !photos.length) return;
       busy = true; paint();
@@ -3526,7 +3554,7 @@
         for (const ph of photos) {
           const k = Proof.kindOf(ph);
           const blob = await finalOf(ph); // item 66: the prepared copy (made while he took the photos)
-          stamped.push({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null });
+          stamped.push(Object.assign({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null }, partField(ph)));
         }
         const base = (await Proof.getProof(addTo.id).catch(() => null)) || addTo;
         rec = Proof.addPhotos(base, oldPh, stamped);
@@ -3544,6 +3572,8 @@
       if (stay) sendTap(rec.id); // the share first, while the tap still counts as the user's gesture
       // a first DO / invoice photo: the one Signed DO / Invoice entry (addSignedDo / addInvoice never add a second)
       if (!((addTo.counts || {}).do > 0) && rec.counts.do > 0) { try { await setLoose(coll ? OnBoard.addInvoice(S.loose, { proofId: rec.id, supplier: rec.placeName, at: Date.parse(rec.doneAt) || Date.now() }) : OnBoard.addSignedDo(S.loose, { proofId: rec.id, customer: rec.placeName, at: Date.parse(rec.doneAt) || Date.now() })); } catch (e) { /* never block the proof */ } }
+      // item 78: a first invoice / DO photo under Collected: the one "Invoice: <place>" line, as at a collection
+      if (both && !(((addTo.collect || {}).counts || {}).do > 0) && ((rec.collect || {}).counts || {}).do > 0) { try { await setLoose(OnBoard.addInvoice(S.loose, { proofId: rec.id, supplier: rec.placeName, at: Date.parse(rec.doneAt) || Date.now() })); } catch (e) { /* never block the proof */ } }
       if (stay) { if (S.tab === 'route') render(); return; }
       await markDone(stop0, i0); // the kept proof (now with the new photos) completes the stop
     }
@@ -3558,6 +3588,7 @@
         proof.doneAt = new Date().toISOString();
         const ls2 = liveStop(stop0, i0), split2 = ls2 && doneSplitOf(ls2.stop);
         if (split2) { proof.items = stopItems(split2, coll); proof.jobIds = stopJobIds(split2, coll); }
+        if (both && split2 && Proof.proofPickups(split2).length) proof.collect = { items: stopItems(split2, true), jobIds: stopJobIds(split2, true) }; // item 78
         if (!coll) { // item 48: the crossed items stay with him: out of the caption, kept as notAccepted for DONE
           const na = (proof.notAccepted || []).filter((id) => (proof.jobIds || []).indexOf(id) >= 0);
           if (na.length && na.length < proof.jobIds.length) {
@@ -3573,15 +3604,26 @@
             // item: the band, logo and stamp lines (1600 px; at a collection no stamp); DO / invoice: no band, no text (2000 px);
             // item 66: from the copy prepared at the shutter; undecodable: kept as taken
             const blob = await finalOf(ph);
-            stamped.push({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null });
+            stamped.push(Object.assign({ id: ph.id, proofId: proof.id, kind: k, blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null }, partField(ph)));
           }
           proof.noPhotoReason = '';
         } else {
-          for (const ph of photos) await Proof.deletePhoto(ph.id).catch(() => {});
+          // No photo is about the delivery (item 78): at a combined stop the Collected photos already taken are kept and sent with
+          // the Collected line only; every Delivered photo goes
+          for (const ph of photos) {
+            if (both && Proof.partOf(ph) === 'collect') {
+              const blob = await finalOf(ph);
+              stamped.push(Object.assign({ id: ph.id, proofId: proof.id, kind: Proof.kindOf(ph), blob, bytes: blob.size, takenAt: ph.takenAt, gps: ph.gps || null, srcW: ph.srcW || null, srcH: ph.srcH || null }, partField(ph)));
+            } else await Proof.deletePhoto(ph.id).catch(() => {});
+          }
           proof.noPhotoReason = reason;
         }
         proof.photoIds = stamped.map((p) => p.id);
-        proof.counts = Proof.countKinds(stamped); // {item, do}: the CSV "proof" text
+        if (both) { // item 78: each section counts its own photos ({item, do}); the Delivered ones stay proof.counts
+          const cp = Proof.countParts(stamped);
+          proof.counts = cp.deliver;
+          proof.collect = Object.assign({}, proof.collect, { counts: cp.collect });
+        } else proof.counts = Proof.countKinds(stamped); // {item, do}: the CSV "proof" text
         proof.state = 'done'; proof.sentAt = null; proof.driveAt = null;
         await Proof.saveStamped(proof, stamped);
         Proof.persistOnce(); // asked once, on the first saved proof; never awaited
@@ -3597,6 +3639,8 @@
       // a delivery with at least one DO photo: ONE "Signed DO - <customer>" entry under With you (either button)
       // a collection with at least one invoice photo: ONE "Invoice: <supplier>" line under With you (Supplier invoices)
       if (proof.counts && proof.counts.do > 0) { try { await setLoose(coll ? OnBoard.addInvoice(S.loose, { proofId: proof.id, supplier: proof.placeName, at: Date.parse(proof.doneAt) }) : OnBoard.addSignedDo(S.loose, { proofId: proof.id, customer: proof.placeName, at: Date.parse(proof.doneAt) })); } catch (e) { /* never block the proof */ } }
+      // item 78: an invoice / DO photo under Collected: ONE "Invoice: <place>" line under Supplier invoices, as at a collection
+      if (both && proof.collect && proof.collect.counts && proof.collect.counts.do > 0) { try { await setLoose(OnBoard.addInvoice(S.loose, { proofId: proof.id, supplier: proof.placeName, at: Date.parse(proof.doneAt) })); } catch (e) { /* never block the proof */ } }
       if (stay) { await keepProofOnStop(stop0, i0, proof); return; }
       await markDone(stop0, i0, { proof });
     }
@@ -3617,11 +3661,18 @@
       itemsBox.querySelectorAll('[data-job]').forEach((r) => { const c = set.has(r.dataset.job); r.classList.toggle('crossed', c); r.setAttribute('aria-pressed', String(c)); });
       if (draft) saveDraft().catch(() => {});
     }
+    // item 78: the Collected section's items (plain rows, never crossable) under its own heading; the Delivered heading above the rest
+    const collSection = both ? [
+      h('div', { class: 'proof-sec-h', id: 'proofSecCollected' }, 'Collected'),
+      h('div', { class: 'proof-items', id: 'proofCollItems' }, ((proof.collect && proof.collect.items) || []).map((t) => h('div', { class: 'act collect' }, t))),
+      h('div', { class: 'proof-take' }, collItemBtn, collDoBtn), collThumbs] : [];
     sh.body.replaceChildren(...[ // (replaceChildren turns a null into the text "null": only real nodes go in)
+      both ? h('div', { class: 'proof-sec-h', id: 'proofSecDelivered' }, 'Delivered') : null,
       crossable ? h('div', { class: 'muted proof-hint', id: 'proofItemsHint' }, 'Tap an item that stays with you') : null,
       itemsBox,
       h('div', { class: 'proof-take' }, itemBtn, doBtn), fileIn, galleryIn, thumbs,
       coll || adding ? null : h('label', { class: 'field', for: 'proofReceiver' }, 'Received by'), coll || adding ? null : rcv,
+      ...collSection,
       status, adding ? null : reasons,
       adding ? null : h('div', { class: 'proof-foot' }, noPhoto),
       h('div', { class: 'sticky-actions proof-actions' }, cancelBtn, stayBtn, saveBtn)].filter(Boolean));

@@ -40,7 +40,9 @@
   const flow = (st) => (st === 'default' ? 'line' : st === 'granted' ? 'post' : 'none');
   // the two-step send this is about: 2 steps on, step 1 due, and the proof holds both kinds of photo
   function isTwoStep(proof, twoStep) {
-    const c = (proof && proof.counts) || {};
+    const c0 = (proof && proof.counts) || {};
+    const cc = (proof && proof.collect && proof.collect.counts) || {}; // item 78: a combined proof counts both sections
+    const c = { item: (c0.item || 0) + (cc.item || 0), do: (c0.do || 0) + (cc.do || 0) };
     return !!twoStep && !(proof && proof.sendStep === 1) && !(proof && proof.sentAt) && (c.item || 0) > 0 && (c.do || 0) > 0;
   }
   const tagOf = (stopId) => TAG_PREFIX + stopId;

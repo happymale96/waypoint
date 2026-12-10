@@ -343,6 +343,10 @@ button.send-group.lead.sent { background: var(--chip); border-color: var(--borde
 .sheet.proof-sheet { max-width: none; max-height: none; height: 100%; border-radius: 0; display: flex; flex-direction: column; gap: 10px; padding-top: calc(14px + env(safe-area-inset-top)); }
 .sheet.proof-sheet > div { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; }
 .proof-items .act { margin: 0; }
+/* item 78 (block AA): a combined stop's two section headings, "Delivered" and "Collected" */
+.proof-sec-h { font-size: 15px; font-weight: 700; margin: 4px 0 -4px; }
+.proof-sec-h + .proof-items, .proof-sec-h + .proof-hint { margin-top: 0; }
+#proofSecCollected { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 .proof-take { display: flex; gap: 8px; }
 .proof-take button { flex: 1 1 0; min-width: 0; }
 .proof-thumbs { display: flex; flex-direction: column; gap: 8px; }
@@ -410,7 +414,7 @@ button.send-inline.sent { background: var(--chip); border-color: var(--border); 
 .cancel-row { display: flex; align-items: center; gap: 8px; min-height: var(--tap); }
 /* the send sheet: step 2 of 2 of a two-step send (one large WhatsApp-green button, small links under it) */
 .sheet.send-sheet h3 { font-size: 20px; }
-.send-sheet-sub { margin: 2px 0 12px; }
+.send-sheet-sub { margin: 2px 0 12px; white-space: pre-line; } /* item 78: a combined caption is two lines */
 button.wa-big { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 64px; font-size: 20px; font-weight: 800; letter-spacing: .04em; border-radius: 14px; background: var(--send); color: var(--send-text); border-color: var(--send); }
 button.wa-big .wa-glyph { height: 28px; width: 28px; flex: none; }
 .send-sheet-links { display: flex; justify-content: space-between; margin-top: 12px; }

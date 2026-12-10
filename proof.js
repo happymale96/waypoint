@@ -58,6 +58,26 @@
   const proofPickups = (split) => ((split && split.apply) || []).filter((a) => a && a.kind === 'pickup');
   // a stored proof is a collection proof when it carries kind 'collect'; a proof without the marker is a delivery
   const isCollection = (proof) => !!proof && proof.kind === 'collect';
+  // Item 78 (block AA, 10 Dec 2026): a combined stop - a delivery proof stop that also has a pickup to collect (doneSplit's apply
+  // list) at a place whose type is not "office" or "home". Its proof sheet has a "Delivered" section above a "Collected" one.
+  // -> the pickups the Collected section covers ([{jobId, item}]), [] when the stop is not combined.
+  function combinedPickups(stop, split, placeType) {
+    if (!isProofStop(stop, split) || NO_COLLECT_PROOF.indexOf(placeType) >= 0) return [];
+    return proofPickups(split);
+  }
+  // a stored delivery proof made at a combined stop: it carries proof.collect = {items, jobIds, counts}
+  const isCombined = (proof) => !!proof && !isCollection(proof) && !!proof.collect && typeof proof.collect === 'object';
+  // a photo's section on a combined proof: 'collect' (taken under Collected) or 'deliver' (every other photo)
+  const partOf = (ph) => (ph && ph.part === 'collect' ? 'collect' : 'deliver');
+  const sumOf = (c) => (c ? (c.item || 0) + (c.do || 0) : 0);
+  // {deliver: {item, do}, collect: {item, do}}: how many photos of each kind in each section
+  function countParts(photos) {
+    const out = { deliver: { item: 0, do: 0 }, collect: { item: 0, do: 0 } };
+    (photos || []).forEach((ph) => { out[partOf(ph)][kindOf(ph)]++; });
+    return out;
+  }
+  // the step-2 sheet's title: "Step 2 of 2 - send the rest" for a combined proof, else "Step 2 of 2 - send the DO photos"
+  const step2Title = (proof) => (isCombined(proof) ? 'Step 2 of 2 - send the rest' : 'Step 2 of 2 - send the DO photos');
   // The deliveries a proof covers (the same list): [{jobId, item}]
   function proofDeliveries(split) {
     return ((split && split.apply) || []).filter((a) => a && a.kind === 'deliver');
@@ -68,10 +88,19 @@
 
   // The WhatsApp caption: exactly one line, "Delivered: <customer>, <item>" (several items joined with ", "); plain text, no emoji.
   // A collection proof: "Collected: <supplier>, <item>".
+  // A combined proof (item 78): two lines, "Delivered: <place>, <items>" then "Collected: <place>, <items>"; a line drops when its
+  // section has no photo (No photo at the delivery: the Collected line only; nothing collected photographed: the Delivered line
+  // only, exactly as at a delivery-only stop). Before the counts exist (a draft) both lines show.
   function caption(proof) {
     const p = proof || {};
     const items = itemsText(p);
-    return (isCollection(p) ? 'Collected: ' : 'Delivered: ') + cleanText(p.placeName) + (items ? ', ' + items : '');
+    const one = (isCollection(p) ? 'Collected: ' : 'Delivered: ') + cleanText(p.placeName) + (items ? ', ' + items : '');
+    if (!isCombined(p)) return one;
+    const ci = itemsText(p.collect);
+    const two = 'Collected: ' + cleanText(p.placeName) + (ci ? ', ' + ci : '');
+    const dOn = p.counts ? sumOf(p.counts) > 0 : true, cOn = p.collect.counts ? sumOf(p.collect.counts) > 0 : true;
+    const lines = (dOn ? [one] : []).concat(cOn ? [two] : []);
+    return lines.length ? lines.join('\n') : one;
   }
 
   // The text lines on the photo band, in order. shot = {takenAt, gps} of the one photo (default: the proof's own).
@@ -130,10 +159,16 @@
       || (ids.indexOf(a.ph.id) - ids.indexOf(b.ph.id)) || (a.i - b.i)).map((x) => x.ph);
   }
   // The share list: item photos first in capture order, then DO photos in capture order -> [{photo, kind, n, name}]
+  // Item 78: a combined proof shares the Delivered section first (item, then DO), then the Collected one (item, then invoice / DO);
+  // n keeps counting per kind across the two sections, so no two files share a name. A photo with no section is a Delivered one.
   function shareList(proof, photos) {
     const all = byCapture(photos, proof && proof.photoIds);
     const out = [];
-    ['item', 'do'].forEach((k) => all.filter((ph) => kindOf(ph) === k).forEach((ph, j) => out.push({ photo: ph, kind: k, n: j + 1, name: fileName(proof, j + 1, k) })));
+    const n = { item: 0, do: 0 };
+    ['deliver', 'collect'].forEach((pt) => ['item', 'do'].forEach((k) => all.filter((ph) => partOf(ph) === pt && kindOf(ph) === k).forEach((ph) => {
+      n[k]++;
+      out.push({ photo: ph, kind: k, n: n[k], name: fileName(proof, n[k], k) });
+    })));
     return out;
   }
   // The shared files, in the exact share order (shareList: item photos in capture order, then DO photos in capture order):
@@ -179,7 +214,12 @@
     const p = Object.assign({}, proof);
     const ids = (newPhotos || []).map((ph) => ph.id);
     p.photoIds = (proof.photoIds || []).concat(ids.filter((id) => (proof.photoIds || []).indexOf(id) < 0));
-    p.counts = countKinds((oldPhotos || []).concat(newPhotos || []));
+    const all = (oldPhotos || []).concat(newPhotos || []);
+    if (isCombined(proof)) { // item 78: each section counts its own photos
+      const c = countParts(all);
+      p.counts = c.deliver;
+      p.collect = Object.assign({}, proof.collect, { counts: c.collect });
+    } else p.counts = countKinds(all);
     if (proof.sentAt) p.extraIds = (proof.extraIds || []).concat(ids);
     return p;
   }
@@ -226,10 +266,19 @@
     return 'no photo: ' + cleanText(info.noPhotoReason);
   }
   // The small summary kept on the day log / job record (the proof itself lives in IndexedDB). proof.counts = {item, do}, set at save.
+  // A combined proof (item 78): this is the Delivered section only (its photos = proof.counts); collectSummaryOf gives the other.
   function summaryOf(proof) {
     const n = (proof.photoIds || []).length;
     const c = proof.counts || { item: n, do: 0 };
-    return { id: proof.id, photos: n, itemPhotos: c.item || 0, doPhotos: c.do || 0, noPhotoReason: proof.noPhotoReason || '', receiver: cleanText(proof.receiver) };
+    return { id: proof.id, photos: isCombined(proof) ? sumOf(c) : n, itemPhotos: c.item || 0, doPhotos: c.do || 0, noPhotoReason: proof.noPhotoReason || '', receiver: cleanText(proof.receiver) };
+  }
+  // The Collected section of a combined proof as a collection summary (the shape summaryOf gives a collection proof), or null when
+  // the proof is not combined or that section has no photo (an empty Collected section leaves no collection record).
+  function collectSummaryOf(proof) {
+    if (!isCombined(proof)) return null;
+    const c = proof.collect.counts || {};
+    const n = sumOf(c);
+    return n ? { id: proof.id, photos: n, itemPhotos: c.item || 0, doPhotos: c.do || 0, noPhotoReason: '', receiver: '' } : null;
   }
 
   // ---------- IndexedDB (browser) ----------
@@ -442,7 +491,7 @@
 
   return {
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
-    isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, extrasDue, addPhotos, extrasSent, sendStateOf, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
+    isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, combinedPickups, isCombined, partOf, countParts, step2Title, collectSummaryOf, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, extrasDue, addPhotos, extrasSent, sendStateOf, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
     open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, voidAndPurge, saveStamped, usage, runRetention, persistOnce, persisted,
     compose, composeDo, composePlain, shrink, loadLogo,
   };

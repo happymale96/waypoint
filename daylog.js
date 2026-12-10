@@ -328,8 +328,12 @@
     const covers = (a) => !!info.proof && (!pj || pj.indexOf(a.jobId) >= 0);
     const proofOf = (a) => (!covers(a) ? {} : coll ? (a.kind === 'pickup' ? { collectProofId: info.proof.id, collectProof: Object.assign({}, info.proof) } : {})
       : a.kind === 'deliver' ? { proofId: info.proof.id, proof: Object.assign({}, info.proof) } : {});
+    // item 78 (block AA): a combined stop's Collected section (info.collectProof, a collection summary, with collectJobIds) goes on
+    // the pickups it covers exactly as a collection proof does; no collectProof (an empty Collected section) = no collection record
+    const cj = info.collectJobIds || [];
+    const collOf = (a) => (info.collectProof && a.kind === 'pickup' && cj.indexOf(a.jobId) >= 0 ? { collectProofId: info.collectProof.id, collectProof: Object.assign({}, info.collectProof) } : {});
     return info.actions.map((a) => appendEvent(day, Object.assign({ t: info.nowIso, type: 'done', jobId: a.jobId || null, stopId: info.stopId, kind: a.kind, item: a.item || '' },
-      a.kind === 'pickup' ? { collectedAt: info.nowIso } : {}, proofOf(a), reachedFields(info))));
+      a.kind === 'pickup' ? { collectedAt: info.nowIso } : {}, proofOf(a), collOf(a), reachedFields(info))));
   }
   // the CSV "proof" cell: "<a> item photo(s), <b> DO photo(s)" (singular "photo" exactly when the number is 1: "1 item photo,
   // 2 DO photos") / "no photo: <reason>" ('' without a proof). A summary from before the two photo kinds ({photos} only) counts
