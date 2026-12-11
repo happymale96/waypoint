@@ -234,13 +234,13 @@
   // reused (no request, no tally); every successful fetch is put there.
   function sessionFetch(sess, fetchLeg, keyOf, clock, recent) {
     const now = clock || Date.now;
-    return (a, b, departMs) => {
+    return (a, b, departMs, lo) => { // lo (item 76): {shape: true} asks for the road too; a memo / recent answer is used as it is
       const nowMs = now();
       const k = keyOf(a, b, departMs, nowMs);
       if (sess.memo.has(k)) { sess.reused++; return sess.memo.get(k); }
       const hit = recent ? recent.get(a, b, departMs, nowMs) : null;
       if (hit) { sess.reused++; const q = Promise.resolve(hit); sess.memo.set(k, q); return q; }
-      const p = Promise.resolve().then(() => fetchLeg(a, b, departMs, (n) => tally(sess, n)));
+      const p = Promise.resolve().then(() => (lo ? fetchLeg(a, b, departMs, (n) => tally(sess, n), lo) : fetchLeg(a, b, departMs, (n) => tally(sess, n))));
       p.catch(() => {}); // a failure reaches every caller that awaits it; never an unhandled rejection
       if (recent) p.then((r) => recent.put(a, b, departMs, nowMs, r), () => {});
       sess.memo.set(k, p);
@@ -357,10 +357,11 @@
   }
 
   // ---------- the route check: one request per leg, at that leg's planned departure ----------
-  // legs: [{a, b, at}] -> {values: [{s, m} | null], down}
+  // legs: [{a, b, at}] -> {values: [{s, m} | null], down}. opts.shape (item 76): ask TomTom for each leg's road too (the
+  // chosen order's check only); the caller's fetchLeg keeps it.
   async function checkLegs(legs, fetchLeg, mem, nowMs, opts) {
     const run = await runFetches(legs, async (l) => {
-      const r = await fetchLeg(l.a, l.b, l.at);
+      const r = await (opts && opts.shape ? fetchLeg(l.a, l.b, l.at, { shape: true }) : fetchLeg(l.a, l.b, l.at));
       if (!r || r.seconds == null || !isFinite(r.seconds)) return null;
       remember(mem, l.a, l.b, l.at, r, nowMs, opts && opts.seen);
       return { s: r.seconds, m: r.metres };
@@ -633,7 +634,7 @@
       const ts = await twoStep({
         table: tab.m,
         solve: (m) => { const r = solveOn(m); return r.error || !r.plans.length ? null : { order: r.plans[0].order, legs: legsOf(r.plans[0]), r }; },
-        check: async (legs) => { const got = await checkLegs(legs.map((l) => ({ a: tab.nodes[l.i], b: tab.nodes[l.j], at: l.at })), o.fetchLeg, o.mem, nowMs, { onProgress: o.onProgress, seen: o.seen }); checkRequests += got.requests; if (got.down) checkDown = true; return got; },
+        check: async (legs) => { const got = await checkLegs(legs.map((l) => ({ a: tab.nodes[l.i], b: tab.nodes[l.j], at: l.at })), o.fetchLeg, o.mem, nowMs, { onProgress: o.onProgress, seen: o.seen, shape: true }); checkRequests += got.requests; if (got.down) checkDown = true; return got; },
       });
       checks = ts.checks; solves = ts.solves; ratio = ts.ratio;
       res = ts.result ? ts.result.r : solveOn(tab.m);

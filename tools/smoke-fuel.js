@@ -86,9 +86,12 @@ const INIT = `(() => {
         const q = [0].concat(url.split('/calculateRoute/')[1].split('/')[0].split(/[,:]/).map(Number));
         const qa = { lat: +q[1], lng: +q[2] }, qb = { lat: +q[3], lng: +q[4] };
         const k = km(qa, qb);
+        // item 76: a polyline request gets the straight line as its road (two points), like a road with no bends
+        const road = /routeRepresentation=polyline/.test(url) ? [{ points: [{ latitude: qa.lat, longitude: qa.lng }, { latitude: qb.lat, longitude: qb.lng }] }] : undefined;
+        window.__calls.shapes = (window.__calls.shapes || 0) + (road ? 1 : 0);
         const fixed = W && W.legs && W.legs.find((l) => km(l.a, qa) < 0.03 && km(l.b, qb) < 0.03); // world 2: the minutes Google showed
-        if (fixed) { window.__calls.legs = (window.__calls.legs || []).concat([fixed.name]); return json({ routes: [{ summary: { travelTimeInSeconds: fixed.min * 60, historicTrafficTravelTimeInSeconds: fixed.min * 60, lengthInMeters: Math.round(k * 1300) } }] }); }
-        return json({ routes: [{ summary: { travelTimeInSeconds: Math.round(k * 1.3 / 40 * 3600), historicTrafficTravelTimeInSeconds: Math.round(k * 1.3 / 40 * 3600), lengthInMeters: Math.round(k * 1300) } }] });
+        if (fixed) { window.__calls.legs = (window.__calls.legs || []).concat([fixed.name]); return json({ routes: [{ summary: { travelTimeInSeconds: fixed.min * 60, historicTrafficTravelTimeInSeconds: fixed.min * 60, lengthInMeters: Math.round(k * 1300) }, legs: road }] }); }
+        return json({ routes: [{ summary: { travelTimeInSeconds: Math.round(k * 1.3 / 40 * 3600), historicTrafficTravelTimeInSeconds: Math.round(k * 1.3 / 40 * 3600), lengthInMeters: Math.round(k * 1300) }, legs: road }] });
       }
       const b = JSON.parse(init.body), data = [];
       b.origins.forEach((o, i) => b.destinations.forEach((d, j) => {
@@ -218,8 +221,8 @@ async function main() {
     check(await ev('document.querySelectorAll("#fuelAdd,#fuelNext,#fuelCancel").length') === 3, 'Add, Next best and Cancel are there');
     // Part 7 (29 Nov 2026): the last fuel search's stage counts, kept for Export JSON (no UI)
     const st7 = await ev('WaypointDebug.S.fuelLastSearch');
-    check(st7 && st7.searched === expected && st7.found >= st7.afterFilter && st7.afterFilter > 0 && st7.afterMerge > 0 && st7.shortlisted > 0 && st7.timed > 0 && st7.timed <= st7.shortlisted && st7.shortlisted <= 8 && st7.requests <= 16,
-      'Part 7: stage counts recorded (searched ' + (st7 && st7.searched) + ', found ' + (st7 && st7.found) + ', after filter ' + (st7 && st7.afterFilter) + ', after merge ' + (st7 && st7.afterMerge) + ', shortlisted ' + (st7 && st7.shortlisted) + ', timed ' + (st7 && st7.timed) + ', ' + (st7 && st7.requests) + ' TomTom requests <= 16)', st7);
+    check(st7 && st7.searched === expected && st7.found >= st7.afterFilter && st7.afterFilter > 0 && st7.afterMerge > 0 && st7.shortlisted > 0 && st7.timed > 0 && st7.timed <= st7.shortlisted && st7.shortlisted <= 10 && st7.requests <= st7.routePoints - 1 + 20,
+      'Part 7: stage counts recorded (searched ' + (st7 && st7.searched) + ', found ' + (st7 && st7.found) + ', after filter ' + (st7 && st7.afterFilter) + ', after merge ' + (st7 && st7.afterMerge) + ', shortlisted ' + (st7 && st7.shortlisted) + ', timed ' + (st7 && st7.timed) + ', ' + (st7 && st7.requests) + ' TomTom requests <= legs + 20 = ' + (st7 && st7.routePoints - 1 + 20) + ')', st7);
     const exp7 = await ev(`(async () => { let blob = null; const real = URL.createObjectURL; URL.createObjectURL = (b) => { blob = b; return 'blob:x'; };
       const realClick = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (!this.hasAttribute('download')) return realClick.call(this); };
       try { const S = WaypointDebug.S, tab = S.tab; S.tab = 'settings'; WaypointDebug.render(); [...document.querySelectorAll('button')].find((b) => b.textContent === 'Export JSON').click();
@@ -377,7 +380,7 @@ async function main() {
     check((await text('#fuelDetour')) === '+12 min · between your location and Office (L-Tech)', 'A1: the sheet shows "+12 min" (11 + 43 - 42), not "+0 min"', await text('#fuelDetour'));
     check((await text('#fuelName')) === 'Caltex Pajam', 'B: the station offered is "Caltex Pajam", not the cafe inside it', await text('#fuelName'));
     check(['O>S', 'S>F', 'O>F'].every((x) => legs2.includes(x)), 'A3: in, out and the direct leg it replaces were all fetched now', legs2);
-    check(tt1 - tt0 <= 16, 'A7: TomTom requests for this fuel search (' + (tt1 - tt0) + ') within the 16 of the design', tt1 - tt0);
+    check(tt1 - tt0 <= 2 + 20, 'A7: TomTom requests for this fuel search (' + (tt1 - tt0) + ') within legs + 20 (item 76: 2 legs, 22)', tt1 - tt0);
     const mem2 = await ev('WaypointDebug.S.fuelStations.map((s) => s.name).join("|")');
     check(mem2 === 'Caltex Pajam', 'B: only the station is remembered (the cafe is not saved)', mem2);
     await click('#fuelAdd');

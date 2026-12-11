@@ -77,18 +77,23 @@
     return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()) + 'T' + pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':00+08:00';
   }
   const ll = (p) => Number(p.lat).toFixed(6) + ',' + Number(p.lng).toFixed(6);
-  function routeUrl(from, to, departAtMs, key, nowMs) {
+  // shape true (item 76): routeRepresentation=polyline (TomTom's default) so the answer carries the road's points; the same
+  // one request, billed the same. Otherwise summaryOnly, as before.
+  function routeUrl(from, to, departAtMs, key, nowMs, shape) {
     return 'https://api.tomtom.com/routing/1/calculateRoute/' + ll(from) + ':' + ll(to) + '/json?key=' + encodeURIComponent(key) +
-      '&travelMode=car&traffic=true&routeType=fastest&routeRepresentation=summaryOnly&computeTravelTimeFor=all&departAt=' + encodeURIComponent(departParam(departAtMs, nowMs));
+      '&travelMode=car&traffic=true&routeType=fastest&routeRepresentation=' + (shape ? 'polyline' : 'summaryOnly') + '&computeTravelTimeFor=all&departAt=' + encodeURIComponent(departParam(departAtMs, nowMs));
   }
   // The request as TomTom sees it (from, to, departAt as sent): two calls with the same key get the same answer.
   const legKey = (from, to, departAtMs, nowMs) => ll(from) + ':' + ll(to) + '@' + departParam(departAtMs, nowMs);
-  // -> {seconds, metres, typicalSeconds|null}. departAtMs null / not in the future = "now".
+  // -> {seconds, metres, typicalSeconds|null[, shape]}. departAtMs null / not in the future = "now".
+  // opts.shape (item 76): ask for the road's points; the answer then also carries shape: [{lat, lng}] (thinned to one point
+  // every 30 m or more, Fuel.thinShape) or null when TomTom sent none.
   // onCount(n): called with every HTTP attempt that came back (the same moments the usage hook counts), so a caller can
   // count its own requests (a 429 and its one retry are two).
-  async function routeLeg(from, to, departAtMs, key, onCount) {
+  async function routeLeg(from, to, departAtMs, key, onCount, opts) {
     if (!key) throw new ProviderError('TomTom', 'API key missing — add it in Settings.');
-    const url = routeUrl(from, to, departAtMs, key, Date.now());
+    const wantShape = !!(opts && opts.shape);
+    const url = routeUrl(from, to, departAtMs, key, Date.now(), wantShape);
     for (let attempt = 0; ; attempt++) {
       let res;
       // every attempt (a retry too) is a request START the limiter paces; the fetch itself is called only when it lets it
@@ -107,8 +112,28 @@
       const sm = body.routes && body.routes[0] && body.routes[0].summary;
       if (!sm || sm.travelTimeInSeconds == null) throw new ProviderError('TomTom', 'no route in the answer.');
       const typ = sm.historicTrafficTravelTimeInSeconds;
-      return { seconds: sm.travelTimeInSeconds, metres: sm.lengthInMeters != null ? sm.lengthInMeters : null, typicalSeconds: typ != null && isFinite(typ) ? typ : null };
+      const out = { seconds: sm.travelTimeInSeconds, metres: sm.lengthInMeters != null ? sm.lengthInMeters : null, typicalSeconds: typ != null && isFinite(typ) ? typ : null };
+      if (wantShape) out.shape = shapeOf(body.routes[0]);
+      return out;
     }
+  }
+
+  // the road's points from one TomTom route (all its legs, in order), thinned; null when there are fewer than 2
+  function shapeOf(route) {
+    const raw = [];
+    ((route && route.legs) || []).forEach((lg) => ((lg && lg.points) || []).forEach((p) => {
+      if (p && isFinite(p.latitude) && isFinite(p.longitude)) raw.push({ lat: Number(p.latitude), lng: Number(p.longitude) });
+    }));
+    if (raw.length < 2) return null;
+    const out = [raw[0]];
+    for (let i = 1; i < raw.length - 1; i++) { const q = out[out.length - 1], p = raw[i]; if (hav(q, p) >= 0.03) out.push(p); }
+    out.push(raw[raw.length - 1]);
+    return out;
+  }
+  function hav(a, b) {
+    const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(x)));
   }
 
   // ---------- Google Places (New) ----------
@@ -227,5 +252,5 @@
     return { seconds: r.m[0][1], metres: r.d[0][1], typicalSeconds: null };
   }
 
-  return { ProviderError, RETRY_MS, createLimiter, setLimiter, getLimiter, departParam, routeUrl, legKey, routeLeg, searchGoogle, tomtomMatrix, getMatrices, getMatricesOrEstimate, estimateMatrices, matrixLeg, clearCache, setTomTomHook };
+  return { ProviderError, RETRY_MS, createLimiter, setLimiter, getLimiter, departParam, routeUrl, legKey, routeLeg, shapeOf, searchGoogle, tomtomMatrix, getMatrices, getMatricesOrEstimate, estimateMatrices, matrixLeg, clearCache, setTomTomHook };
 });

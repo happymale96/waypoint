@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '549355e1'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'd858f8c2'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -345,8 +345,15 @@
     return d.call;
   }
   // one leg from the chosen TomTom service -> {seconds, metres, typicalSeconds}; onCount(n) = every HTTP attempt (Routing)
-  function ttLeg(a, b, departMs, onCount) {
-    return ttService() === 'matrix' ? Providers.matrixLeg(a, b, departMs, S.settings.tomtomKey) : Providers.routeLeg(a, b, departMs, S.settings.tomtomKey, onCount);
+  // o.shape (item 76): ask for the road too (PLAN's check of the chosen order, and the fuel search); a road between two saved
+  // places (a.pid, b.pid) is kept in roadMem until the app closes, for the next fuel search
+  const roadMem = Fuel.roadStore();
+  function keepRoad(a, b, o, p) { // the answer's road, kept when it was asked for and both ends are saved places
+    if (o && o.shape) p.then((r) => { if (r && r.shape && a && b && a.pid != null && b.pid != null) roadMem.put(a.pid, b.pid, r.shape); }, () => {});
+    return p;
+  }
+  function ttLeg(a, b, departMs, onCount, o) {
+    return ttService() === 'matrix' ? Providers.matrixLeg(a, b, departMs, S.settings.tomtomKey) : keepRoad(a, b, o, Providers.routeLeg(a, b, departMs, S.settings.tomtomKey, onCount, o));
   }
   // ONE PLAN's TomTom requests, from the PLAN tap to the end of the Route tab's first re-time (TT.planSession): the banner
   // number is every request it sent (a 429's retry included, as the Usage counter counts it), an identical request is
@@ -4289,7 +4296,7 @@
       lg.done = true;
       try {
         const now = Date.now(), day = dayFor(now, true);
-        const rec = Fuel.searchRecord({ at: lg.at, brand, change, reused: lg.reuse, pts, legs, stages: lg.stages || {}, sorted: lg.sorted, times: lg.times, estAdded: lg.estAdded });
+        const rec = Fuel.searchRecord({ at: lg.at, brand, change, reused: lg.reuse, pts, legs, stages: lg.stages || {}, sorted: lg.sorted, times: lg.times, estAdded: lg.estAdded, offKm: lg.offKm, roads: lg.roads });
         rec.outcome = outcome; rec.addedRank = outcome === 'added' ? lg.cur + 1 : null; rec.nextBestTaps = lg.taps; rec.note = note || ''; rec.endedAt = new Date(now).toISOString();
         DL.recordFuelSearch(day, rec);
         bgSaveDay(day);
@@ -4300,8 +4307,39 @@
     sh.body.append(status, h('div', { class: 'sticky-actions' }, h('button', { onclick: sh.close }, 'Cancel')));
     const fail = (msg) => { endSearch('failed', msg); sh.close(); banner(msg, 'error'); };
     try {
-      // --- 4b: search the whole remaining route (unless a search of this same route finished under 10 minutes ago) ---
-      const samples = Fuel.samplePoints(pts, 4, 50);
+      // --- 4a (item 76): the road of every leg of the remaining route. A leg between two saved places takes the road PLAN's
+      // check kept (roadMem); any other leg is fetched now (TomTom, departing now: the same one request that gives that leg's
+      // direct time), retried once about 1 s later. A leg with no road falls back to the straight line, silently; the search
+      // record says which (roads: plan / fresh / none). The whole search makes at most (legs + 20) TomTom requests.
+      const nLeg = pts.length - 1, capReq = nLeg + Fuel.FUEL_EXTRA_REQUESTS;
+      let usedReq = 0;
+      const shapes = new Array(Math.max(0, nLeg)).fill(null), roads = [], legNow = new Map();
+      const pidOf = (p) => nodeOf(p.key, p, p.role === 'end' ? (P.ctx.end && P.ctx.end.id) : p.role === 'stop' ? baseId(p.id) : (p.id && p.id !== 'live' && p.id !== 'start' ? baseId(p.id) : null)).pid;
+      const pids = pts.map(pidOf);
+      const toFetch = [];
+      for (let i = 0; i < nLeg; i++) {
+        if (pts[i].key === pts[i + 1].key) { roads.push({ leg: i, src: 'none', points: 0 }); continue; } // the same point: no road
+        const kept = roadMem.get(pids[i], pids[i + 1]);
+        if (kept) { shapes[i] = kept; roads.push({ leg: i, src: 'plan', points: kept.length }); } else toFetch.push(i);
+      }
+      if (toFetch.length && navigator.onLine !== false) {
+        await Fuel.mapLimit(toFetch, 4, async (i) => {
+          let r = null;
+          for (let t = 0; t < 2 && !r && !cancelled; t++) {
+            if (t) await new Promise((res) => setTimeout(res, 1000));
+            try { r = await ttLeg(pts[i], pts[i + 1], null, (n) => { usedReq += n; }, { shape: true }); } catch (e) { r = null; if (e && e.kind === 'limit' && e.status) break; } // TomTom refused (not a lost connection): no retry
+          }
+          if (r && r.seconds != null && isFinite(r.seconds)) legNow.set(pts[i].key + '>' + pts[i + 1].key, r.seconds / 60);
+          if (r && r.shape) { shapes[i] = r.shape; roadMem.put(pids[i], pids[i + 1], r.shape); roads.push({ leg: i, src: 'fresh', points: r.shape.length }); }
+          else roads.push({ leg: i, src: 'none', points: 0 });
+        }, null, () => cancelled);
+        if (cancelled) return;
+      } else toFetch.forEach((i) => roads.push({ leg: i, src: 'none', points: 0 }));
+      roads.sort((x, y) => x.leg - y.leg);
+      lg.roads = roads;
+      // --- 4b: search the whole remaining route (unless a search of this same route finished under 10 minutes ago), along each
+      // leg's road where it has one ---
+      const samples = Fuel.samplePoints(pts, 4, 50, shapes);
       const maxPerTap = Math.min(50, Math.max(1, Math.round(Number(s.fuelMaxSearches)) || 50));
       const budget = Fuel.searchBudget(samples.length, maxPerTap, placesCallsToday());
       const limited = budget < Math.min(samples.length, maxPerTap);
@@ -4341,12 +4379,14 @@
       const cands = Fuel.allCandidates(pts, stationPts, legs); // every station x every allowed leg of the whole remaining route
       stages.candidates = cands.length;
       const estMin = (a, b) => (a.key === b.key ? 0 : Budget.estSec(a, b) / 60);
-      // the shortlist ranks by ESTIMATED ADDED TIME on the leg (Fuel.estAddedMin: the extra distance at that leg's speed), one entry
-      // per station; then in, out AND the direct leg it replaces, all from TomTom now (16 requests at most per fuel search)
-      const addedMin = (c) => Fuel.estAddedMin(c.a, c.station, c.b, Budget.speedFor, Budget.ROAD_FACTOR);
-      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b) => { const r = await ttLeg(a, b, null); return r && r.seconds != null ? r.seconds / 60 : null; }, 8, 16, { addedMin });
-      stages.shortlisted = pick.sorted.length; stages.timed = pick.sorted.filter((c) => c.detourMin != null).length; stages.requests = pick.requests;
-      lg.sorted = pick.sorted; lg.times = pick.times; lg.estAdded = addedMin;
+      // item 76: the shortlist ranks the stations CLOSEST TO THE ROAD of their leg (Fuel.offKmOf: the distance to the leg's road,
+      // or half the straight-line detour where the leg has no road), one entry per station; the 10 closest are priced with TomTom
+      // now: in, out and (unless 4a already has it) the direct leg; the whole search stays within legs + 20 requests
+      const offKm = (c) => Fuel.offKmOf(c, shapes);
+      const addedMin = (c) => Fuel.estAddedOff(offKm(c), c.a, c.b, Budget.speedFor, Budget.ROAD_FACTOR);
+      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b) => { const r = await ttLeg(a, b, null); return r && r.seconds != null ? r.seconds / 60 : null; }, Fuel.MAX_FUEL_ROWS, Math.max(0, capReq - usedReq), { rankKey: offKm, known: legNow });
+      stages.shortlisted = pick.sorted.length; stages.timed = pick.sorted.filter((c) => c.detourMin != null).length; stages.requests = pick.requests + usedReq;
+      lg.sorted = pick.sorted; lg.times = pick.times; lg.estAdded = addedMin; lg.offKm = offKm;
       saveStages();
       if (cancelled) return;
       const fzs = {};

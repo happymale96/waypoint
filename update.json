@@ -1,10 +1,10 @@
 {
- "version": "549355e1",
- "at": "2026-12-10T16:54:44.301Z",
+ "version": "d858f8c2",
+ "at": "2026-12-11T03:26:55.576Z",
  "files": [
   {
    "file_name": "app.js",
-   "file_hash": "6e914b9866c8d956e3c7a471b423649db1b3001a57294b5e9c8b050bdd9756be",
+   "file_hash": "0be1d97b7096379af9b183863c03b6a9bda8ab3d5739b35748b45ba00a92a14a",
    "download_url": "https://happymale96.github.io/waypoint/app.js"
   },
   {
@@ -49,7 +49,7 @@
   },
   {
    "file_name": "fuel.js",
-   "file_hash": "fbfae86e02753e4c1dd962c93a2b019bc9b89315a826f5b2cf6d2b73b8dc3e9f",
+   "file_hash": "a3b88e22d2663933ecbe9caabd805e3da8ad78e24b41446864e16774c6454153",
    "download_url": "https://happymale96.github.io/waypoint/fuel.js"
   },
   {
@@ -154,7 +154,7 @@
   },
   {
    "file_name": "providers.js",
-   "file_hash": "ad336d7f4eb993fea7680c20574140efc029f9b0c5b69e0a21043d1fdf7a97bb",
+   "file_hash": "7d886bf5307bf5cfc36fccbb70633d51296a3e0624afd838975850760b9dca90",
    "download_url": "https://happymale96.github.io/waypoint/providers.js"
   },
   {
@@ -189,7 +189,7 @@
   },
   {
    "file_name": "sw.js",
-   "file_hash": "cda361a9d7116f6d36b0713202395ba47dd607eaffee4f59afccede708e9f1fc",
+   "file_hash": "fb0ae55f1e32da917ad8180d988aee7553648085b2a547e82959a086084166e1",
    "download_url": "https://happymale96.github.io/waypoint/sw.js"
   },
   {
@@ -209,7 +209,7 @@
   },
   {
    "file_name": "traveltimes.js",
-   "file_hash": "70e007a81e0761a6059e0bb41c1cc9735f506f60a453f2e4a82a6c88f5fb5d03",
+   "file_hash": "f5be3097d2df4c83141a0e7520fbb3b6a0f419206ab5ffef52e099e259471de9",
    "download_url": "https://happymale96.github.io/waypoint/traveltimes.js"
   },
   {

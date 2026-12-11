@@ -20,6 +20,8 @@
   const DAILY_GUARD = 140;
   const REUSE_MS = 10 * 60000;
   const FUEL_ID = '__fuel__';
+  const MAX_FUEL_ROWS = 10;       // item 76: stations priced with real TomTom times per search
+  const FUEL_EXTRA_REQUESTS = 20; // item 76: a search may make (legs of the remaining route) + 20 TomTom requests
 
   function haversineKm(a, b) {
     const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
@@ -46,15 +48,20 @@
   // Points along the remaining route: every route point (origin, stops, end) plus points every spacingKm along the straight
   // line of each leg. No two kept points are closer than spacingKm / 2 (route points win over interpolated ones). Over the cap,
   // the list is thinned evenly along the route (not cut off at the end).
-  function samplePoints(routePoints, spacingKm, max) {
+  // Item 76: shapes[i] (optional) = the road shape of leg i (point i -> i + 1); a leg with a shape gets its points along the road
+  // (every spacingKm, Fuel.alongPoints), a leg without one along the straight line as before.
+  function samplePoints(routePoints, spacingKm, max, shapes) {
     spacingKm = spacingKm || 4;
     max = max == null ? 50 : max;
-    const pts = (routePoints || []).filter((p) => p && isFinite(p.lat) && isFinite(p.lng));
+    const all = routePoints || [];
+    const pts = all.filter((p) => p && isFinite(p.lat) && isFinite(p.lng));
     const raw = []; // {lat, lng, own: route point?}
     pts.forEach((p, i) => {
       raw.push({ lat: p.lat, lng: p.lng, own: true });
       const q = pts[i + 1];
       if (!q) return;
+      const sh = shapes && pts.length === all.length ? shapes[i] : null;
+      if (Array.isArray(sh) && sh.length >= 2) { alongPoints(sh, spacingKm).forEach((r) => raw.push({ lat: r.lat, lng: r.lng, own: false })); return; }
       const L = haversineKm(p, q);
       for (let k = 1; k * spacingKm < L - 1e-9; k++) {
         const f = (k * spacingKm) / L;
@@ -69,6 +76,83 @@
     }));
     const out = raw.filter((p, i) => keep[i]).map((p) => ({ lat: p.lat, lng: p.lng }));
     return out.length > max ? thinEvenly(out, max) : out;
+  }
+
+  // ---------- item 76 (11 Dec 2026): the real road ----------
+  // A road shape is [{lat, lng}] along the road TomTom drives for one leg (Providers.routeLeg with {shape: true}).
+  // Distances on a shape use a flat local projection (km); at Klang Valley distances the error is well under 1%.
+  function xy(p, lat0) { return { x: p.lng * rad * R_KM * Math.cos(lat0 * rad), y: p.lat * rad * R_KM }; }
+  // km from point p to the segment a-b
+  function pointSegKm(p, a, b) {
+    const lat0 = (a.lat + b.lat) / 2, P = xy(p, lat0), A = xy(a, lat0), B = xy(b, lat0);
+    const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((P.x - A.x) * dx + (P.y - A.y) * dy) / L2)) : 0;
+    return Math.hypot(P.x - (A.x + t * dx), P.y - (A.y + t * dy));
+  }
+  // km from p to the nearest point of the road (null without a usable shape)
+  function offRoadKm(p, shape) {
+    if (!p || !Array.isArray(shape) || !shape.length) return null;
+    if (shape.length === 1) return haversineKm(p, shape[0]);
+    let best = Infinity;
+    for (let i = 0; i + 1 < shape.length; i++) { const d = pointSegKm(p, shape[i], shape[i + 1]); if (d < best) best = d; }
+    return best;
+  }
+  // points every spacingKm along a shape, its first and last point excluded (the route points stand there)
+  function alongPoints(shape, spacingKm) {
+    const out = [];
+    if (!Array.isArray(shape) || shape.length < 2 || !(spacingKm > 0)) return out;
+    let next = spacingKm, run = 0;
+    for (let i = 0; i + 1 < shape.length; i++) {
+      const a = shape[i], b = shape[i + 1], L = haversineKm(a, b);
+      while (L > 0 && run + L >= next - 1e-9) {
+        const f = (next - run) / L;
+        out.push({ lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f });
+        next += spacingKm;
+      }
+      run += L;
+    }
+    if (out.length && haversineKm(out[out.length - 1], shape[shape.length - 1]) < spacingKm / 2 - 1e-9) out.pop();
+    return out;
+  }
+  // TomTom's points thinned: the first, the last, and in between only points at least minM metres from the last one kept
+  function thinShape(points, minM) {
+    const pts = (points || []).filter((p) => p && isFinite(p.lat) && isFinite(p.lng));
+    if (pts.length <= 2) return pts.map((p) => ({ lat: p.lat, lng: p.lng }));
+    const km = (minM == null ? 30 : minM) / 1000, out = [{ lat: pts[0].lat, lng: pts[0].lng }];
+    for (let i = 1; i < pts.length - 1; i++) if (haversineKm(out[out.length - 1], pts[i]) >= km) out.push({ lat: pts[i].lat, lng: pts[i].lng });
+    out.push({ lat: pts[pts.length - 1].lat, lng: pts[pts.length - 1].lng });
+    return out;
+  }
+  // The road shapes PLAN fetched (its live check of the chosen order), in memory until the app closes. Key: saved place ids
+  // "a>b" (a point that is not a saved place is never stored). At most max entries; the oldest goes first.
+  function roadStore(max) {
+    max = max || 200;
+    const map = new Map();
+    const k = (a, b) => (a == null || b == null || a === b ? null : String(a) + '>' + String(b));
+    return {
+      get(a, b) { const key = k(a, b); return key && map.has(key) ? map.get(key) : null; },
+      put(a, b, shape) {
+        const key = k(a, b);
+        if (!key || !Array.isArray(shape) || shape.length < 2) return;
+        map.delete(key); map.set(key, shape);
+        while (map.size > max) map.delete(map.keys().next().value);
+      },
+      size() { return map.size; },
+    };
+  }
+  // How far a candidate's station is from its leg's road, in km. With the leg's shape: the distance to that road. Without (the
+  // fallback, or a leg that has none): the distance to the straight line A -> B, as if it were the road, so stations on legs
+  // with and without a road are compared in the same unit (km off the way).
+  // shapes[legIndex] = the shape of route leg legIndex (point legIndex -> legIndex + 1) or null.
+  function offKmOf(c, shapes) {
+    const sh = shapes && shapes[c.legIndex];
+    const d = Array.isArray(sh) && sh.length >= 2 ? offRoadKm(c.station, sh) : null;
+    return d != null ? d : offRoadKm(c.station, [c.a, c.b]);
+  }
+  // the estimated added minutes from that distance: in and back out (2 x off), road factor, at the leg's speed
+  function estAddedOff(offKm, a, b, speedOf, roadFactor) {
+    const rf = roadFactor || 1.3, v = Math.max(1, Number(speedOf ? speedOf(haversineKm(a, b)) : 40) || 40);
+    return 2 * Math.max(0, offKm) * rf / v * 60;
   }
 
   // The points still ahead: the origin, each stop not done / skipped, the end point.
@@ -157,9 +241,13 @@
     maxRequests = maxRequests == null ? 2 * n : maxRequests;
     opts = opts || {};
     const lk = (p, q) => p.key + '>' + q.key;
-    let ranked = typeof opts.addedMin === 'function' ? rankByAdded(candidates, opts.addedMin) : pickInsertion(candidates, estMin);
-    if (opts.addedMin) { const one = new Set(); ranked = ranked.filter((c) => { const id = c.station.placeId; if (one.has(id)) return false; one.add(id); return true; }); }
-    const picked = [], seen = new Set(), need = [];
+    const rank = typeof opts.rankKey === 'function' ? opts.rankKey : opts.addedMin;
+    let ranked = typeof rank === 'function' ? rankByAdded(candidates, rank) : pickInsertion(candidates, estMin);
+    if (rank) { const one = new Set(); ranked = ranked.filter((c) => { const id = c.station.placeId; if (one.has(id)) return false; one.add(id); return true; }); }
+    // opts.known (Map "a>b" -> minutes, item 76): legs already fetched now (the direct legs whose road was just fetched) are
+    // used as they are and never requested again
+    const known = opts.known instanceof Map ? opts.known : new Map();
+    const picked = [], seen = new Set(known.keys()), need = [];
     for (const c of ranked) {
       if (picked.length >= n) break;
       const fresh = [[c.a, c.station], [c.station, c.b], [c.a, c.b]].filter(([p, q], i, arr) => p.key !== q.key && !seen.has(lk(p, q)) && arr.findIndex(([x, y]) => lk(x, y) === lk(p, q)) === i);
@@ -167,7 +255,7 @@
       fresh.forEach(([p, q]) => { seen.add(lk(p, q)); need.push([p, q, lk(p, q)]); });
       picked.push(c);
     }
-    const times = new Map();
+    const times = new Map(known);
     let down = false, requests = 0;
     await mapLimit(need, 4, async ([p, q, k]) => {
       if (down) return;
@@ -212,6 +300,7 @@
   // sorted (realTimeShortlist rows, in the order the sheet shows them), times (Map "a>b" -> minutes), estAdded(c) -> minutes}.
   // Minutes rounded to 0.1. shortlist[k].from / .to are indices into route (the leg the station sits on). outcome / addedRank /
   // nextBestTaps / note / endedAt are filled when the sheet closes (DayLog.recordFuelSearch); actual at the fuel stop's DONE.
+  const r2 = (v) => (v == null || !isFinite(v) ? null : Math.round(v * 100) / 100);
   const r1 = (v) => (v == null || !isFinite(v) ? null : Math.round(v * 10) / 10);
   function searchRecord(o) {
     const pts = o.pts || [], times = o.times || new Map();
@@ -228,7 +317,9 @@
         from: ix(c.a), to: ix(c.b), between: [(c.a && c.a.name) || '', (c.b && c.b.name) || ''],
         inMin: r1(tm(c.a, c.station)), outMin: r1(tm(c.station, c.b)), directMin: r1(tm(c.a, c.b)),
         addedMin: r1(c.detourMin), estAddedMin: r1(typeof o.estAdded === 'function' ? o.estAdded(c) : null),
+        offRoadKm: typeof o.offKm === 'function' ? r2(o.offKm(c)) : undefined,
       })),
+      roads: Array.isArray(o.roads) ? o.roads.map((r) => ({ leg: r.leg, src: r.src, points: r.points || 0 })) : undefined,
       outcome: null, addedRank: null, nextBestTaps: 0, note: '', endedAt: null, actual: null,
     };
   }
@@ -346,6 +437,7 @@
 
   return {
     DAILY_GUARD, REUSE_MS, FUEL_ID,
+    pointSegKm, offRoadKm, alongPoints, thinShape, roadStore, offKmOf, estAddedOff, MAX_FUEL_ROWS, FUEL_EXTRA_REQUESTS,
     haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText, estAddedMin, rankByAdded,
     searchBudget, searchRecord, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, stationsOfBrand, mapLimit,
   };
