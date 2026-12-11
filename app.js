@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'd858f8c2'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '77e78a81'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -901,7 +901,9 @@
     const cp = curPlan();
     JobEdit.planGroups(pending, cp ? cp.stops : [], { baseOf: baseId }).forEach((g) => {
       v.append(h('div', { class: 'job-group-h', 'data-place': g.place || '' }, (g.place == null ? 'Just collect — stays with you' : '→ ' + dName(pName(g.place))) + ' (' + g.jobs.length + ')'));
-      g.jobs.forEach((j) => v.append(jobCard(j, urgentList)));
+      // block AC (item 75): a just-collect job that joined a destination's group carries a COLLECT pill (under Just collect the header
+      // says it); not on an urgent row, where the URGENT badge leaves no room (his choice A1, 11 Dec)
+      g.jobs.forEach((j) => v.append(jobCard(j, urgentList, { collect: g.place != null && !j.deliveryPlaceId && !j.errandPlaceId && !j.urgent })));
     });
     if (parked.length) v.append(h('details', null, h('summary', null, 'Parked (' + parked.length + ')'), parked.map((j) => jobCard(j, urgentList))));
     if (done.length) {
@@ -940,7 +942,7 @@
   // "IN HAND" or "ERRAND"; line 2, grey, the item(s) · the After line · the time window · notes · "Carried from …" (left out when
   // empty). .job-actions = FIRST, Skipped today, the urgent badge (label tap clears it, the arrows move the rank; parked: no
   // arrows), park, bin. The bin turns the whole row into "Delete this job?" Cancel Delete. The destination is the group header.
-  function jobCard(j, urgentList) {
+  function jobCard(j, urgentList, opts) {
     const parked = j.status === 'parked';
     const editIt = () => openJobSheet(null, j);
     const pk = j.pickups || [];
@@ -989,6 +991,7 @@
       const del = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete job', title: 'Delete', onclick: () => draw(true) }, svgIcon(ICON_TRASH));
       row.replaceChildren(main, h('div', { class: 'job-actions' },
         j.firstStop ? h('span', { class: 'pill first first-tag' }, 'FIRST') : null,
+        opts && opts.collect ? h('span', { class: 'pill collect collect-tag' }, 'COLLECT') : null,
         skippedToday ? h('span', { class: 'pill skipped-today', title: 'Skipped today' }, 'Skipped today') : null,
         badge, park, del));
     }

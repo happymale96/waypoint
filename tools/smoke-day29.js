@@ -145,7 +145,7 @@ const INIT = `(() => {
     if (url.includes('api.tomtom.com') && url.includes('/calculateRoute/')) {
       if (window.__online === false) throw new TypeError('Failed to fetch');
       const q = url.split('/calculateRoute/')[1].split('/')[0].split(/[,:]/).map(Number);
-      window.__tt.push(q);
+      window.__tt.push(q); window.__lastTT = performance.now();
       const k = km({ lat: q[0], lng: q[1] }, { lat: q[2], lng: q[3] }), s = Math.round(k * 1.3 / 40 * 3600);
       return json({ routes: [{ summary: { travelTimeInSeconds: s, historicTrafficTravelTimeInSeconds: s, lengthInMeters: Math.round(k * 1300) } }] });
     }
@@ -314,6 +314,8 @@ async function main() {
     check(await text('.sheet.summary .tile.km .tv') === 'km unavailable - tap to retry', 'the summary reads "km unavailable - tap to retry"');
     const started27 = await ev('[...document.querySelectorAll(".time-edit button")].map((b) => b.textContent)');
     check(/^Started 8:54 am/.test(started27[0]), 'Part 1h: the 27 Nov summary reads Started 8:54 am', started27);
+    // block AC: World 1's last requests may still wait in the 300 ms queue; let it go quiet before the request log is cleared
+    await waitFor('!WaypointDebug.S.busy && !WaypointDebug.S.loc.busy && Providers.getLimiter().queued() === 0 && performance.now() - (window.__lastTT || 0) > 1500', 'the TomTom queue to go quiet', 30000);
     // no TomTom key: says so, no request
     await ev('WaypointDebug.S.settings.tomtomKey = ""; window.__tt = []; true');
     await click('.sheet.summary .tile.km');

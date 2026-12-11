@@ -167,6 +167,7 @@ a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 .pill.detour { background: var(--warn); }
 .pill.closed { background: var(--danger); }
 .pill.first { background: var(--accent); color: var(--accent-text); }
+.pill.collect { background: var(--accent); color: var(--accent-text); }
 .pill.fuel { background: var(--deliver); }
 .card.stop.fuel .fuel-addr { margin: 2px 0 0; font-size: 13px; }
 .fuel-detour { font-size: 20px; font-weight: 700; margin: 10px 0 4px; }

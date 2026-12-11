@@ -1,10 +1,10 @@
 {
- "version": "d858f8c2",
- "at": "2026-12-11T03:26:55.576Z",
+ "version": "77e78a81",
+ "at": "2026-12-11T05:47:20.670Z",
  "files": [
   {
    "file_name": "app.js",
-   "file_hash": "0be1d97b7096379af9b183863c03b6a9bda8ab3d5739b35748b45ba00a92a14a",
+   "file_hash": "9c6baad4af9f13111f30e40b74359a1a00ed9c3711260e1f1d845e01198863c8",
    "download_url": "https://happymale96.github.io/waypoint/app.js"
   },
   {
@@ -84,7 +84,7 @@
   },
   {
    "file_name": "jobedit.js",
-   "file_hash": "4038d03c47225b4e26b53b9b97cdbd99b4e4ea5c1567c7a0da227d59a729c3b6",
+   "file_hash": "575a9441f1ee13b671eac7b13d0592bc26313c0bd0697a98778a5c584c9418ab",
    "download_url": "https://happymale96.github.io/waypoint/jobedit.js"
   },
   {
@@ -179,7 +179,7 @@
   },
   {
    "file_name": "styles.css",
-   "file_hash": "f6a7c2fa0bb6e31a51f29ebf8ed50a3b8635540c2114e9c93286e49e463ec1b6",
+   "file_hash": "7a01a1b5b738943408df102f5d5ee148b8e20afe7c79589e5e307fcdceb4b60a",
    "download_url": "https://happymale96.github.io/waypoint/styles.css"
   },
   {
@@ -189,7 +189,7 @@
   },
   {
    "file_name": "sw.js",
-   "file_hash": "fb0ae55f1e32da917ad8180d988aee7553648085b2a547e82959a086084166e1",
+   "file_hash": "c3aa5a65d3288cfd6e1f95094b8ac9ef453170bdab0b15387e4b8b9eb688935c",
    "download_url": "https://happymale96.github.io/waypoint/sw.js"
   },
   {

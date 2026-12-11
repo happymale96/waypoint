@@ -102,14 +102,24 @@
   // Groups in the order of the plan's first stop at their place; groups with no stop on the plan after, by their oldest job;
   // Just collect always last. Inside a group: the plan index of the job's first pending pickup stop, else its delivery (errand) stop;
   // jobs not on the plan last; ties and the rest by createdAt. -> [{place (placeId | null), jobs: [job]}]
+  // Item 75 (block AC): a just-collect job whose pending pickup place is another job's group (a delivery or errand place) joins
+  // that group, so everything done at one place sits under one header, as the Route tab merges it into one stop. With two such
+  // pickups, the one whose place comes first on the plan wins (no plan: the first in the job's list). None: Just collect, as before.
   function planGroups(jobs, stops, opts) {
     const baseOf = (opts && opts.baseOf) || ((id) => String(id == null ? '' : id).split('#')[0]);
     const st = stops || [];
     const cAt = (j) => String((j && j.createdAt) || '');
     const keyOf = (j) => (j.errandPlaceId ? j.errandPlaceId : j.deliveryPlaceId ? j.deliveryPlaceId : null);
-    const groups = new Map();
-    (jobs || []).forEach((j) => { const k = keyOf(j); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); });
     const firstAt = (place) => st.findIndex((s) => s && !s.fuel && baseOf(s.placeId) === place);
+    const dests = new Set((jobs || []).map(keyOf).filter((k) => k != null));
+    const joinKey = (j) => {
+      const ps = (j.pickups || []).filter((p) => p && p.placeId && !p.done && dests.has(baseOf(p.placeId))).map((p) => baseOf(p.placeId));
+      if (!ps.length) return null;
+      const on = ps.map((p, i) => ({ p, i, at: firstAt(p) })).sort((x, y) => ((x.at < 0) - (y.at < 0)) || (x.at - y.at) || (x.i - y.i));
+      return on[0].p;
+    };
+    const groups = new Map();
+    (jobs || []).forEach((j) => { let k = keyOf(j); if (k == null) k = joinKey(j); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j); });
     const has = (s, id, kinds) => (s.actions || []).some((a) => a.jobId === id && kinds.indexOf(a.kind) >= 0);
     const jobIdx = (j) => {
       const p = st.findIndex((s) => s && s.status !== 'done' && has(s, j.id, ['pickup']));
