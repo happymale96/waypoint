@@ -214,11 +214,15 @@ async function main() {
     check(await ev('Budget.placesCount(WaypointDebug.S.settings.usage, Date.now()).today') === c1 && await ev('Budget.placesCount(WaypointDebug.S.settings.usage, Date.now()).month') === c1, 'every call went through the one counter (today and this month)');
     const name1 = await text('#fuelName'), detour1 = await text('#fuelDetour');
     check(/Caltex/.test(name1) && !/Petron/.test(name1), 'the preview offers a Caltex station (the decoy brand is filtered out)', name1);
-    check(/^\+\d+ min · between .+ and .+$/.test(detour1), 'the preview shows "+N min · between A and B"', detour1);
+    check(/^\+\d+ min( · [\d.]+ km ahead| · after .+)?$/.test(detour1), 'block AD: the picked row reads "+N min · X km ahead" or "+N min · after <stop>"', detour1);
+    check(await ev('!!document.querySelector(".fuel-row.sel #fuelName")') && await ev('document.querySelector(".fuel-row").classList.contains("sel")'), 'block AD: the first row is picked already');
+    check(await ev('!!document.querySelector("#fuelOnSide,#fuelOther")'), 'block AD: the list has a heading', await ev('[...document.querySelectorAll(".fuel-h")].map((x) => x.textContent).join(" / ")'));
+    check(/^(On your side|Other stations) \(\d+\)$/.test(await ev('document.querySelector(".fuel-h").textContent')), 'block AD: headings read "On your side (N)" / "Other stations (N)"');
+    check(await ev('[...document.querySelectorAll(".fuel-row a.fuel-map")].every((a) => a.href.startsWith("https://www.google.com/maps/dir/?api=1&destination=") && a.href.includes("&waypoints="))'), 'block AD: every row has a map link with no start point, through the station');
     const rem1 = await ev('WaypointDebug.S.fuelStations.length');
     check(/Searched \d+ points · \d+ stations remembered/.test(await text('#fuelSearched')) && rem1 > 0, 'the small line shows points searched and stations remembered (' + rem1 + ')');
     check(!(await ev('!!document.querySelector("#fuelLimited")')) && !(await ev('!!document.querySelector("#fuelNote")')), 'no limited / remembered-only note on a normal search');
-    check(await ev('document.querySelectorAll("#fuelAdd,#fuelNext,#fuelCancel").length') === 3, 'Add, Next best and Cancel are there');
+    check(await ev('document.querySelectorAll("#fuelAdd,#fuelCancel").length') === 2 && !(await ev('!!document.querySelector("#fuelNext")')), 'block AD: Add and Cancel are there, no Next best');
     // Part 7 (29 Nov 2026): the last fuel search's stage counts, kept for Export JSON (no UI)
     const st7 = await ev('WaypointDebug.S.fuelLastSearch');
     check(st7 && st7.searched === expected && st7.found >= st7.afterFilter && st7.afterFilter > 0 && st7.afterMerge > 0 && st7.shortlisted > 0 && st7.timed > 0 && st7.timed <= st7.shortlisted && st7.shortlisted <= 10 && st7.requests <= st7.routePoints - 1 + 20,
@@ -232,12 +236,14 @@ async function main() {
     await waitFor('document.querySelector("#fuelAdd")', 'the fuel preview (still open after the Export)');
     check(await ev('WaypointDebug.S.plan.result.plans[0].stops.some((s) => s.fuel)') === false, 'nothing is added before the tap on Add');
     let nextTaps = 0;
-    await click('#fuelNext'); nextTaps++;
-    check((await text('#fuelName')) !== null && (await calls()) === c1, '"Next best" cycles without a new search');
-    await click('#fuelNext'); nextTaps++;
-    for (let i = 0; i < 20 && !((await text('#fuelName')) === name1 && (await text('#fuelDetour')) === detour1); i++) { await click('#fuelNext'); nextTaps++; } // cycle back to the best
+    const nRows = await ev('document.querySelectorAll(".fuel-row").length');
+    if (nRows > 1) {
+      await click('.fuel-row[data-k="1"] .fuel-pick'); nextTaps++;
+      check(await ev('document.querySelector(".fuel-row[data-k=\'1\']").classList.contains("sel")') && (await calls()) === c1, 'block AD: a tap on a row picks it, without a new search');
+      await click('.fuel-row[data-k="0"] .fuel-pick'); nextTaps++;
+    }
     check((await searches()).length === 0, 'item 59: nothing is recorded while the sheet is open');
-    check((await text('#fuelName')) === name1 && (await text('#fuelDetour')) === detour1, 'cycling comes back to the best one');
+    check((await text('#fuelName')) === name1 && (await text('#fuelDetour')) === detour1, 'the first row can be picked again');
     const rank1 = await ev('(() => { const n = document.querySelector("#fuelName").textContent; return n; })()');
     await click('#fuelAdd');
     await waitFor('document.querySelector(".card.stop.fuel")', 'the fuel stop card');
@@ -274,12 +280,21 @@ async function main() {
     check(fs2.length === 2 && r2.outcome === 'cancelled' && r2.addedRank === null && r2.change === true && r2.reused === true && r2.nextBestTaps === 0 && r2.shortlist.length > 0,
       'item 59: a cancelled Change search is recorded too (reused, nothing added)', { n: fs2.length, outcome: r2.outcome, change: r2.change, reused: r2.reused });
 
-    console.log('3. 11 minutes later: a fresh search every time');
+    console.log('3. 11 minutes later: the same road is not asked again (block AD, 60-day memory)');
     await advance(11);
     const c3 = await calls();
     await tap();
-    check((await calls()) - c3 === expected, 'Places is searched again for every sample point (' + ((await calls()) - c3) + ' of ' + expected + ')');
+    check((await calls()) - c3 === 0 && (await searchedN()) === 0, 'block AD: 0 Places calls on a road asked within 60 days', (await calls()) - c3);
+    check(/Caltex/.test(await text('#fuelName')), 'block AD: the remembered stations still answer', await text('#fuelName'));
     await cancelSheet();
+    check(await ev('WaypointDebug.S.fuelSearched.length') === expected, 'block AD: the memory holds the ' + expected + ' points asked', await ev('WaypointDebug.S.fuelSearched.length'));
+    await ev('WaypointDebug.S.fuelSearched = []');
+    await advance(11);
+    const c3b = await calls();
+    await tap();
+    check((await calls()) - c3b === expected, 'with the memory cleared, Places is searched again for every sample point (' + ((await calls()) - c3b) + ' of ' + expected + ')');
+    await cancelSheet();
+    await ev('WaypointDebug.S.fuelSearched = []');
 
     console.log('4. counter at 139: the daily guard');
     await ev('(() => { WaypointDebug.S.settings.usage = Object.assign({}, WaypointDebug.S.settings.usage, { places: Budget.addCount(null, Date.now(), 139) }); })()');
@@ -291,7 +306,7 @@ async function main() {
     await cancelSheet();
 
     console.log('5. offline: remembered stations only');
-    await ev('(() => { WaypointDebug.S.settings.usage = Object.assign({}, WaypointDebug.S.settings.usage, { places: Budget.addCount(null, Date.now(), 0) }); window.__online = false; })()'); // counter 0, so only "offline" can explain 0 calls
+    await ev('(() => { WaypointDebug.S.fuelSearched = []; WaypointDebug.S.settings.usage = Object.assign({}, WaypointDebug.S.settings.usage, { places: Budget.addCount(null, Date.now(), 0) }); window.__online = false; })()'); // counter 0, so only "offline" can explain 0 calls
     await advance(11);
     const c5 = await calls();
     await tap();
@@ -314,7 +329,7 @@ async function main() {
     check(log.jobs === '0/3' && log.stops === 0 && log.ev === 1 && /Caltex/.test(log.fuel), 'the day log has a fuel stop with its done time; job counts stay 0 of 3', log);
     check(!log.prompt, 'no WhatsApp prompt after the fuel DONE');
     const fs6 = await searches(), added6 = fs6.filter((x) => x.outcome === 'added'), last6 = added6[added6.length - 1] || {};
-    check(fs6.length === 5 && fs6.map((x) => x.outcome).join() === 'added,cancelled,cancelled,cancelled,added', 'item 59: five searches, in order: added, cancelled x3, added', fs6.map((x) => x.outcome));
+    check(fs6.length === 6 && fs6.map((x) => x.outcome).join() === 'added,cancelled,cancelled,cancelled,cancelled,added', 'item 59: six searches, in order: added, cancelled x4, added', fs6.map((x) => x.outcome));
     check(added6[0].actual === null && last6.actual && last6.actual.doneAt && last6.actual.reachedAt && last6.actual.reachedSource === 'tap' && Date.parse(last6.actual.reachedAt) <= Date.parse(last6.actual.doneAt) && last6.actual.nextStopId,
       'item 59: at the fuel DONE the real times (Reached, Done, next stop) go on the search that added this station only', last6.actual);
     const exp59 = await ev(`(async () => { let blob = null; const real = URL.createObjectURL; URL.createObjectURL = (b) => { blob = b; return 'blob:x'; };
@@ -322,7 +337,7 @@ async function main() {
       try { const S = WaypointDebug.S, tab = S.tab; S.tab = 'settings'; WaypointDebug.render(); [...document.querySelectorAll('button')].find((b) => b.textContent === 'Export JSON').click();
         for (let i = 0; i < 50 && !blob; i++) await new Promise((r) => setTimeout(r, 20)); S.tab = tab; WaypointDebug.render(); } finally { URL.createObjectURL = real; HTMLAnchorElement.prototype.click = realClick; }
       const j = JSON.parse(await blob.text()); const d = (j.dayLog || []).find((x) => Array.isArray(x.fuelSearches)); return d ? d.fuelSearches : null; })()`);
-    check(exp59 && exp59.length === 5 && exp59[4].actual && exp59[4].shortlist.length > 0, 'item 59: Export JSON carries every search with its shortlist and real times', exp59 && exp59.length);
+    check(exp59 && exp59.length === 6 && exp59[5].actual && exp59[4].shortlist.length > 0, 'item 59: Export JSON carries every search with its shortlist and real times', exp59 && exp59.length);
     check((await text('#fuelBtn')) === null, 'a done fuel stop leaves nothing to add or change');
     const sumLine = await ev(`(() => { WaypointDebug.S.tab = "route"; return DayLog.toWhatsApp(DayLog.summarise(Object.values(WaypointDebug.S.days)[0], WaypointDebug.S.jobs, WaypointDebug.S.places)).split("\\n").find((l) => l.startsWith("Fuel:")); })()`);
     check(/^Fuel: Caltex .+ \d\d:\d\d$/.test(sumLine || ''), 'the day summary has one "Fuel: <station> <time>" line', sumLine);
@@ -377,7 +392,7 @@ async function main() {
     const tt0 = await ev('window.__calls.tomtom'), lg0 = await ev('(window.__calls.legs || []).length');
     await tap();
     const tt1 = await ev('window.__calls.tomtom'), legs2 = await ev('(window.__calls.legs || []).slice(' + lg0 + ')');
-    check((await text('#fuelDetour')) === '+12 min · between your location and Office (L-Tech)', 'A1: the sheet shows "+12 min" (11 + 43 - 42), not "+0 min"', await text('#fuelDetour'));
+    check((await text('#fuelDetour')) === '+12 min', 'A1: the sheet shows "+12 min" (11 + 43 - 42), not "+0 min"', await text('#fuelDetour'));
     check((await text('#fuelName')) === 'Caltex Pajam', 'B: the station offered is "Caltex Pajam", not the cafe inside it', await text('#fuelName'));
     check(['O>S', 'S>F', 'O>F'].every((x) => legs2.includes(x)), 'A3: in, out and the direct leg it replaces were all fetched now', legs2);
     check(tt1 - tt0 <= 2 + 20, 'A7: TomTom requests for this fuel search (' + (tt1 - tt0) + ') within legs + 20 (item 76: 2 legs, 22)', tt1 - tt0);
@@ -395,7 +410,7 @@ async function main() {
     await liveAt();
     await tap();
     check(/^Change fuel stop/.test(await ev('document.querySelector(".backdrop").innerText')), 'the Change fuel stop sheet is open');
-    check((await text('#fuelDetour')) === '+12 min · between your location and Office (L-Tech)', 'A6: the Change sheet compares against the route without the fuel stop: "+12 min"', await text('#fuelDetour'));
+    check((await text('#fuelDetour')) === '+12 min', 'A6: the Change sheet compares against the route without the fuel stop: "+12 min"', await text('#fuelDetour'));
     await cancelSheet();
     check(sheetsSeen >= 7 && sheetsDirty.length === 0, 'C: no fuel sheet (' + sheetsSeen + ' seen) contains "null" or "undefined"', sheetsDirty);
 

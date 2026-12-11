@@ -172,6 +172,14 @@ a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 .card.stop.fuel .fuel-addr { margin: 2px 0 0; font-size: 13px; }
 .fuel-detour { font-size: 20px; font-weight: 700; margin: 10px 0 4px; }
 .fuel-small { font-size: 12px; margin: 4px 0; }
+.fuel-h { font-size: 13px; font-weight: 700; margin: 10px 0 4px; }
+.fuel-row { display: flex; gap: 6px; align-items: stretch; margin: 4px 0; }
+.fuel-row .fuel-pick { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 10px; }
+.fuel-row.sel .fuel-pick { outline: 2px solid var(--deliver); }
+.fuel-nm, .fuel-dt { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fuel-nm { font-weight: 700; }
+.fuel-dt { font-size: 13px; }
+.fuel-map { display: flex; align-items: center; justify-content: center; min-width: 44px; }
 .stop-more { margin: 2px 0 4px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .stop-more[hidden] { display: none; }
 .stop-more > div + div { margin-top: 2px; }

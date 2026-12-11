@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '77e78a81'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'c0144440'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -79,6 +79,8 @@
     try { S.mem = TravelTimes.normaliseMemory(await WPStore.get('meta', 'travelMemory')); } catch (e) { S.mem = TravelTimes.emptyMemory(); }
     const fm = await WPStore.get('meta', 'fuelStations');
     S.fuelStations = fm && Array.isArray(fm.list) ? fm.list : [];
+    const fsl = await WPStore.get('meta', 'fuelSearched'); // block AD: where Google was already asked (60 days)
+    S.fuelSearched = fsl && Array.isArray(fsl.list) ? fsl.list : [];
     try { S.fuelLastSearch = (await WPStore.get('meta', 'fuelLastSearch')) || null; } catch (e) { S.fuelLastSearch = null; }
     (await WPStore.list('places')).forEach((p) => { S.places[p.id] = p; });
     if (!s.seeded && !Object.keys(S.places).length) {
@@ -4148,6 +4150,7 @@
   let forgetAsk = false;
   const llKey = (p) => Number(p.lat).toFixed(5) + ',' + Number(p.lng).toFixed(5);
   const saveStations = () => WPStore.set('meta', 'fuelStations', { list: S.fuelStations });
+  const saveSearched = () => WPStore.set('meta', 'fuelSearched', { list: S.fuelSearched || [] }).catch(() => {});
   const fuelBrand = () => (S.settings.fuelBrand || '').trim() || 'Caltex';
   const fuelDwell = () => { const d = Number(S.settings.fuelDwellMin); return isFinite(d) && d >= 0 ? d : 7; };
   const keyed = (pts) => pts.map((p) => Object.assign({}, p, { key: llKey(p) }));
@@ -4163,12 +4166,12 @@
 
   // The remaining route for the fuel maths: origin (live fix if fresh, else the last done stop, else the plan origin),
   // each stop not done / skipped (urgent = an urgent delivery still pending there), the end point. The fuel stop itself is left out.
-  function fuelRouteOf(plan) {
+  function fuelRouteOf(plan, live) { // live = {lat, lng}: a GPS fix taken at the tap (road note 79: never a stale start)
     const P = S.plan, m = plan.model, now = Date.now();
     const placeOf = (id) => S.places[id] || P.ctx.places[id];
-    let origin = null;
+    let origin = live && isFinite(live.lat) && isFinite(live.lng) ? { lat: live.lat, lng: live.lng, id: 'live', name: 'your location' } : null;
     const lo = S.loc.origin;
-    if (lo && Solver.originFresh(lo, now)) origin = { lat: lo.lat, lng: lo.lng, id: 'live', name: 'your location' };
+    if (!origin && lo && Solver.originFresh(lo, now)) origin = { lat: lo.lat, lng: lo.lng, id: 'live', name: 'your location' };
     if (!origin) {
       const di = lastDoneIdx(plan), ds = di >= 0 ? plan.stops[di] : null;
       const pl = ds && (ds.fuel || m.stopIds.indexOf(ds.placeId) >= 0) ? placeOf(ds.placeId) : null;
@@ -4176,7 +4179,7 @@
     }
     const stops = plan.stops.filter((s) => !s.fuel).map((s) => {
       const pl = placeOf(s.placeId) || {};
-      return { id: s.placeId, name: dName(pl.name || ''), lat: pl.lat, lng: pl.lng, status: s.status, urgent: urgentHere(s) };
+      return { id: s.placeId, name: dName(pl.name || ''), lat: pl.lat, lng: pl.lng, status: s.status, urgent: urgentHere(s), departAt: s.departAt || null };
     }).filter((s) => s.lat != null);
     const e = P.ctx.end;
     return { origin, stops, end: { lat: e.lat, lng: e.lng, id: 'end', name: dName(e.name || 'the end') } };
@@ -4284,7 +4287,14 @@
     if (!P || !plan0) { toast('Make a plan first, then add a fuel stop.'); return; }
     const s = S.settings, brand = fuelBrand();
     const base = stripFuel(plan0); // a stop being replaced is not part of the route we plan around
-    const route = fuelRouteOf(base);
+    // road note 79: leg 0 starts where the phone IS (a fix at most 30 s old, else a new one, waited for up to 4 s)
+    let live = null;
+    try {
+      const lf = S.loc.lastFix;
+      if (lf && lf.ok && lf.lat != null && lf.at != null && Date.now() - lf.at <= 30000) live = { lat: lf.lat, lng: lf.lng };
+      else { const f = await Promise.race([quickFix(false, true), new Promise((res) => setTimeout(() => res(null), 4000))]); if (f && f.ok) { live = { lat: f.lat, lng: f.lng }; S.loc.lastFix = f; } }
+    } catch (e) { live = null; }
+    const route = fuelRouteOf(base, live);
     const pts = keyed(Fuel.remainingPoints(route));
     const legs = Fuel.allowedLegs(route);
     if (!legs.length) { banner('No part of the route can take a fuel stop right now.', 'error'); return; }
@@ -4299,7 +4309,7 @@
       lg.done = true;
       try {
         const now = Date.now(), day = dayFor(now, true);
-        const rec = Fuel.searchRecord({ at: lg.at, brand, change, reused: lg.reuse, pts, legs, stages: lg.stages || {}, sorted: lg.sorted, times: lg.times, estAdded: lg.estAdded, offKm: lg.offKm, roads: lg.roads });
+        const rec = Fuel.searchRecord({ at: lg.at, brand, change, reused: lg.reuse, pts, legs, stages: lg.stages || {}, sorted: lg.sorted, times: lg.times, estAdded: lg.estAdded, offKm: lg.offKm, roads: lg.roads, side: lg.side });
         rec.outcome = outcome; rec.addedRank = outcome === 'added' ? lg.cur + 1 : null; rec.nextBestTaps = lg.taps; rec.note = note || ''; rec.endedAt = new Date(now).toISOString();
         DL.recordFuelSearch(day, rec);
         bgSaveDay(day);
@@ -4315,6 +4325,7 @@
       // direct time), retried once about 1 s later. A leg with no road falls back to the straight line, silently; the search
       // record says which (roads: plan / fresh / none). The whole search makes at most (legs + 20) TomTom requests.
       const nLeg = pts.length - 1, capReq = nLeg + Fuel.FUEL_EXTRA_REQUESTS;
+      const depOf = (p) => (p && p.role === 'stop' && p.departAt && p.departAt > Date.now() + 60000 ? p.departAt : null); // block AD: a later leg at its planned hour
       let usedReq = 0;
       const shapes = new Array(Math.max(0, nLeg)).fill(null), roads = [], legNow = new Map();
       const pidOf = (p) => nodeOf(p.key, p, p.role === 'end' ? (P.ctx.end && P.ctx.end.id) : p.role === 'stop' ? baseId(p.id) : (p.id && p.id !== 'live' && p.id !== 'start' ? baseId(p.id) : null)).pid;
@@ -4330,7 +4341,7 @@
           let r = null;
           for (let t = 0; t < 2 && !r && !cancelled; t++) {
             if (t) await new Promise((res) => setTimeout(res, 1000));
-            try { r = await ttLeg(pts[i], pts[i + 1], null, (n) => { usedReq += n; }, { shape: true }); } catch (e) { r = null; if (e && e.kind === 'limit' && e.status) break; } // TomTom refused (not a lost connection): no retry
+            try { r = await ttLeg(pts[i], pts[i + 1], depOf(pts[i]), (n) => { usedReq += n; }, { shape: true }); } catch (e) { r = null; if (e && e.kind === 'limit' && e.status) break; } // TomTom refused (not a lost connection): no retry
           }
           if (r && r.seconds != null && isFinite(r.seconds)) legNow.set(pts[i].key + '>' + pts[i + 1].key, r.seconds / 60);
           if (r && r.shape) { shapes[i] = r.shape; roadMem.put(pids[i], pids[i + 1], r.shape); roads.push({ leg: i, src: 'fresh', points: r.shape.length }); }
@@ -4344,29 +4355,32 @@
       // leg's road where it has one ---
       const samples = Fuel.samplePoints(pts, 4, 50, shapes);
       const maxPerTap = Math.min(50, Math.max(1, Math.round(Number(s.fuelMaxSearches)) || 50));
-      const budget = Fuel.searchBudget(samples.length, maxPerTap, placesCallsToday());
-      const limited = budget < Math.min(samples.length, maxPerTap);
+      // block AD: a point within 2 km of one Google was asked in the last 60 days is not asked again (its stations are remembered)
+      const fresh = Fuel.unsearched(samples, S.fuelSearched, Date.now());
+      const budget = Fuel.searchBudget(fresh.length, maxPerTap, placesCallsToday());
+      const limited = budget < Math.min(fresh.length, maxPerTap);
       const rkey = brand.toLowerCase() + '|' + Fuel.sameRouteKey(pts);
       const reuse = !!(fuelRun && fuelRun.key === rkey && Date.now() - fuelRun.at < Fuel.REUSE_MS);
       let searched = reuse ? fuelRun.searched : 0, rememberedOnly = false, failNote = '';
       // stage counts of this search (Export JSON: fuelLastSearch; no UI): found -> after the name filter -> after the merge -> shortlisted -> timed
-      const stages = { at: new Date().toISOString(), brand, routePoints: pts.length, searchPoints: samples.length, searched: 0, found: 0, afterFilter: 0, afterMerge: null, candidates: 0, shortlisted: 0, timed: 0, requests: 0, reused: reuse };
+      const stages = { at: new Date().toISOString(), brand, live: !!live, routePoints: pts.length, searchPoints: samples.length, known: samples.length - fresh.length, searched: 0, found: 0, afterFilter: 0, afterMerge: null, candidates: 0, shortlisted: 0, timed: 0, requests: 0, reused: reuse };
       lg.stages = stages; lg.reuse = reuse;
       if (!reuse) {
-        if (!s.googleKey || navigator.onLine === false || budget < 1) rememberedOnly = true;
+        if (!fresh.length) { searched = 0; fuelRun = { key: rkey, at: Date.now(), searched: 0 }; } // every point asked recently: the memory answers
+        else if (!s.googleKey || navigator.onLine === false || budget < 1) rememberedOnly = true;
         else {
-          const targets = Fuel.evenIndices(samples.length, budget).map((i) => samples[i]);
-          const found = [];
+          const targets = Fuel.evenIndices(fresh.length, Math.min(budget, fresh.length)).map((i) => fresh[i]);
+          const found = [], asked = [];
           const run = await Fuel.mapLimit(targets, 5, async (pt) => {
             const res = await Providers.searchGoogle(brand, s.googleKey, bumpPlacesCalls, { bias: { lat: pt.lat, lng: pt.lng, radius: FUEL_RADIUS_M } });
-            stages.found += res.length;
+            asked.push(pt); stages.found += res.length;
             const kept = res.filter((r) => Fuel.nameHasBrand(r.name, brand) && Fuel.isStationName(r.name, brand));
             stages.afterFilter += kept.length;
             kept.forEach((r) => found.push({ placeId: r.id || ('ll:' + llKey(r)), name: r.name, address: r.address, lat: r.lat, lng: r.lng, brand }));
           }, (d, n) => { status.textContent = 'Searching ' + d + ' of ' + n + '…'; }, () => cancelled);
           if (cancelled) return;
           if (run.errors.length >= targets.length) { rememberedOnly = true; failNote = 'Google search failed (' + (run.errors[0].message || 'error') + ')'; }
-          else fuelRun = { key: rkey, at: Date.now(), searched: targets.length };
+          else { fuelRun = { key: rkey, at: Date.now(), searched: targets.length }; S.fuelSearched = Fuel.addSearched(S.fuelSearched, asked, Date.now()); saveSearched(); }
           searched = targets.length; stages.searched = targets.length;
           S.fuelStations = Fuel.cleanStations(Fuel.mergeStations(S.fuelStations, found), brand); // duplicates (within 40 m, or 150 m with the same name): one stays
           await saveStations();
@@ -4387,30 +4401,46 @@
       // now: in, out and (unless 4a already has it) the direct leg; the whole search stays within legs + 20 requests
       const offKm = (c) => Fuel.offKmOf(c, shapes);
       const addedMin = (c) => Fuel.estAddedOff(offKm(c), c.a, c.b, Budget.speedFor, Budget.ROAD_FACTOR);
-      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b) => { const r = await ttLeg(a, b, null); return r && r.seconds != null ? r.seconds / 60 : null; }, Fuel.MAX_FUEL_ROWS, Math.max(0, capReq - usedReq), { rankKey: offKm, known: legNow });
+      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b, c) => { const r = await ttLeg(a, b, depOf(c ? c.a : a)); return r && r.seconds != null ? r.seconds / 60 : null; }, Fuel.MAX_FUEL_ROWS, Math.max(0, capReq - usedReq), { rankKey: (c) => Fuel.sideRankKey(c, shapes), known: legNow });
+      const infoOf = (c) => Fuel.sideOf(c.station, shapes[c.legIndex]);
+      const geoOn = new Set(cands.filter((c) => Fuel.sideRankKey(c, shapes) < 1e6).map((c) => c.station.placeId));
+      pick.sorted.forEach((c) => geoOn.delete(c.station.placeId));
+      stages.onSideUnpriced = geoOn.size; // stations on the left within 200 m that the 10-station limit left out
       stages.shortlisted = pick.sorted.length; stages.timed = pick.sorted.filter((c) => c.detourMin != null).length; stages.requests = pick.requests + usedReq;
-      lg.sorted = pick.sorted; lg.times = pick.times; lg.estAdded = addedMin; lg.offKm = offKm;
+      const grp = Fuel.groupRows(pick.sorted, infoOf);
+      lg.sorted = grp.on.concat(grp.other); lg.times = pick.times; lg.estAdded = addedMin; lg.offKm = offKm; lg.side = (c) => (c.info ? { side: c.info.side, alongKm: c.info.alongKm, on: grp.on.indexOf(c) >= 0 } : null);
       saveStages();
       if (cancelled) return;
       const fzs = {};
       const fzOf = (st) => fzs[st.placeId] || (fzs[st.placeId] = makeFuelT(st, pick.times, pts, base));
-      const sorted = pick.sorted;
+      const sorted = lg.sorted;
       if (!sorted.length) { fail('Could not work out travel times to the ' + brand + ' stations.'); return; }
-      // --- 4d: preview ---
+      // --- 4d (road note 79): two lists, "On your side (N)" in driving order and "Other stations (N)" by minutes. The first row
+      // is picked already, so Add fuel stop -> Add stays two taps; a tap on a row picks it. Each row's map icon opens Google Maps
+      // from here through the station to the end of its leg. ---
+      const shortOf = Summary.shortener(pts.map((p) => p.name));
+      const detailOf = (c) => Fuel.detourText(c) + (c.legIndex === 0 ? (c.info && !c.info.behind ? ' · ' + c.info.alongKm.toFixed(1) + ' km ahead' : '') : ' · after ' + shortOf(c.a.name || ''));
       let cur = 0;
       const draw = () => {
-        const c = sorted[cur];
-        // replaceChildren() turns a null into the text "null" (the old "nullnull"): only real nodes go in
+        const sel = sorted[cur];
+        const row = (c) => {
+          const k = sorted.indexOf(c), on = k === cur;
+          return h('div', { class: 'fuel-row' + (on ? ' sel' : ''), 'data-k': String(k) },
+            h('button', { class: 'fuel-pick', 'aria-pressed': on ? 'true' : 'false', onclick: () => { if (cur !== k) { cur = k; lg.cur = k; lg.taps++; draw(); } } },
+              h('span', Object.assign({ class: 'fuel-nm' }, on ? { id: 'fuelName' } : {}), c.station.name),
+              h('span', Object.assign({ class: 'fuel-dt muted' }, on ? { id: 'fuelDetour' } : {}), detailOf(c))),
+            h('a', { class: 'btn small fuel-map', href: gmapsUrl(null, c.b, [c.station]), target: '_blank', rel: 'noopener', 'aria-label': 'Open in Google Maps' }, '\u{1F5FA}\uFE0E'));
+        };
+        const list = (title, rows, id) => (rows.length ? [h('div', { class: 'fuel-h', id }, title + ' (' + rows.length + ')'), ...rows.map(row)] : []);
         sh.body.replaceChildren(...[
-          h('div', { class: 'title', id: 'fuelName' }, c.station.name),
-          c.station.address ? h('div', { class: 'muted', id: 'fuelAddr' }, c.station.address) : null,
-          h('div', { class: 'fuel-detour', id: 'fuelDetour' }, Fuel.detourText(c) + ' · between ' + (c.a.name || 'here') + ' and ' + (c.b.name || 'the end')),
+          ...list('On your side', grp.on, 'fuelOnSide'),
+          ...list('Other stations', grp.other, 'fuelOther'),
+          sel.station.address ? h('div', { class: 'muted fuel-small', id: 'fuelAddr' }, sel.station.address) : null,
           h('div', { class: 'muted fuel-small', id: 'fuelSearched' }, 'Searched ' + searched + ' points · ' + S.fuelStations.length + ' stations remembered' + (reuse ? ' (recent search reused)' : '')),
           rememberedOnly ? h('div', { class: 'muted fuel-small', id: 'fuelNote' }, (failNote ? failNote + ' - ' : '') + 'Using remembered stations only') : null,
           limited && !reuse ? h('div', { class: 'muted fuel-small', id: 'fuelLimited' }, 'Search limited today (Places daily guard) - result may not be the best') : null,
           h('div', { class: 'sticky-actions' },
             h('button', { class: 'primary', id: 'fuelAdd', onclick: async () => { const pick = sorted[cur]; lg.cur = cur; endSearch('added'); sh.close(); await commitFuel(pick, fzOf(pick.station)); } }, 'Add'),
-            h('button', { id: 'fuelNext', disabled: sorted.length < 2, onclick: () => { cur = (cur + 1) % sorted.length; lg.cur = cur; lg.taps++; draw(); } }, 'Next best'),
             h('button', { id: 'fuelCancel', onclick: sh.close }, 'Cancel')),
         ].filter(Boolean));
       };
@@ -4482,7 +4512,7 @@
     const forget = forgetAsk
       ? h('div', { class: 'row', id: 'forgetConfirm', style: 'margin-top:8px' }, h('span', { class: 'grow' }, 'Forget ' + n + ' remembered stations?'),
         h('button', { class: 'small', id: 'forgetNo', onclick: () => { forgetAsk = false; render(); } }, 'Cancel'),
-        h('button', { class: 'small danger', id: 'forgetYes', onclick: async () => { S.fuelStations = []; fuelRun = null; await saveStations(); forgetAsk = false; toast('Stations forgotten'); render(); } }, 'Forget'))
+        h('button', { class: 'small danger', id: 'forgetYes', onclick: async () => { S.fuelStations = []; S.fuelSearched = []; fuelRun = null; await saveStations(); await saveSearched(); forgetAsk = false; toast('Stations forgotten'); render(); } }, 'Forget'))
       : h('button', { id: 'forgetBtn', style: 'margin-top:8px', disabled: !n, onclick: () => { forgetAsk = true; render(); } }, 'Forget stations');
     return h('div', { class: 'card', id: 'fuelCard' }, h('h2', { style: 'margin-top:0' }, 'Fuel'),
       field('Fuel brand', brand),
@@ -4861,7 +4891,7 @@
       }
       if (Array.isArray(data.fuelStations)) { // older exports have none: the current memory is kept
         S.fuelStations = data.fuelStations.filter((x) => x && x.placeId != null && x.lat != null && x.lng != null);
-        fuelRun = null;
+        fuelRun = null; S.fuelSearched = []; saveSearched(); // the imported memory decides; Google is asked again where needed
         await saveStations();
       }
       const lo = OnBoard.importLoose(data); // older exports have no looseItems: the current ones are kept

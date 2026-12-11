@@ -239,7 +239,7 @@ async function main() {
     check((await ev('WaypointDebug.S.plan.result.plans[0].stops.map((s) => s.placeId).join()')) === 'pGS', 'the route: Gas Spring Manufacturer, then Home');
     const req1 = await openFuel();
     check(/^Caltex Taman Segar$/.test(await text('#fuelName')), 'the first station offered is Caltex Taman Segar', await text('#fuelName'));
-    check(/^\+0 min · between your location and Gas Spring Manufacturer$/.test(await text('#fuelDetour')), 'its line reads "+0 min · between your location and Gas Spring Manufacturer" (2 + 28.4 - 30)', await text('#fuelDetour'));
+    check(/^\+0 min · [\d.]+ km ahead$/.test(await text('#fuelDetour')), 'its line reads "+0 min · X km ahead" (2 + 28.4 - 30; block AD)', await text('#fuelDetour'));
     const sheet1 = await sheetText();
     check(!/null|undefined/.test(sheet1), 'the sheet prints no missing value');
     check(/^Add fuel stop/.test(sheet1) && !/road|shape/i.test(sheet1), 'no new words on the sheet (nothing about roads)', sheet1);

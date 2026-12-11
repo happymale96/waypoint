@@ -216,5 +216,5 @@
   const lines = (day, o) => linesOf(day, o, false);
   function text(day, o) { return linesOf(day, o, true).map((l) => l.text).join('\n'); }
 
-  return { GROUPS, headLine, totalsLine, build, lines, text };
+  return { GROUPS, headLine, totalsLine, build, lines, text, shortener };
 });

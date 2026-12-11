@@ -155,6 +155,66 @@
     return 2 * Math.max(0, offKm) * rf / v * 60;
   }
 
+  // ---------- road note 79 (block AD): which side of the road, how far ahead, and what Google was already asked ----------
+  const ON_SIDE_KM = 0.2;   // "On your side": the pin is at most this far from the leg's road,
+  const ON_SIDE_MIN = 4;    // the station adds at most this many minutes,
+  // and it stands LEFT of the direction of travel (Malaysia drives on the left: in and back out with no U-turn).
+  // Where a point stands against a road shape: {offKm, alongKm (distance along the road to the nearest point), side 'left' |
+  // 'right', behind (before the road's first point)}. null without a usable shape (2+ points).
+  function sideOf(p, shape) {
+    if (!p || !Array.isArray(shape) || shape.length < 2) return null;
+    let best = null, run = 0;
+    for (let i = 0; i + 1 < shape.length; i++) {
+      const a = shape[i], b = shape[i + 1], lat0 = (a.lat + b.lat) / 2, P = xy(p, lat0), A = xy(a, lat0), B = xy(b, lat0);
+      const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy, L = Math.sqrt(L2);
+      if (L2 > 0) {
+        const raw = ((P.x - A.x) * dx + (P.y - A.y) * dy) / L2, t = Math.max(0, Math.min(1, raw));
+        const d = Math.hypot(P.x - (A.x + t * dx), P.y - (A.y + t * dy));
+        if (!best || d < best.offKm - 1e-12) best = { offKm: d, alongKm: run + t * L, side: dx * (P.y - A.y) - dy * (P.x - A.x) >= 0 ? 'left' : 'right', behind: i === 0 && raw < 0 };
+      }
+      run += L;
+    }
+    return best;
+  }
+  // Is a priced row "on your side"? info = sideOf(station, its leg's road); a leg with no road is never on-side.
+  function onSide(row, info) {
+    return !!(info && !info.behind && info.side === 'left' && info.offKm <= ON_SIDE_KM + 1e-9 && row && row.detourMin != null && row.detourMin <= ON_SIDE_MIN + 1e-9);
+  }
+  // The sheet's two lists from the priced rows. infoOf(row) -> sideOf(...) or null.
+  // on: on-side rows in DRIVING order (leg, then distance along that leg's road). other: the rest by added minutes (rows with
+  // no figure last, in their old order). Each row gets .info.
+  function groupRows(rows, infoOf) {
+    const on = [], other = [];
+    (rows || []).forEach((r) => { const info = infoOf ? infoOf(r) : null; const x = Object.assign({}, r, { info: info || null }); (onSide(r, info) ? on : other).push(x); });
+    on.sort((x, y) => (x.legIndex - y.legIndex) || (x.info.alongKm - y.info.alongKm) || (x.order - y.order));
+    other.sort((x, y) => {
+      if ((x.detourMin == null) !== (y.detourMin == null)) return x.detourMin == null ? 1 : -1;
+      if (x.detourMin != null && Math.abs(x.detourMin - y.detourMin) > 1e-9) return x.detourMin - y.detourMin;
+      return (x.legIndex - y.legIndex) || (x.order - y.order);
+    });
+    return { on, other };
+  }
+  // The ranking key that prices likely on-side stations first, in driving order: left of travel and within ON_SIDE_KM of the
+  // road -> (leg, distance along it); every other candidate after them, by distance off the road as before.
+  function sideRankKey(c, shapes) {
+    const sh = shapes && shapes[c.legIndex], info = sideOf(c.station, sh);
+    if (info && !info.behind && info.side === 'left' && info.offKm <= ON_SIDE_KM + 1e-9) return c.legIndex * 1000 + Math.min(999, info.alongKm);
+    return 1e6 + offKmOf(c, shapes);
+  }
+  // What Google was already asked: [{lat, lng, at (ms)}]. A search point within SEARCHED_KM of one asked in the last
+  // SEARCHED_DAYS is not asked again (its stations are in the station memory).
+  const SEARCHED_KM = 2, SEARCHED_DAYS = 60, SEARCHED_MAX = 600;
+  function unsearched(points, log, nowMs) {
+    const live = (log || []).filter((e) => e && isFinite(e.lat) && isFinite(e.lng) && nowMs - e.at <= SEARCHED_DAYS * 86400000 && e.at <= nowMs + 60000);
+    return (points || []).filter((p) => !live.some((e) => haversineKm(e, p) <= SEARCHED_KM + 1e-9));
+  }
+  // the log after a search: entries older than SEARCHED_DAYS dropped, the new points added, at most SEARCHED_MAX (newest kept)
+  function addSearched(log, points, nowMs) {
+    const out = (log || []).filter((e) => e && isFinite(e.lat) && isFinite(e.lng) && nowMs - e.at <= SEARCHED_DAYS * 86400000);
+    (points || []).forEach((p) => out.push({ lat: Math.round(p.lat * 1e5) / 1e5, lng: Math.round(p.lng * 1e5) / 1e5, at: nowMs }));
+    return out.slice(-SEARCHED_MAX);
+  }
+
   // The points still ahead: the origin, each stop not done / skipped, the end point.
   function remainingPoints(route) {
     const pts = [Object.assign({ role: 'origin' }, route.origin)];
@@ -252,15 +312,15 @@
       if (picked.length >= n) break;
       const fresh = [[c.a, c.station], [c.station, c.b], [c.a, c.b]].filter(([p, q], i, arr) => p.key !== q.key && !seen.has(lk(p, q)) && arr.findIndex(([x, y]) => lk(x, y) === lk(p, q)) === i);
       if (need.length + fresh.length > maxRequests) continue; // would go over the cap: a cheaper candidate further down may still fit
-      fresh.forEach(([p, q]) => { seen.add(lk(p, q)); need.push([p, q, lk(p, q)]); });
+      fresh.forEach(([p, q]) => { seen.add(lk(p, q)); need.push([p, q, lk(p, q), c]); });
       picked.push(c);
     }
     const times = new Map(known);
     let down = false, requests = 0;
-    await mapLimit(need, 4, async ([p, q, k]) => {
+    await mapLimit(need, 4, async ([p, q, k, c]) => {
       if (down) return;
       requests++;
-      try { const v = await fetchMin(p, q); if (v != null && isFinite(v)) times.set(k, v); } catch (e) { if (e && e.kind === 'limit') down = true; }
+      try { const v = await fetchMin(p, q, c); if (v != null && isFinite(v)) times.set(k, v); } catch (e) { if (e && e.kind === 'limit') down = true; }
     });
     const tt = (p, q) => (p.key === q.key ? 0 : times.has(lk(p, q)) ? times.get(lk(p, q)) : null);
     const rows = picked.map((c, order) => {
@@ -318,6 +378,7 @@
         inMin: r1(tm(c.a, c.station)), outMin: r1(tm(c.station, c.b)), directMin: r1(tm(c.a, c.b)),
         addedMin: r1(c.detourMin), estAddedMin: r1(typeof o.estAdded === 'function' ? o.estAdded(c) : null),
         offRoadKm: typeof o.offKm === 'function' ? r2(o.offKm(c)) : undefined,
+        side: typeof o.side === 'function' ? ((x) => (x ? { side: x.side, alongKm: r2(x.alongKm), on: !!x.on } : null))(o.side(c)) : undefined, // block AD
       })),
       roads: Array.isArray(o.roads) ? o.roads.map((r) => ({ leg: r.leg, src: r.src, points: r.points || 0 })) : undefined,
       outcome: null, addedRank: null, nextBestTaps: 0, note: '', endedAt: null, actual: null,
@@ -437,6 +498,7 @@
 
   return {
     DAILY_GUARD, REUSE_MS, FUEL_ID,
+    ON_SIDE_KM, ON_SIDE_MIN, sideOf, onSide, groupRows, sideRankKey, SEARCHED_KM, SEARCHED_DAYS, unsearched, addSearched,
     pointSegKm, offRoadKm, alongPoints, thinShape, roadStore, offKmOf, estAddedOff, MAX_FUEL_ROWS, FUEL_EXTRA_REQUESTS,
     haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText, estAddedMin, rankByAdded,
     searchBudget, searchRecord, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, stationsOfBrand, mapLimit,
