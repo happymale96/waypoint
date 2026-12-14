@@ -85,6 +85,7 @@ summary { min-height: var(--tap); display: flex; align-items: center; font-weigh
 .seg { display: flex; gap: 6px; }
 .seg button { flex: 1; }
 .seg button.on { background: var(--brand); color: var(--brand-text); border-color: var(--brand); }
+.seg.time-which { margin-top: 8px; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--brand); color: var(--brand-text); padding: 12px 18px; border-radius: 999px; z-index: 40; font-weight: 600; max-width: 90vw; text-align: center; white-space: pre-line; pointer-events: none; }
 .toast button { pointer-events: auto; } /* item 54: a tap on the toast text reaches what is under it; its Undo still works */
 .result { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); min-height: var(--tap); }

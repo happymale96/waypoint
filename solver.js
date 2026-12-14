@@ -365,8 +365,11 @@
         if (af != null) after[i] = Math.max(after[i], af);
         if (b != null || af != null) targets[i].push({ jobId: j.id, kind: a.kind, before: b, after: af, label: a.item || (a.kind === 'deliver' ? j.inHandItem : '') || j.notes || '' });
       };
+      // road note 83: a Collect window (job.timeWhich) is kept at the job's pending pickups, not at its delivery
+      // (the delivery keeps no window, also once every pickup is collected)
+      const collects = (j) => j.timeWhich === 'collect' && !isErrand(j) && !!j.deliveryPlaceId && (j.pickups || []).length > 0;
       s.deliveries.forEach((a) => {
-        addTarget(a);
+        if (!collects(jobById[a.jobId])) addTarget(a);
         const j = jobById[a.jobId];
         if (j.urgent) { urgentDel[i] = true; urgentAction[i] = true; rankKey[i] = Math.min(rankKey[i], j.urgentRank != null ? j.urgentRank : 0); }
         else nonUrgentDel[i] = true;
@@ -375,7 +378,7 @@
       s.pickups.forEach((a) => {
         const j = jobById[a.jobId];
         if (j.urgent) urgentAction[i] = true;
-        if (!j.deliveryPlaceId && !isErrand(j)) addTarget(a); // pickup-only job: window applies to pickup
+        if ((!j.deliveryPlaceId && !isErrand(j)) || collects(j)) addTarget(a); // pickup-only job or a Collect window: window applies to pickup
       });
     });
 

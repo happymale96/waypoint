@@ -90,6 +90,7 @@
       pickups: (j.pickups || []).map((p) => ({ placeId: p.placeId, item: p.item || '', done: !!p.done })),
       deliveryPlaceId: j.deliveryPlaceId || null, errandPlaceId: j.errandPlaceId || null,
       inHandItem: j.inHandItem || '', urgent: !!j.urgent, arriveBefore: j.arriveBefore || null, notes: j.notes || '',
+      ...(j.timeWhich === 'collect' ? { timeWhich: 'collect' } : {}), // road note 83: only a Collect window adds the key
     };
   }
   // Item 53: a DONE delivering what he has split job J (OnBoard.splitRest): the day's snapshot follows, so J lists only its collected
@@ -567,11 +568,14 @@
       const dec = day.decisions[id] || {};
       const doneMs = doneEv ? ms(doneEv.t) : null;
       const winMin = hmToMin(base.arriveBefore);
-      const late = !!(type !== 'errand' && dl.length && winMin != null && doneMs != null && Math.floor((doneMs - dayStart) / 60000) > winMin);
-      const withYou = !complete && !isErrand && type !== 'collect' && (type === 'in-hand' || collectedAny);
-      const carry = dec.carry !== false;
       // collected time = the latest pickup of this job that day that recorded one (blank: in hand, errands, older records)
       const colMs = pk.reduce((m, e) => { const c = ms(e.collectedAt || null); return c != null && !isNaN(c) && (m == null || c > m) ? c : m; }, null);
+      // road note 83: a Collect window is late when the last collection that day came after "Collect before"
+      const late = base.timeWhich === 'collect' && type === 'delivery'
+        ? !!(winMin != null && colMs != null && Math.floor((colMs - dayStart) / 60000) > winMin)
+        : !!(type !== 'errand' && dl.length && winMin != null && doneMs != null && Math.floor((doneMs - dayStart) / 60000) > winMin);
+      const withYou = !complete && !isErrand && type !== 'collect' && (type === 'in-hand' || collectedAny);
+      const carry = dec.carry !== false;
       return {
         jobId: id, type, item: items.join(', '), from: type === 'in-hand' ? 'in hand' : fromIds.map(nameOf).join(' + '), to: toId ? nameOf(toId) : '',
         fromIds, toId, doneMs, collectedMs: isErrand || type === 'in-hand' ? null : colMs, complete, withYou, collectedAll, collectedAny,

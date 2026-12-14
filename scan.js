@@ -599,10 +599,77 @@
     const ss = Math.max(1, Math.min(SS_MAX, Math.ceil((spanLong * Math.max(kx, ky)) / outLong - 0.25)));
     return { x0, y0, sw, sh, cw, ch, kx, ky, ss };
   }
+  // ---------- the warp on the graphics chip (road note 85) ----------
+  // glWarp(srcCanvas, H, dw, dh, ss) -> destination RGBA pixels (top row first), or null when WebGL cannot do it here (no context, no
+  // highp float in fragment shaders, a texture or viewport too large, any error). The same mapping as warp(): every destination pixel
+  // (ss x ss samples spread over it) goes back through H's inverse into the source, bilinear (the texture's LINEAR filter), edges
+  // clamped. The source canvas is uploaded as a texture, so its pixels are never read into JavaScript. GL.off: tests force the JS warp.
+  const GL = { off: false };
+  function invH(m) {
+    const [a, b, c, d, e, f, g, h, i] = m;
+    const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+    if (!det) return null;
+    return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+  }
+  const GL_VS = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.0,1.0);}';
+  const GL_FS = 'precision highp float;uniform sampler2D t;uniform mat3 Hi;uniform vec2 src;uniform float S;uniform float dh;'
+    + 'void main(){vec4 acc=vec4(0.0);vec2 o=vec2(gl_FragCoord.x-0.5,dh-gl_FragCoord.y-0.5);'
+    + 'for(int sy=0;sy<4;sy++){if(float(sy)>=S)break;for(int sx=0;sx<4;sx++){if(float(sx)>=S)break;'
+    + 'vec2 c=o+vec2((float(sx)+0.5)/S,(float(sy)+0.5)/S);vec3 q=Hi*vec3(c,1.0);vec2 uv=clamp(q.xy/q.z,vec2(0.5),src-0.5);'
+    + 'acc+=texture2D(t,uv/src);}}gl_FragColor=acc/(S*S);}';
+  function glWarp(srcCanvas, H, dw, dh, ss) {
+    if (GL.off || !root.document) return null;
+    let gl = null;
+    try {
+      const Hi = invH(H);
+      if (!Hi) return null;
+      const cv = root.document.createElement('canvas'); cv.width = dw; cv.height = dh;
+      gl = cv.getContext('webgl', { premultipliedAlpha: false, antialias: false, depth: false, stencil: false });
+      if (!gl) return null;
+      const hp = gl.getShaderPrecisionFormat && gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
+      if (!hp || hp.precision < 23) return null;
+      const maxT = gl.getParameter(gl.MAX_TEXTURE_SIZE), vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+      if (srcCanvas.width > maxT || srcCanvas.height > maxT || dw > vp[0] || dh > vp[1]) return null;
+      const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader'); return s; };
+      const pr = gl.createProgram();
+      gl.attachShader(pr, sh(gl.VERTEX_SHADER, GL_VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, GL_FS)); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
+      gl.useProgram(pr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]].forEach(([k, v]) => gl.texParameteri(gl.TEXTURE_2D, k, v));
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+      gl.uniformMatrix3fv(gl.getUniformLocation(pr, 'Hi'), false, new Float32Array([Hi[0], Hi[3], Hi[6], Hi[1], Hi[4], Hi[7], Hi[2], Hi[5], Hi[8]])); // column-major
+      gl.uniform2f(gl.getUniformLocation(pr, 'src'), srcCanvas.width, srcCanvas.height);
+      gl.uniform1f(gl.getUniformLocation(pr, 'S'), Math.max(1, Math.min(4, Math.round(ss || 1))));
+      gl.uniform1f(gl.getUniformLocation(pr, 'dh'), dh);
+      gl.viewport(0, 0, dw, dh);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const raw = new Uint8Array(dw * dh * 4);
+      gl.readPixels(0, 0, dw, dh, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+      if (gl.getError() !== gl.NO_ERROR) return null;
+      const out = new Uint8ClampedArray(dw * dh * 4), row = dw * 4; // GL rows run bottom first
+      for (let y = 0; y < dh; y++) out.set(raw.subarray((dh - 1 - y) * row, (dh - y) * row), y * row);
+      return out;
+    } catch (e) {
+      return null;
+    } finally {
+      try { const lose = gl && gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); } catch (e) { /* ignore */ }
+    }
+  }
   // the warped page as a JPEG: long side min(maxLong, what the corners span in the still) - never upscaled. The warp samples the
   // still cropped to the corners' bounding box, pre-shrunk by the browser (drawImage, high quality) so the page spans at most twice
   // the output (item 71: a 4000 px still into a 2000 px page no longer warps 9 samples per pixel); opts.clean: enhancePage on the result.
+  // Road note 85: the warp runs on the graphics chip (glWarp) and falls back to warp() here when it cannot; opts.timing (an object)
+  // is filled with {gpu, outW, outH, crop, warp, clean, jpeg, total} in ms.
   async function straighten(bmp, corners, maxLong, opts) {
+    const now = () => (root.performance && root.performance.now ? root.performance.now() : Date.now());
+    const t0 = now(); let t = t0;
+    const tm = (opts && opts.timing) || {};
+    const lap = (k) => { const n = now(); tm[k] = Math.round(n - t); t = n; };
     const size = outputSize(corners, maxLong || MAX_LONG);
     const span = outputSize(corners, 1e9);
     const wp = warpPlan(corners, size, span, bmp.width, bmp.height);
@@ -610,20 +677,25 @@
     const sc = root.document.createElement('canvas'); sc.width = cw; sc.height = ch;
     const sg = sc.getContext('2d'); sg.imageSmoothingEnabled = true; sg.imageSmoothingQuality = 'high';
     sg.drawImage(bmp, x0, y0, sw, sh, 0, 0, cw, ch);
-    const src = sg.getImageData(0, 0, cw, ch).data;
-    sc.width = sc.height = 1; // let the crop go
+    lap('crop');
     const from = corners.map((p) => ({ x: (p.x - x0) * kx, y: (p.y - y0) * ky }));
     const H = homography(from, [{ x: 0, y: 0 }, { x: size.w, y: 0 }, { x: size.w, y: size.h }, { x: 0, y: size.h }]);
+    let px = H ? glWarp(sc, H, size.w, size.h, ss) : null;
+    tm.gpu = !!px;
+    if (H && !px) px = warp(sg.getImageData(0, 0, cw, ch).data, cw, ch, H, size.w, size.h, ss); // no graphics chip here: as before
+    sc.width = sc.height = 1; // let the crop go
+    lap('warp');
+    if (px && opts && opts.clean) px = enhancePage(px, size.w, size.h);
+    lap('clean');
     const dc = root.document.createElement('canvas'); dc.width = size.w; dc.height = size.h;
     const dg = dc.getContext('2d');
     const img = dg.createImageData(size.w, size.h);
-    if (H) {
-      let px = warp(src, cw, ch, H, size.w, size.h, ss);
-      if (opts && opts.clean) px = enhancePage(px, size.w, size.h);
-      img.data.set(px);
-    }
+    if (px) img.data.set(px);
     dg.putImageData(img, 0, 0);
-    return toBlob(dc, 0.92);
+    const blob = await toBlob(dc, 0.92);
+    lap('jpeg');
+    tm.outW = size.w; tm.outH = size.h; tm.total = Math.round(now() - t0);
+    return blob;
   }
   // sizeOf(blob) -> {w, h} of the decoded image (EXIF orientation honoured), or null
   async function sizeOf(blob) {
@@ -764,20 +836,21 @@
       const finish = async (action) => {
         if (done) return;
         done = true;
-        let out = blob, cleaned = false;
+        let out = blob, cleaned = false, timing = null;
         if (action === 'use') {
           useBtn.disabled = keepBtn.disabled = retakeBtn.disabled = cleanBox.disabled = true;
           useBtn.textContent = 'Straightening…';
           cleaned = !!cleanBox.checked;
           // let the label paint before the (synchronous) warp
           await new Promise((r) => setTimeout(r, 30));
-          try { out = await straighten(bmp, orderCorners(pts), o.maxLong || MAX_LONG, { clean: cleaned }); } catch (e) { out = blob; action = 'keep'; cleaned = false; }
+          timing = {};
+          try { out = await straighten(bmp, orderCorners(pts), o.maxLong || MAX_LONG, { clean: cleaned, timing }); } catch (e) { out = blob; action = 'keep'; cleaned = false; timing = null; }
         }
         try { bmp.close && bmp.close(); } catch (e) { /* ignore */ }
         root.removeEventListener('resize', layout);
         screen.remove();
         if (current === api) current = null;
-        resolve({ action, blob: action === 'retake' ? null : out, srcW, srcH, cleaned });
+        resolve({ action, blob: action === 'retake' ? null : out, srcW, srcH, cleaned, timing });
       };
       const cleanBox = el('input', { type: 'checkbox', id: 'scanClean', checked: cleanPref() });
       cleanBox.addEventListener('change', () => setCleanPref(cleanBox.checked));
@@ -857,6 +930,6 @@
   const closeCornerScreen = () => { if (current) current.close(); };
   const cornerScreenOpen = () => !!current;
 
-  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, expandQuad, pickCorners, orderCorners, homography, apply, outputSize, warpPlan, PRE_X, SS_MAX, warp, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
+  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, expandQuad, pickCorners, orderCorners, homography, apply, outputSize, warpPlan, PRE_X, SS_MAX, warp, glWarp, _setGl: (on) => { GL.off = !on; }, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
     mlCorners, mlLoad, mlState, mlCached, mlPrefetch, ML_FILES, _setMl: setMl, _setMlLoad: setMlLoad, _cornersFor: cornersFor };
 });

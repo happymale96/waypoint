@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'fe40fb7e'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '231a185a'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -82,6 +82,7 @@
     const fsl = await WPStore.get('meta', 'fuelSearched'); // block AD: where Google was already asked (60 days)
     S.fuelSearched = fsl && Array.isArray(fsl.list) ? fsl.list : [];
     try { S.fuelLastSearch = (await WPStore.get('meta', 'fuelLastSearch')) || null; } catch (e) { S.fuelLastSearch = null; }
+    try { const st = await WPStore.get('meta', 'scanTimes'); S.scanTimes = st && Array.isArray(st.list) ? st.list : []; } catch (e) { S.scanTimes = []; } // road note 85
     (await WPStore.list('places')).forEach((p) => { S.places[p.id] = p; });
     if (!s.seeded && !Object.keys(S.places).length) {
       await savePlace(newPlace({ id: 'home', name: 'Home (Bloomsvale)', address: 'Bloomsvale', lat: 3.0757673, lng: 101.6609445, type: 'home' }));
@@ -951,7 +952,7 @@
     const line1 = j.errandPlaceId ? 'ERRAND' : pk.length ? pk.map((p) => (p.done ? '✓ ' : '') + dName(pName(p.placeId))).join(' + ') : 'IN HAND';
     const dw = j.errandPlaceId ? (j.dwellMin != null ? j.dwellMin : (S.places[j.errandPlaceId] || {}).dwellMin) : null;
     const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? pk.map((p) => String(p.item || '').trim()).filter(Boolean).join(', ') : String(j.inHandItem || '').trim();
-    const win = [j.arriveAfter && 'after ' + Clock.hmText(j.arriveAfter), j.arriveBefore && 'before ' + Clock.hmText(j.arriveBefore)].filter(Boolean).join(' · ');
+    const win = JobEdit.winLine(j, Clock.hmText); // "after 2:00 pm · before 4:00 pm"; a Collect window: "collect after 2:00 pm" (road note 83)
     const aft = JobEdit.afterLine(j, (id) => dName(pName(id))); // "collect after Camozzi, Autolub"
     const carried = j.carriedFrom ? 'Carried from ' + DayLog.fmtDate(j.carriedFrom) + (j.carryReason ? ' · ' + j.carryReason : '') : '';
     const bits = [[items, 'items'], [aft, 'after-line'], [win, 'win'], [j.notes, 'job-notes'], [carried, 'job-notes carried']].filter((x) => x[0]);
@@ -1011,13 +1012,13 @@
     const f0 = edit ? JobEdit.formOf(edit) : null;
     let mode = f0 ? f0.mode : 'delivery';
     const st = f0
-      ? { pickups: f0.pickups, deliveryPlaceId: f0.deliveryPlaceId, errandPlaceId: f0.errandPlaceId, dwellMin: f0.dwellMin, notes: f0.notes, urgent: f0.urgent, after: f0.after, before: f0.before, inHandItem: f0.inHandItem, firstStop: f0.firstStop, afterPlaces: f0.afterPlaces.slice(), afterWhich: f0.afterWhich }
-      : { pickups: [{ placeId: null, item: '' }], deliveryPlaceId: null, errandPlaceId: null, dwellMin: '', notes: pre ? pre.notes || '' : '', urgent: false, after: '', before: '', inHandItem: pre ? pre.item || '' : '', firstStop: false, afterPlaces: [], afterWhich: 'collect' };
+      ? { pickups: f0.pickups, deliveryPlaceId: f0.deliveryPlaceId, errandPlaceId: f0.errandPlaceId, dwellMin: f0.dwellMin, notes: f0.notes, urgent: f0.urgent, after: f0.after, before: f0.before, inHandItem: f0.inHandItem, firstStop: f0.firstStop, afterPlaces: f0.afterPlaces.slice(), afterWhich: f0.afterWhich, timeWhich: f0.timeWhich }
+      : { pickups: [{ placeId: null, item: '' }], deliveryPlaceId: null, errandPlaceId: null, dwellMin: '', notes: pre ? pre.notes || '' : '', urgent: false, after: '', before: '', inHandItem: pre ? pre.item || '' : '', firstStop: false, afterPlaces: [], afterWhich: 'collect', timeWhich: 'deliver' };
     const hasDone = !!(edit && JobEdit.donePickups(edit).length);
     const sh = openSheet(edit ? 'Edit job' : 'Add job');
     if (edit) sh.sheet.id = 'editJobSheet';
     const formNow = () => ({ mode, pickups: st.pickups.map((p) => ({ ref: p.ref, placeId: p.placeId, item: p.item })), deliveryPlaceId: st.deliveryPlaceId, inHandItem: st.inHandItem,
-      errandPlaceId: st.errandPlaceId, dwellMin: st.dwellMin, notes: st.notes, urgent: st.urgent, after: st.after, before: st.before, firstStop: !!st.firstStop, afterPlaces: st.afterPlaces.slice(), afterWhich: st.afterWhich === 'deliver' ? 'deliver' : 'collect' });
+      errandPlaceId: st.errandPlaceId, dwellMin: st.dwellMin, notes: st.notes, urgent: st.urgent, after: st.after, before: st.before, firstStop: !!st.firstStop, afterPlaces: st.afterPlaces.slice(), afterWhich: st.afterWhich === 'deliver' ? 'deliver' : 'collect', timeWhich: st.timeWhich === 'collect' ? 'collect' : 'deliver' });
     // After (today only): a multi-select of the places with an open job or errand today, not this entry's own place; empty = none
     function afterField() {
       const choices = JobEdit.afterChoices(S.jobs, formNow(), edit ? edit.id : null);
@@ -1033,6 +1034,18 @@
       return [h('label', { class: 'field' }, 'After (optional) — comes after these places'),
         both ? h('div', { class: 'seg', id: 'afterWhich' }, which('collect', 'Collect'), which('deliver', 'Deliver')) : null,
         choices.length ? h('div', { class: 'after-list', id: 'afterList' }, choices.map(row)) : h('div', { class: 'muted', id: 'afterNone' }, 'No other place has an open job today')];
+    }
+    // the time window (road note 83): "Arrive after" / "Arrive before", and under them Collect | Deliver once the job has a pickup place,
+    // a delivery place and a time; with Collect the labels read "Collect after" / "Collect before". Deliver (the default) = as before.
+    const timeShown = () => mode === 'delivery' && JobEdit.timeWhichFits({ deliveryPlaceId: st.deliveryPlaceId, pickups: st.pickups, arriveAfter: st.after, arriveBefore: st.before });
+    function timeField() {
+      const shown = timeShown(), coll = shown && st.timeWhich === 'collect';
+      const redrawIfFlips = () => { if (timeShown() !== shown) draw(); };
+      const which = (v, t) => h('button', { type: 'button', class: (st.timeWhich === 'collect') === (v === 'collect') ? 'on' : '', 'data-which': v, onclick: () => { st.timeWhich = v; draw(); } }, t);
+      return [h('div', { class: 'row', id: 'timeRow' },
+          h('div', { class: 'grow' }, h('label', { class: 'field' }, coll ? 'Collect after' : 'Arrive after'), h('input', { type: 'time', id: 'jobAfter', value: st.after, oninput: (e) => { st.after = e.target.value; }, onchange: redrawIfFlips })),
+          h('div', { class: 'grow' }, h('label', { class: 'field' }, coll ? 'Collect before' : 'Arrive before'), h('input', { type: 'time', id: 'jobBefore', value: st.before, oninput: (e) => { st.before = e.target.value; }, onchange: redrawIfFlips }))),
+        shown ? h('div', { class: 'seg time-which', id: 'timeWhich' }, which('collect', 'Collect'), which('deliver', 'Deliver')) : null];
     }
     function placeBtn(id, placeholder, onPick, btnId) {
       return h('button', { id: btnId || null, style: 'width:100%;text-align:left', onclick: () => openPlacePicker((p) => { onPick(p); draw(); }) }, id ? pName(id) : placeholder);
@@ -1080,9 +1093,7 @@
         // First stop (today only): this entry's first stop is the first visit after the start; only one entry has it at a time
         h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'firstStopToggle', checked: !!st.firstStop, onchange: (e) => { st.firstStop = e.target.checked; } }), 'First stop'),
         ...afterField(),
-        h('div', { class: 'row' },
-          h('div', { class: 'grow' }, h('label', { class: 'field' }, 'Arrive after'), h('input', { type: 'time', value: st.after, oninput: (e) => { st.after = e.target.value; } })),
-          h('div', { class: 'grow' }, h('label', { class: 'field' }, 'Arrive before'), h('input', { type: 'time', value: st.before, oninput: (e) => { st.before = e.target.value; } }))),
+        ...timeField(),
         skipRow(),
         h('div', { class: 'sticky-actions' }, h('button', { onclick: sh.close }, 'Cancel'), h('button', { class: 'primary', id: 'saveJobBtn', onclick: save }, edit ? 'Save changes' : 'Save job'))].filter(Boolean));
     }
@@ -1148,6 +1159,7 @@
       const aft = JobEdit.afterToSave(Object.assign(formNow(), { mode })); // After (today only): stored only when chosen
       if (aft.length) j.afterPlaces = aft;
       if (JobEdit.afterWhichToSave(Object.assign(formNow(), { mode })) === 'deliver') j.afterWhich = 'deliver'; // Collect = no field
+      if (JobEdit.timeWhichToSave(j, Object.assign(formNow(), { mode })) === 'collect') j.timeWhich = 'collect'; // road note 83; Deliver = no field
       S.jobs.push(j);
       let moved = null;
       if (st.firstStop) { // one First stop at a time: it leaves the entry that had it
@@ -3488,9 +3500,19 @@
         make.then((b) => downloadBlob(b, name)).catch(() => { /* no gallery copy; the proof photo is kept */ });
       } catch (e) { /* never block the proof */ }
     }
+    // road note 85: the last 50 straightenings, newest last (meta scanTimes; Export JSON only; never imported)
+    function noteScanTime(r) {
+      try {
+        const t = r.timing;
+        S.scanTimes = (S.scanTimes || []).concat([{ at: new Date().toISOString(), srcW: r.srcW || null, srcH: r.srcH || null, outW: t.outW, outH: t.outH, cleaned: !!r.cleaned,
+          gpu: !!t.gpu, ms: { crop: t.crop, warp: t.warp, clean: t.clean, jpeg: t.jpeg, total: t.total } }]).slice(-50);
+        WPStore.set('meta', 'scanTimes', { list: S.scanTimes }).catch(() => {});
+      } catch (e) { /* never block the photo */ }
+    }
     // a DO shot: the corner screen first (Use = straightened, Keep as shot, Retake = discarded) -> true when a photo was kept
     async function doShot(blob, at, parent, pt) {
       const r = await Scan.cornerScreen(blob, { parent, maxLong: Proof.DO_LONG });
+      if (r.timing) noteScanTime(r); // road note 85: how long "Straightening…" took (Export JSON: scanTimes; nothing on screen)
       if (r.action === 'retake' || !r.blob) return false;
       await addPhoto(r.blob, 'do', at, { srcW: r.srcW, srcH: r.srcH }, true, pt);
       return true;
@@ -4851,7 +4873,8 @@
     const data = Object.assign({ app: 'waypoint', version: APP_VERSION, exportedAt: new Date().toISOString(), dwellMigrated: true, pinMigrated: true, learnedCleared: true, places: Object.values(S.places), jobs: S.jobs, settings, fuelStations: S.fuelStations, travelTimes: S.mem },
       OnBoard.exportLoose(S.loose), // looseItems: the items still with you
       DL.exportPayload(S.days, S.jobs, S.places), // + dayLog (records) and dayHistory (per-day totals); keys never included
-      { proofs, fuelLastSearch: S.fuelLastSearch || null }); // the last fuel search's stage counts (found, after filter, after merge, shortlisted, timed)
+      { proofs, fuelLastSearch: S.fuelLastSearch || null, // the last fuel search's stage counts (found, after filter, after merge, shortlisted, timed)
+        scanTimes: S.scanTimes || [] }); // road note 85: the last 50 straightenings (ms per step, GPU or not)
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = 'waypoint-' + new Date().toISOString().slice(0, 10) + '.json';
     if (Native.inShell) { nativeSave(blob, name, true); return; } // the native app: into the phone's Download folder
     const a = h('a', { href: URL.createObjectURL(blob), download: name });
@@ -4873,6 +4896,7 @@
         if (j && j.firstStop === true && !firstSeen && j.status !== 'done') firstSeen = true; else if (j) delete j.firstStop;
         if (j) { const a = JobEdit.afterOf(j); if (a.length) j.afterPlaces = a; else delete j.afterPlaces; } // After: older exports have none = none
         if (j && (!j.afterPlaces || j.afterWhich !== 'deliver')) delete j.afterWhich; // Collect / Deliver: kept only as 'deliver'
+        if (j && (j.timeWhich !== 'collect' || !JobEdit.timeWhichFits(j))) delete j.timeWhich; // the time window's Collect: kept only as 'collect'
         S.jobs.push(j); await saveJob(j);
       }
       if (dl.present) {

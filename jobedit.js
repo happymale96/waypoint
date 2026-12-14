@@ -49,8 +49,25 @@
       firstStop: !!job.firstStop,
       afterPlaces: afterOf(job),
       afterWhich: job.afterWhich === 'deliver' ? 'deliver' : 'collect',
+      timeWhich: job.timeWhich === 'collect' ? 'collect' : 'deliver',
     };
   }
+
+  // ---------- the time window's Collect | Deliver (road note 83): job.timeWhich ----------
+  // Stored only as 'collect', and only on a job with a delivery place, a pickup place and a time (arriveAfter / arriveBefore); then
+  // the window is kept at every pending pickup instead of at the delivery (solver.js), and the delivery has none (also once every
+  // pickup is collected). Anything else = Deliver (no field), as before.
+  // timeWhichFits(x): x is job-shaped ({deliveryPlaceId, pickups, arriveAfter, arriveBefore, errandPlaceId}).
+  const timeWhichFits = (x) => !!(x && !x.errandPlaceId && x.deliveryPlaceId && (x.arriveAfter || x.arriveBefore)
+    && (x.pickups || []).some((p) => p && p.placeId));
+  // the new job or the edited job (already updated from the form) -> 'collect' | null
+  const timeWhichToSave = (job, form) => (form && form.mode !== 'errand' && form.timeWhich === 'collect' && timeWhichFits(job) ? 'collect' : null);
+  const timeCollects = (job) => job && job.timeWhich === 'collect' && timeWhichFits(job);
+  // the Plan row's window text ('' = none): "after 2:00 pm · before 4:00 pm"; a Collect window starts "collect "
+  const winLine = (job, hmText) => {
+    const w = [job.arriveAfter && 'after ' + hmText(job.arriveAfter), job.arriveBefore && 'before ' + hmText(job.arriveBefore)].filter(Boolean).join(' · ');
+    return w && timeCollects(job) ? 'collect ' + w : w;
+  };
 
   // ---------- After (one day only): job.afterPlaces = [placeId] ----------
   // This entry's stop comes after the last visit today to each chosen place (solver.js afterRules). Stored only when not empty.
@@ -227,6 +244,9 @@
       if (!a.length) delete j.afterWhich;
       else if (form.afterWhich != null) { if (afterWhichToSave(Object.assign({}, form, { donePickups: donePickups(old).length })) === 'deliver') j.afterWhich = 'deliver'; else delete j.afterWhich; }
     }
+    // the time window's Collect | Deliver: as the form says (a form without the field keeps it); gone when it no longer fits
+    if (form.timeWhich != null) { if (timeWhichToSave(j, form) === 'collect') j.timeWhich = 'collect'; else delete j.timeWhich; }
+    else if (j.timeWhich && !timeWhichFits(j)) delete j.timeWhich;
     let movedFrom = null;
     if (form.firstStop != null) {
       if (form.firstStop) j.firstStop = true; else delete j.firstStop;
@@ -238,5 +258,5 @@
     return { ok: true, jobs: list, job: j, ignored, movedFrom, changedIds: list.filter((x, k) => x !== jobs[k]).map((x) => x.id) };
   }
 
-  return { validate, isEditable, donePickups, formOf, updateJob, firstStopPlaceOf, setFirstStop, firstStopToast, afterOf, afterChoices, afterToSave, afterWhichToSave, afterLine, planGroups };
+  return { validate, isEditable, donePickups, formOf, updateJob, firstStopPlaceOf, setFirstStop, firstStopToast, afterOf, afterChoices, afterToSave, afterWhichToSave, afterLine, planGroups, timeWhichFits, timeWhichToSave, timeCollects, winLine };
 });
