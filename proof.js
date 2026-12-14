@@ -489,7 +489,32 @@
     return blob;
   }
 
+  // block AG (11m): proof-flow timing, kept like scanTimes (meta proofTimes; Export JSON only; nothing on screen; never imported).
+  // One entry per saved proof sheet, newest last, at most TIMES_MAX: cam (tap -> live preview), shots (takePhoto), corners (page
+  // finder wait + corner find), prep (background stamp / shrink: queue wait + work), save ("Stamping photos…"), send (app work only:
+  // tap -> share call, and the copy into the share cache; nothing after the share sheet opens is timed). Times in whole ms.
+  const TIMES_MAX = 30, SENDS_MAX = 10;
+  const msOf = (x) => (typeof x === 'number' && isFinite(x) ? Math.max(0, Math.round(x)) : null);
+  function newTimes(o) {
+    const p = o || {};
+    return { id: p.id || null, at: p.at || null, stop: p.stop || 'deliver', add: !!p.add, cam: [], shots: [], corners: [], prep: [], save: null, send: [] };
+  }
+  // keepTimes(list, entry, max) -> a new list: the same proof's earlier entry of the same mode (sheet or Add photos) replaced, newest last
+  function keepTimes(list, entry, max) {
+    const L = (Array.isArray(list) ? list : []).filter((e) => e && !(e.id === entry.id && !!e.add === !!entry.add));
+    return L.concat([entry]).slice(-(max || TIMES_MAX));
+  }
+  // addSend(list, id, s) -> a new list with s added to the NEWEST entry of proof id (at most SENDS_MAX sends kept); null when none
+  function addSend(list, id, s) {
+    const L = Array.isArray(list) ? list.slice() : [];
+    for (let i = L.length - 1; i >= 0; i--) {
+      if (L[i] && L[i].id === id) { L[i] = Object.assign({}, L[i], { send: (L[i].send || []).concat([s]).slice(-SENDS_MAX) }); return L; }
+    }
+    return null;
+  }
+
   return {
+    TIMES_MAX, msOf, newTimes, keepTimes, addSend,
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
     isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, combinedPickups, isCombined, partOf, countParts, step2Title, collectSummaryOf, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, extrasDue, addPhotos, extrasSent, sendStateOf, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
     open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, voidAndPurge, saveStamped, usage, runRetention, persistOnce, persisted,

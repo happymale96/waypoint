@@ -1,10 +1,10 @@
 {
- "version": "231a185a",
- "at": "2026-12-14T10:05:16.478Z",
+ "version": "b1284b0b",
+ "at": "2026-12-14T19:52:54.330Z",
  "files": [
   {
    "file_name": "app.js",
-   "file_hash": "6b52674cbe251cb37dbc4973b0fd6977b3cea6021a391a9ba7a3e838a024160c",
+   "file_hash": "42f75fd3fe21bf203058558b3591264ce644c58f37b298632ab57f0f06a666ec",
    "download_url": "https://happymale96.github.io/waypoint/app.js"
   },
   {
@@ -19,7 +19,7 @@
   },
   {
    "file_name": "camera.js",
-   "file_hash": "ca51603cec68b208db7134abcd1f61a60a24beef7817057a37ad563f476c7a45",
+   "file_hash": "73c2b36f85a4732033f9fc52691ddfd4c8cc6ad460dfcf6636d80ccba509fac7",
    "download_url": "https://happymale96.github.io/waypoint/camera.js"
   },
   {
@@ -129,7 +129,7 @@
   },
   {
    "file_name": "native.js",
-   "file_hash": "21ffce4a28b89c3e0cf889c2e23b4132bacbc7021639a9bcfec7aad75c57ac74",
+   "file_hash": "9966c0f02a01be4d7852d339c95c133a1672510c0b69d05162e385af3589e115",
    "download_url": "https://happymale96.github.io/waypoint/native.js"
   },
   {
@@ -149,7 +149,7 @@
   },
   {
    "file_name": "proof.js",
-   "file_hash": "a04c8e58e9d620df909bdab1ad6a4441901cfa807c1d60d5f05410786839d113",
+   "file_hash": "4aa424f95bb0188f2955b307d7482a80e4245d6471fd8959949cd241d8e2c63e",
    "download_url": "https://happymale96.github.io/waypoint/proof.js"
   },
   {
@@ -164,7 +164,7 @@
   },
   {
    "file_name": "scan.js",
-   "file_hash": "a1fd35b37553da8885adfa210be153ce50e18e8a3e881a1076aa14a44f8d374f",
+   "file_hash": "6fd17b62ab1c74c70c2c6c9260531e42342fa8b7e3cdfb5043f66aba8e5374cf",
    "download_url": "https://happymale96.github.io/waypoint/scan.js"
   },
   {
@@ -189,7 +189,7 @@
   },
   {
    "file_name": "sw.js",
-   "file_hash": "a86441ab697fd7e3a91e24e4f4ff9a9aab48cd5565d8523cae069090db366ce3",
+   "file_hash": "bc90f21487a44df1eaea4aeae7ac15104fde6fc3cac2deaab4c9e0359a0d55b9",
    "download_url": "https://happymale96.github.io/waypoint/sw.js"
   },
   {

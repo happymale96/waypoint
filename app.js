@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '231a185a'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'b1284b0b'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -83,6 +83,7 @@
     S.fuelSearched = fsl && Array.isArray(fsl.list) ? fsl.list : [];
     try { S.fuelLastSearch = (await WPStore.get('meta', 'fuelLastSearch')) || null; } catch (e) { S.fuelLastSearch = null; }
     try { const st = await WPStore.get('meta', 'scanTimes'); S.scanTimes = st && Array.isArray(st.list) ? st.list : []; } catch (e) { S.scanTimes = []; } // road note 85
+    try { const pt = await WPStore.get('meta', 'proofTimes'); S.proofTimes = pt && Array.isArray(pt.list) ? pt.list : []; } catch (e) { S.proofTimes = []; } // block AG
     (await WPStore.list('places')).forEach((p) => { S.places[p.id] = p; });
     if (!s.seeded && !Object.keys(S.places).length) {
       await savePlace(newPlace({ id: 'home', name: 'Home (Bloomsvale)', address: 'Bloomsvale', lat: 3.0757673, lng: 101.6609445, type: 'home' }));
@@ -3216,9 +3217,24 @@
   // Settings "Send caption with first photo (2 steps)" and 2+ photos (Proof.sendStep): tap 1 shares the first file with the caption
   // (the clipboard copy and its notice on this tap only) and the button reads SEND REST (<n>); tap 2 shares the rest with no text,
   // then SENT ✓ and sentAt. Backing out of either keeps the button on that step (proof.sendStep, stored with the proof).
+  // block AG: elapsed ms (performance.now; never the wall clock) and a send's app-side times onto that proof's newest proofTimes
+  // entry: toShareMs = the tap to the share call, copyMs = the copy into the share cache (native app). Nothing after the share sheet
+  // opens is timed; shared = whether the share went through.
+  const tnowP = () => (window.performance && performance.now ? performance.now() : Date.now());
+  function noteSend(id, step, data, t0, callAt, shared) {
+    try {
+      const ls = Native.lastShare ? Native.lastShare() : null, mine = ls && ls.at >= callAt - 1;
+      const L = Proof.addSend(S.proofTimes || [], id, { step, files: (data.files || []).length, toShareMs: Proof.msOf(callAt - t0),
+        copyMs: mine ? Proof.msOf(ls.copyMs) : null, bytes: mine ? ls.bytes : null, shared: !!shared });
+      if (!L) return;
+      S.proofTimes = L;
+      WPStore.set('meta', 'proofTimes', { list: S.proofTimes }).catch(() => {});
+    } catch (e) { /* never block the send */ }
+  }
   function sendTap(id) {
     const m = PF.meta.get(id);
     if (!m) return;
+    let t0 = tnowP(); // block AG
     if (Proof.extrasDue(m)) { sendExtras(m); return; } // Add photos after the send: only those files go
     const text = Proof.caption(m);
     const cached = PF.files.get(id);
@@ -3234,11 +3250,14 @@
       // before step 1's share when notifications are allowed; still undecided: the app's own line first (OK asks the phone)
       const nf = files.length >= 2 && Notify.isTwoStep(m, two) ? Notify.flow(Notify.state()) : 'none';
       if (nf === 'post') postStep2(m);
-      if (nf === 'line') { askNotify(m, () => share(data, files)); return; }
+      if (nf === 'line') { askNotify(m, () => { t0 = tnowP(); share(data, files); }); return; } // block AG: his OK is not timed
       share(data, files);
     };
     const share = (data, files) => {
+      const callAt = tnowP(); let noted = false; // block AG
+      const note = (ok) => { if (!noted) { noted = true; noteSend(id, step + 1, data, t0, callAt, ok); } };
       navigator.share(data).then(async () => {
+        note(true);
         const nx = Proof.afterShare(files.length, two, step, true);
         const p = (await Proof.getProof(id).catch(() => null)) || m;
         p.sendStep = nx.step; m.sendStep = nx.step;
@@ -3250,7 +3269,7 @@
         if (!nx.sent && PF.sendSheet && PF.sendSheet.id === id) closeSendSheet(); // the step-1 sheet becomes the step-2 one
         if (S.tab === 'route') render();
         if (!nx.sent) step2Check(); // step 1 settled: step 2 of 2 (hidden now: when the page is visible again)
-      }).catch(() => { /* backed out: nothing changes (the same step; an open step-2 sheet stays) */ });
+      }).catch(() => { note(false); /* backed out: nothing changes (the same step; an open step-2 sheet stays) */ });
     };
     if (cached || !(m.photoIds || []).length) { go(cached || []); return; } // inside the tap: share() runs before any await
     proofFiles(m).then(go).catch(() => banner('Could not read the photos on this phone', 'error'));
@@ -3259,10 +3278,14 @@
   // two steps, no notification. Resolved: extraIds cleared and sentAt = now (SENT ✓). Backed out: nothing changes.
   function sendExtras(m) {
     const id = m.id;
+    const t0 = tnowP(); // block AG
     const go = (files) => {
       const data = { files };
       if (!files.length || !navigator.share || !navigator.canShare || !navigator.canShare(data)) { banner('This browser cannot share photos', 'info'); return; }
+      const callAt = tnowP(); let noted = false;
+      const note = (ok) => { if (!noted) { noted = true; noteSend(id, 'extra', data, t0, callAt, ok); } };
       navigator.share(data).then(async () => {
+        note(true);
         const at = new Date().toISOString();
         const p = Proof.extrasSent((await Proof.getProof(id).catch(() => null)) || m, at);
         m.extraIds = []; m.sentAt = at; PF.extra.delete(id);
@@ -3270,7 +3293,7 @@
         quietTaps();
         if (PF.sendSheet && PF.sendSheet.id === id) closeSendSheet();
         if (S.tab === 'route') render();
-      }).catch(() => { /* backed out: nothing changes */ });
+      }).catch(() => { note(false); /* backed out: nothing changes */ });
     };
     const cached = PF.extra.get(id);
     if (cached) { go(cached); return; } // inside the tap: share() runs before any await
@@ -3382,6 +3405,8 @@
       urls.forEach((u) => URL.revokeObjectURL(u)); PF.sheet = null;
     });
     PF.sheet = sh;
+    // block AG (11m): this sheet's waits, kept at Save in meta proofTimes (Export JSON only; nothing on screen)
+    const PT = Proof.newTimes({ id: proof.id, at: new Date().toISOString(), stop: both ? 'both' : coll ? 'collect' : 'deliver', add: adding });
     sh.sheet.id = 'proofSheet'; sh.sheet.classList.add('proof-sheet'); sh.back.classList.add('proof-back'); // full screen: Cancel / Save / No photo close it
     const close = () => sh.close();
     const MAXK = Proof.MAX_PER_KIND;
@@ -3454,13 +3479,20 @@
     // Proof.shrink to 1600 px (the stamp is drawn at Save, because "Received by" is typed last). Save then only waits for what is
     // not ready yet and stamps the small copy. A photo restored from a draft is prepared on demand at Save.
     const prepQ = new Map();
+    const prepDone = new Set(); // block AG: photos whose preparation has finished (the Save wait counts the rest)
     let prepChain = Promise.resolve();
     function prepOf(ph) {
       let p = prepQ.get(ph.id);
       if (!p) {
         const k = Proof.kindOf(ph);
         const run = () => (k === 'do' ? Proof.composeDo(ph.blob) : coll || Proof.partOf(ph) === 'collect' ? Proof.composePlain(ph.blob) : Proof.shrink(ph.blob)); // a Collected item photo: plain, as at a collection
-        p = prepChain.then(run, run);
+        const tq = tnowP();
+        const timed = () => { // block AG: queue wait (behind earlier photos) and the work itself
+          const ts = tnowP();
+          const fin = (ok) => { prepDone.add(ph.id); PT.prep.push({ k, ms: Proof.msOf(tnowP() - ts), waitMs: Proof.msOf(ts - tq), ok }); };
+          return Promise.resolve().then(run).then((b) => { fin(true); return b; }, (e) => { fin(false); throw e; });
+        };
+        p = prepChain.then(timed, timed);
         prepChain = p.catch(() => {});
         prepQ.set(ph.id, p);
       }
@@ -3509,10 +3541,19 @@
         WPStore.set('meta', 'scanTimes', { list: S.scanTimes }).catch(() => {});
       } catch (e) { /* never block the photo */ }
     }
+    // block AG: the sheet's times into meta proofTimes at Save (the last Proof.TIMES_MAX sheets; Export JSON only; never imported)
+    function noteProofTimes(save) {
+      try {
+        PT.save = { ms: Proof.msOf(save.ms), photos: save.photos, notReady: save.notReady, noPhoto: !!save.noPhoto };
+        S.proofTimes = Proof.keepTimes(S.proofTimes || [], JSON.parse(JSON.stringify(PT)), Proof.TIMES_MAX);
+        WPStore.set('meta', 'proofTimes', { list: S.proofTimes }).catch(() => {});
+      } catch (e) { /* never block the proof */ }
+    }
     // a DO shot: the corner screen first (Use = straightened, Keep as shot, Retake = discarded) -> true when a photo was kept
     async function doShot(blob, at, parent, pt) {
       const r = await Scan.cornerScreen(blob, { parent, maxLong: Proof.DO_LONG });
       if (r.timing) noteScanTime(r); // road note 85: how long "Straightening…" took (Export JSON: scanTimes; nothing on screen)
+      if (r.find) PT.corners.push({ ms: Proof.msOf(r.find.ms), waitMs: Proof.msOf(r.find.waitMs), source: r.find.source || null }); // block AG
       if (r.action === 'retake' || !r.blob) return false;
       await addPhoto(r.blob, 'do', at, { srcW: r.srcW, srcH: r.srcH }, true, pt);
       return true;
@@ -3522,7 +3563,8 @@
       if (busy || nOf(k, pt) >= MAXK) return;
       Camera.open(k, {
         label: k === 'do' ? (pt === 'collect' ? collDoLabel : doLabel) : 'Item photo', max: MAXK, count: (kk) => nOf(kk, pt),
-        onShot: async (blob, kk, src) => { const at = Date.now(); if (kk === 'do') await doShot(blob, at, Camera.view(), pt); else await addPhoto(blob, 'item', at, src, true, pt); },
+        onOpened: (ms, info) => { PT.cam.push({ k, ms: Proof.msOf(ms), step: info && info.step != null ? info.step : null }); }, // block AG
+        onShot: async (blob, kk, src) => { const at = Date.now(); if (src && src.shotMs != null) PT.shots.push({ k: kk, ms: Proof.msOf(src.shotMs), from: src.from || null }); if (kk === 'do') await doShot(blob, at, Camera.view(), pt); else await addPhoto(blob, 'item', at, src, true, pt); },
         onFallback: (kk) => pickFile(kk, pt), // inside the tap: the file input opens the phone's camera app
         onGallery: k === 'do' ? () => { galleryPart = pt || 'deliver'; galleryIn.value = ''; galleryIn.click(); } : null, // inside the tap
         onClose: () => { if (PF.sheet === sh) paint(); },
@@ -3582,6 +3624,7 @@
       if (busy || !photos.length) return;
       busy = true; paint();
       status.textContent = 'Stamping photos…';
+      const ts0 = tnowP(), notReady = photos.filter((ph) => !prepDone.has(ph.id)).length; // block AG
       let rec;
       try {
         const stamped = [];
@@ -3602,6 +3645,7 @@
         status.textContent = 'Could not save the proof on this phone - try again';
         return;
       }
+      noteProofTimes({ ms: tnowP() - ts0, photos: photos.length, notReady, noPhoto: false }); // block AG
       close();
       if (stay) sendTap(rec.id); // the share first, while the tap still counts as the user's gesture
       // a first DO / invoice photo: the one Signed DO / Invoice entry (addSignedDo / addInvoice never add a second)
@@ -3617,6 +3661,7 @@
       if (reason == null && !photos.length) return;
       busy = true; paint();
       status.textContent = reason == null ? 'Stamping photos…' : 'Saving…';
+      const ts0 = tnowP(), notReady = photos.filter((ph) => !prepDone.has(ph.id)).length; // block AG
       try {
         proof.receiver = coll ? '' : rcv.value.trim().slice(0, Proof.RECEIVER_MAX);
         proof.doneAt = new Date().toISOString();
@@ -3668,6 +3713,7 @@
         status.textContent = 'Could not save the proof on this phone - try again';
         return;
       }
+      noteProofTimes({ ms: tnowP() - ts0, photos: photos.length, notReady, noPhoto: reason != null }); // block AG
       close();
       if (stay) sendTap(proof.id); // the share first, while the tap still counts as the user's gesture
       // a delivery with at least one DO photo: ONE "Signed DO - <customer>" entry under With you (either button)
@@ -4874,7 +4920,8 @@
       OnBoard.exportLoose(S.loose), // looseItems: the items still with you
       DL.exportPayload(S.days, S.jobs, S.places), // + dayLog (records) and dayHistory (per-day totals); keys never included
       { proofs, fuelLastSearch: S.fuelLastSearch || null, // the last fuel search's stage counts (found, after filter, after merge, shortlisted, timed)
-        scanTimes: S.scanTimes || [] }); // road note 85: the last 50 straightenings (ms per step, GPU or not)
+        scanTimes: S.scanTimes || [], // road note 85: the last 50 straightenings (ms per step, GPU or not)
+        proofTimes: S.proofTimes || [] }); // block AG: the last 30 proof sheets' waits (camera, shutter, corners, preparation, Save, send)
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = 'waypoint-' + new Date().toISOString().slice(0, 10) + '.json';
     if (Native.inShell) { nativeSave(blob, name, true); return; } // the native app: into the phone's Download folder
     const a = h('a', { href: URL.createObjectURL(blob), download: name });

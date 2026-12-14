@@ -820,8 +820,11 @@
       // "Finding the page…" while the model is still loading (cornersFor calls onWait); gone the moment cornersFor returns
       let waitEl = null;
       const onWait = () => { if (waitEl) return; waitEl = el('div', { class: 'scan-wait', id: 'scanWait', role: 'status' }, 'Finding the page…'); (o.parent || root.document.body).append(waitEl); };
-      let det;
-      try { det = await cornersFor(bmp, onWait); } catch (e) { det = { found: false, source: 'inset', corners: insetCorners(bmp.width, bmp.height) }; } finally { if (waitEl) waitEl.remove(); waitEl = null; }
+      let det, waitAt = null;
+      const tnow = () => (root.performance && root.performance.now ? root.performance.now() : Date.now());
+      const tf = tnow();
+      try { det = await cornersFor(bmp, () => { if (waitAt == null) waitAt = tnow(); onWait(); }); } catch (e) { det = { found: false, source: 'inset', corners: insetCorners(bmp.width, bmp.height) }; } finally { if (waitEl) waitEl.remove(); waitEl = null; }
+      const find = { ms: tnow() - tf, waitMs: waitAt == null ? 0 : tnow() - waitAt, source: det.source || null }; // block AG
       let pts = det.corners.map((p) => ({ x: p.x, y: p.y }));
       const img = el('canvas', { class: 'scan-img', id: 'scanImg' });
       const svg = root.document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -850,7 +853,7 @@
         root.removeEventListener('resize', layout);
         screen.remove();
         if (current === api) current = null;
-        resolve({ action, blob: action === 'retake' ? null : out, srcW, srcH, cleaned, timing });
+        resolve({ action, blob: action === 'retake' ? null : out, srcW, srcH, cleaned, timing, find });
       };
       const cleanBox = el('input', { type: 'checkbox', id: 'scanClean', checked: cleanPref() });
       cleanBox.addEventListener('change', () => setCleanPref(cleanBox.checked));

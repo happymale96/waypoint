@@ -27,6 +27,7 @@
   // The app shrinks every photo itself afterwards (DO 2000 px, item 1600 px), so what is kept is unchanged.
   const STILL_DO = Infinity, STILL_ITEM = Infinity; // block V's 3000 / 2000 px caps are gone (item 77)
   const stillMaxFor = (kind) => (kind === 'do' ? STILL_DO : STILL_ITEM);
+  const tnow = () => (root.performance && root.performance.now ? root.performance.now() : Date.now()); // block AG: elapsed ms
   const STILL_MIN = 1600; // a still with a shorter long side loses to a larger video frame
 
   // photoSize(caps, maxLong) -> {imageWidth, imageHeight} for takePhoto(): the largest size getPhotoCapabilities() offers, scaled
@@ -187,6 +188,7 @@
   function open(kind, hooks) {
     if (cur) close();
     const H = hooks || {};
+    const t0 = tnow(); // block AG: from the tap to the live preview (hooks.onOpened, once per view)
     const max = H.max || 6;
     const md = root.navigator && root.navigator.mediaDevices;
     const video = el('video', { class: 'cam-video', id: 'camVideo', autoplay: true, playsinline: true, muted: true });
@@ -243,6 +245,7 @@
           sw.hidden = backDevices(devs).length < 2;
         } catch (e) { sw.hidden = true; }
         paint();
+        if (!st.opened) { st.opened = true; try { if (H.onOpened) H.onOpened(tnow() - t0, { step: st.step }); } catch (e) { /* never block the camera */ } }
       })();
       st.starting = p;
       await p;
@@ -253,11 +256,13 @@
       if (st.busy || !st.track || n() >= max) return;
       st.busy = true; paint();
       let s = null;
+      const ts = tnow();
       try { s = await still(st, video); } catch (e) { s = null; }
+      const shotMs = tnow() - ts; // block AG: how long the still took
       if (!s || st.closed) { st.busy = false; if (!st.closed) paint(); return; }
       st.last = { w: s.w, h: s.h, from: s.from };
       flash.classList.remove('on'); void flash.offsetWidth; flash.classList.add('on');
-      try { if (H.onShot) await H.onShot(s.blob, kind, { srcW: s.w, srcH: s.h }); } catch (e) { /* the sheet shows its own error */ }
+      try { if (H.onShot) await H.onShot(s.blob, kind, { srcW: s.w, srcH: s.h, shotMs, from: s.from }); } catch (e) { /* the sheet shows its own error */ }
       st.busy = false;
       if (!st.closed) paint();
     }

@@ -116,6 +116,9 @@ const fetchOf = (list, seen) => (url, o) => { if (seen) seen.push({ url: String(
     const f1 = new File(['one'], 'IMG_1.jpg', { type: 'image/jpeg' }), f2 = new File(['two!'], 'IMG_1.jpg', { type: 'image/jpeg' }), f3 = new File(['3'], 'DO 3.jpg', { type: 'image/jpeg' });
     const r1 = await w.navigator.share({ files: [f1], text: 'Delivered: Eastern Press, Belt' });
     const s1 = C.calls('Share', 'share')[0].o;
+    const ls1 = N.lastShare(); // block AG: the copy into the share cache is timed (app work only)
+    ok(ls1 && ls1.files === 1 && ls1.bytes === 3 && typeof ls1.copyMs === 'number' && ls1.copyMs >= 0 && typeof ls1.at === 'number', 'block AG: lastShare() = {at, copyMs, files 1, bytes 3}', ls1);
+    ok(NativeLib.create(makeWin(null)).lastShare() === null, 'block AG: in a browser lastShare() is null');
     ok(r1 && r1.activityType === 'com.whatsapp', 'share resolves when a target took it');
     ok(JSON.stringify(s1) === JSON.stringify({ text: 'Delivered: Eastern Press, Belt', files: ['file:///data/user/0/app/cache/share/IMG_1.jpg'] }), 'one photo + caption: the file is written to the cache folder first, then shared with the text', s1);
     ok(C.files['CACHE/share/IMG_1.jpg'] === Buffer.from('one').toString('base64'), 'the bytes written are the file\'s own (base64)');

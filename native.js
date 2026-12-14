@@ -74,7 +74,7 @@
         loc: { state: () => 'prompt', request: () => Promise.resolve('prompt') },
         bg: { on: () => false, setOn() {}, running: () => false, start: no, stop: none },
         reached: { post: no, keep: none },
-        update: { applyPending: no, check: () => Promise.resolve('browser') } };
+        update: { applyPending: no, check: () => Promise.resolve('browser') }, lastShare: () => null };
     }
 
     const P = (name) => cap.Plugins[name];
@@ -138,8 +138,12 @@
     function def(obj, name, value) {
       try { Object.defineProperty(obj, name, { configurable: true, writable: true, value }); } catch (e) { try { obj[name] = value; } catch (e2) { /* ignore */ } }
     }
+    // block AG: the last share's app-side copy into the cache folder ({at, copyMs, files, bytes}; at / copyMs on performance.now)
+    let lastShare = null;
+    const tnow = () => (w.performance && w.performance.now ? w.performance.now() : Date.now());
     async function share(data) {
       const d = data || {}, files = d.files || [], o = {};
+      const t0 = tnow();
       if (d.text) o.text = String(d.text);
       if (d.url) o.url = String(d.url);
       if (files.length) {
@@ -155,6 +159,7 @@
           o.files.push(r.uri);
         }
       }
+      lastShare = { at: t0, copyMs: tnow() - t0, files: files.length, bytes: files.reduce((a, f) => a + ((f && f.size) || 0), 0) };
       return P('Share').share(o);
     }
     const canShare = (d) => !!(d && ((d.files && d.files.length) || d.text || d.url));
@@ -363,7 +368,7 @@
       return refresh().then(() => {}, () => {});
     }
 
-    return { inShell: true, UPDATE_URL, arrivalText, init, ready, refresh, registration, saveFile, flag, setFlag, loc, bg, reached, update };
+    return { inShell: true, UPDATE_URL, arrivalText, init, ready, refresh, registration, saveFile, flag, setFlag, loc, bg, reached, update, lastShare: () => lastShare };
   }
 
   return { create, arrivalText, idOf, stamped };
