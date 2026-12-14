@@ -262,7 +262,7 @@ async function main() {
     check(rowOf('jAut').l2 === 'Grease pump · collect after Camozzi Malaysia', 'line 2 of Autolub: "Grease pump · collect after Camozzi Malaysia"', rowOf('jAut').l2);
     check(rowOf('jKok').l2 === '' && await ev('!document.querySelector(".card.job[data-job=jKok] .job-l2") && !!document.querySelector(".card.job[data-job=jKok] .pill.first-tag")'), 'Kokuyo: no item, no line 2; the FIRST pill', rowOf('jKok'));
     const fuse = await ev('(() => { const c = document.querySelector(".card.job[data-job=jFuse]"); const a = c.querySelector(".job-actions"); return { badge: (a.querySelector(".urgent-badge") || {}).textContent, labels: [...a.children].map((x) => x.getAttribute("aria-label") || x.className) }; })()');
-    check(fuse.badge === '▲URGENT 1▼' && fuse.labels.slice(-2).join() === 'Park job,Delete job', 'Fuse: "▲ URGENT 1 ▼", then park and bin', fuse);
+    check(fuse.badge === '▲1▼' && fuse.labels.slice(-2).join() === 'Park job,Delete job', 'Fuse: "▲ 1 ▼" (block AE), then park and bin', fuse);
     check(await ev('!document.querySelector(".card.job .edit-btn, .card.job .urgent-toggle, .card.job .box")'), 'no pencil, no Urgent button, no boxes');
     const groups = await ev('(() => { const st = WaypointDebug.S.plan.result.plans[0].stops; return [...document.querySelectorAll("#view > .job-group-h")].map((g) => ({ t: g.textContent, p: g.dataset.place, at: st.findIndex((s) => s.placeId.split("#")[0] === g.dataset.place) })); })()');
     check(groups.length === 5 && groups.every((g, k) => g.at >= 0 && (k === 0 || g.at > groups[k - 1].at)), 'the groups follow the Route (first stop at each destination)', groups);

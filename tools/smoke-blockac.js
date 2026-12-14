@@ -261,9 +261,9 @@ async function main() {
       const rows = await ev('[...document.querySelectorAll("#view > .card.job")].map((c) => { const l1 = c.querySelector(".job-l1"), cr = c.getBoundingClientRect(); return { id: c.dataset.job, urgent: c.classList.contains("urgent"), h: Math.round(cr.height), l1: l1.textContent, cut: l1.scrollWidth > l1.clientWidth, w: [l1.scrollWidth, l1.clientWidth], pillsIn: [...c.querySelectorAll(".pill")].every((p) => p.getBoundingClientRect().right <= cr.right - 1 && p.scrollWidth <= p.clientWidth + 0.5) }; })');
       check(rows.length === 11, font + ': eleven rows', rows.map((r) => r.id));
       check(rows.every((r) => r.h >= 48 && r.h <= 56), font + ': every row 48..56 px tall', rows.map((r) => r.id + ':' + r.h));
-      check(rows.filter((r) => !r.urgent).every((r) => !r.cut), font + ': no line 1 is cut on a row without URGENT ("Eastern Press" beside COLLECT in full)', rows.filter((r) => r.cut && !r.urgent));
+      check(rows.every((r) => !r.cut), font + ': no line 1 is cut on any row, urgent rows too (block AE: "Kumpulan Jebco (M)" in full beside the urgent badge; "Eastern Press" beside COLLECT)', rows.filter((r) => r.cut));
       const wOf = (id) => (rows.find((r) => r.id === id) || { w: [0, -1] }).w[1];
-      check(Math.abs(wOf('jPal') - wOf('jFuse')) <= 4 && wOf('jPal') > 60, font + ': the urgent Pallet row\'s line 1 is as wide as the urgent Fuse row\'s, within 4 px ("URGENT 2" vs "URGENT 1" glyphs) (' + wOf('jPal') + ' / ' + wOf('jFuse') + ' px)', rows.filter((r) => r.urgent));
+      check(Math.abs(wOf('jPal') - wOf('jFuse')) <= 4 && wOf('jPal') > 60, font + ': the urgent Pallet row\'s line 1 is as wide as the urgent Fuse row\'s, within 4 px (badge "2" vs "1" glyphs) (' + wOf('jPal') + ' / ' + wOf('jFuse') + ' px)', rows.filter((r) => r.urgent));
       check(rows.every((r) => r.pillsIn), font + ': every pill whole and inside its card', rows.filter((r) => !r.pillsIn));
     }
     await ev('(document.getElementById("__font") || {}).remove && document.getElementById("__font").remove(), true');

@@ -118,7 +118,7 @@ a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 .job-head { display: flex; justify-content: flex-end; margin: -2px 0 8px; }
 .urgent-badge { display: inline-flex; align-items: center; background: var(--urgent-bg); color: #fff; border-radius: 999px; font-weight: 800; font-size: 13px; letter-spacing: .06em; padding: 0 2px; }
 .urgent-badge .urgent-label { padding: 0 6px; white-space: nowrap; }
-.urgent-badge button { width: 36px; min-height: 36px; height: 36px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #fff; font-size: 13px; }
+.urgent-badge button { width: 30px; min-height: 36px; height: 36px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #fff; font-size: 13px; }
 .job-grid { display: flex; align-items: stretch; gap: 6px; }
 .job-grid .box { flex: 1 1 0; min-width: 0; padding: 8px 10px; border-radius: 8px; border-left: 4px solid var(--border); overflow-wrap: anywhere; }
 .job-grid .arrow { flex: 0 0 auto; align-self: center; color: var(--muted); font-weight: 800; }
@@ -180,6 +180,7 @@ a.btn.small { min-height: 40px; padding: 0 10px; font-size: 14px; }
 .fuel-nm { font-weight: 700; }
 .fuel-dt { font-size: 13px; }
 .fuel-map { display: flex; align-items: center; justify-content: center; min-width: 44px; }
+.fuel-sel-addr { margin: 0 0 6px 10px; }
 .stop-more { margin: 2px 0 4px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .stop-more[hidden] { display: none; }
 .stop-more > div + div { margin-top: 2px; }
@@ -401,6 +402,7 @@ button.send-group.lead.sent { background: var(--chip); border-color: var(--borde
 .proof-thumb .proof-del { position: absolute; top: 4px; right: 4px; min-height: 32px; height: 32px; width: 32px; padding: 0; border-radius: 999px; font-size: 18px; line-height: 1; background: rgba(0,0,0,.6); color: #fff; border: 0; }
 .proof-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
 .proof-reasons > .muted { flex-basis: 100%; }
+.proof-reasons[hidden] { display: none; }
 .proof-foot { text-align: center; }
 .sheet.proof-sheet .sticky-actions { margin-top: auto; }
 /* Save & send, still here: three buttons in the sheet's bottom row at 360 px (the labels wrap inside their button) */
@@ -460,6 +462,7 @@ button.wa-big.sum-send { margin-top: 10px; }
 .card.job .job-actions .pill { flex: 0 1 auto; }
 .card.job .job-actions .icon-btn { flex: none; width: 40px; height: 40px; min-height: 40px; }
 .card.job .urgent-badge { flex: none; }
+.urgent-badge .urgent-label.urgent-n { padding: 0 2px; }
 .card.job.confirming .job-confirm { flex: 1 1 auto; justify-content: flex-end; max-width: 100%; gap: 8px; }
 .card.job.confirming .job-confirm .sub { margin-right: auto; }
 .card.job.confirming .job-confirm button.small { min-height: 40px; height: 40px; }

@@ -209,7 +209,7 @@ async function main() {
     const B = { lat: 3.0490, lng: 101.6500 };                   // leg 1, ~110 m south of the road (left)
     const C = { lat: 3.0510, lng: 101.6600 };                   // leg 1, ~110 m north of the road (right)
     const D = { lat: 3.0200, lng: 101.6800 };                   // ~3 km south of leg 1: far off every road
-    const pl = (id, name, p) => ({ id, displayName: { text: name }, formattedAddress: name + ' address', location: { latitude: p.lat, longitude: p.lng } });
+    const pl = (id, name, p) => ({ id, displayName: { text: name }, formattedAddress: name + ', 12, Jalan ' + id + ', Taman Segar, 56100 Kuala Lumpur, Wilayah Persekutuan Kuala Lumpur, Malaysia', location: { latitude: p.lat, longitude: p.lng } });
     const ALL = [pl('cA', 'Caltex Leg Zero Left', A), pl('cB', 'Caltex Leg One Left', B), pl('cC', 'Caltex Leg One Right', C), pl('cD', 'Caltex Far Away', D)];
     const W = { at: Date.UTC(2026, 11, 11, 1, 0, 0), gps: O, places: ALL, roads: [
       { a: O, b: S1, pts: R0 }, { a: O2, b: S1, pts: [O2].concat(R0.slice(1)) }, { a: S1, b: S2, pts: R1 }, { a: S2, b: H, pts: R2 },
@@ -254,6 +254,9 @@ async function main() {
     check(r1.map((r) => r.name).join() === 'Caltex Leg Zero Left,Caltex Leg One Left,Caltex Leg One Right,Caltex Far Away', 'order: leg 0 left, leg 1 left, then the right-side and the far one by minutes', r1.map((r) => r.name));
     check(/^\+\d+ min · 1\.[0-9] km ahead$/.test(r1[0].dt), 'leg 0 row reads "+N min · X km ahead" (about 1.2 km)', r1[0].dt);
     check(/^\+\d+ min · after Tung Lim$/.test(r1[1].dt), 'leg 1 row reads "+N min · after Tung Lim" (the stop before it, short name)', r1[1].dt);
+    const addrAt = () => ev('(() => { const a = document.querySelectorAll("#fuelAddr"); const prev = a[0] && a[0].previousElementSibling; return { n: a.length, t: a[0] ? a[0].textContent : "", afterSel: !!(prev && prev.classList.contains("fuel-row") && prev.classList.contains("sel")) }; })()');
+    const a1 = await addrAt();
+    check(a1.n === 1 && a1.afterSel && a1.t === 'Jalan cA, Taman Segar, 56100 Kuala Lumpur', 'block AE: the picked row has its address right under it, cleaned ("Jalan cA, Taman Segar, 56100 Kuala Lumpur")', a1);
     check(/^\+\d+ min · after Tung Lim$/.test(r1[2].dt), 'the right-side leg 1 row also reads "after Tung Lim"', r1[2].dt);
     check(r1[0].sel && r1.filter((r) => r.sel).length === 1, 'the first on-side row is picked already, and only it', r1.map((r) => r.sel));
     check(r1[0].href === 'https://www.google.com/maps/dir/?api=1&destination=' + ll(S1).replace(',', '%2C') + '&waypoints=' + ll(A).replace(',', '%2C') + '&travelmode=driving' ||
@@ -289,10 +292,15 @@ async function main() {
     await openFuel();
     await click('.fuel-row[data-k="1"] .fuel-pick');
     check((await rows())[1].sel && (await text('#fuelName')) === 'Caltex Leg One Left', 'row 2 picked (Caltex Leg One Left)');
+    const a3 = await addrAt();
+    check(a3.n === 1 && a3.afterSel && a3.t === 'Jalan cB, Taman Segar, 56100 Kuala Lumpur', 'block AE: the address moves with the pick (under row 2)', a3);
     await click('#fuelAdd');
     await waitFor('!document.querySelector(".backdrop")', 'the sheet to close');
     const stops3 = await ev('WaypointDebug.S.plan.result.plans[0].stops.map((s) => s.fuel ? "FUEL" : s.placeId).join()');
     check(stops3 === 'pS1,FUEL,pS2', 'the fuel stop goes after Tung Lim (on leg 1)', stops3);
+    await waitFor('document.querySelector(".card.stop.fuel .fuel-addr")', 'the fuel card address');
+    const fa3 = await ev('document.querySelector(".card.stop.fuel .fuel-addr").textContent');
+    check(fa3 === 'Jalan cB, Taman Segar, 56100 Kuala Lumpur', 'block AE: the Route fuel card shows the same cleaned address', fa3);
     const rec3 = (await searches()).slice(-1)[0];
     check(rec3 && rec3.outcome === 'added' && rec3.addedRank === 2, 'record: added, rank 2', rec3 && { o: rec3.outcome, r: rec3.addedRank });
 

@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'c0144440'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'fe40fb7e'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -964,7 +964,7 @@
     // tapping the badge clears urgent; the arrows (stopPropagation) change the rank instead
     const badge = j.urgent ? h('div', { class: 'urgent-badge', onclick: () => setUrgent(j, false) },
       parked ? null : h('button', { 'aria-label': 'Raise urgent rank', onclick: (e) => { e.stopPropagation(); moveUrgent(j, -1); } }, '▲'),
-      h('button', { class: 'urgent-label', 'aria-label': 'Urgent ' + (idx >= 0 ? idx + 1 : '') + ', tap to clear', title: 'Tap to clear urgent' }, 'URGENT ' + (idx >= 0 ? idx + 1 : '–')),
+      h('button', { class: 'urgent-label' + (parked ? '' : ' urgent-n'), 'aria-label': 'Urgent ' + (idx >= 0 ? idx + 1 : '') + ', tap to clear', title: 'Tap to clear urgent' }, (parked ? 'URGENT ' : '') + (idx >= 0 ? idx + 1 : '–')),
       parked ? null : h('button', { 'aria-label': 'Lower urgent rank', onclick: (e) => { e.stopPropagation(); moveUrgent(j, 1); } }, '▼')) : null;
     const skippedToday = !parked && (!j.status || j.status === 'pending') && jobStopsToday(j).skipped.length > 0; // running day only
     const row = h('div', { class: 'card job' + (parked ? ' parked' : '') + (j.urgent ? ' urgent' : ''), 'data-job': j.id });
@@ -4431,11 +4431,13 @@
               h('span', Object.assign({ class: 'fuel-dt muted' }, on ? { id: 'fuelDetour' } : {}), detailOf(c))),
             h('a', { class: 'btn small fuel-map', href: gmapsUrl(null, c.b, [c.station]), target: '_blank', rel: 'noopener', 'aria-label': 'Open in Google Maps' }, '\u{1F5FA}\uFE0E'));
         };
-        const list = (title, rows, id) => (rows.length ? [h('div', { class: 'fuel-h', id }, title + ' (' + rows.length + ')'), ...rows.map(row)] : []);
+        // road note 82: the picked station's address, shortened, sits right under its row
+        const addrOf = (c) => Fuel.cleanAddress(c.station.address, c.station.name, brand);
+        const rowsOf = (c) => { const r = row(c), ad = c === sel ? addrOf(c) : ''; return ad ? [r, h('div', { class: 'muted fuel-small fuel-sel-addr', id: 'fuelAddr' }, ad)] : [r]; };
+        const list = (title, rows, id) => (rows.length ? [h('div', { class: 'fuel-h', id }, title + ' (' + rows.length + ')'), ...rows.flatMap(rowsOf)] : []);
         sh.body.replaceChildren(...[
           ...list('On your side', grp.on, 'fuelOnSide'),
           ...list('Other stations', grp.other, 'fuelOther'),
-          sel.station.address ? h('div', { class: 'muted fuel-small', id: 'fuelAddr' }, sel.station.address) : null,
           h('div', { class: 'muted fuel-small', id: 'fuelSearched' }, 'Searched ' + searched + ' points · ' + S.fuelStations.length + ' stations remembered' + (reuse ? ' (recent search reused)' : '')),
           rememberedOnly ? h('div', { class: 'muted fuel-small', id: 'fuelNote' }, (failNote ? failNote + ' - ' : '') + 'Using remembered stations only') : null,
           limited && !reuse ? h('div', { class: 'muted fuel-small', id: 'fuelLimited' }, 'Search limited today (Places daily guard) - result may not be the best') : null,
@@ -4489,9 +4491,10 @@
     btns.push(h('button', { class: 'small', onclick: () => skipStop(stop, i) }, 'SKIP'));
     btns.push(h('button', { class: 'small danger', 'aria-label': 'Remove fuel stop', onclick: () => removeFuel() }, 'REMOVE'));
     const rin = reachedInline(stop, i); // shares the card's address line (no extra row)
+    const addr = Fuel.cleanAddress(place.address, place.name, fuelBrand()); // road note 82
     return h('div', { class: 'card stop fuel' + (rin ? ' reached' : '') },
       h('div', { class: 'stop-head' }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'nm' }, dName(place.name)), h('span', { class: 'pill fuel' }, 'FUEL'), h('span', { class: 'times' }, fmt(stop.arriveAt) + estMark(curEst.stops.has(stop.placeId)))),
-      place.address || rin ? h('div', { class: 'muted fuel-addr' }, place.address || '', place.address && rin ? ' · ' : '', rin) : null,
+      addr || rin ? h('div', { class: 'muted fuel-addr' }, addr || '', addr && rin ? ' · ' : '', rin) : null,
       h('div', { class: 'stop-btns' }, btns));
   }
 

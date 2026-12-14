@@ -496,8 +496,25 @@
     return { results, errors };
   }
 
+  // Road note 82: a station's Google address, shortened for one line. Drops the trailing "Malaysia", the state when a
+  // "NNNNN City" part names the city, and leading parts that are the station's name, hold the brand or are a bare number.
+  // Never returns empty when the address had a part: the last part stays.
+  const STATE_RE = /^(wilayah persekutuan( kuala lumpur| putrajaya| labuan)?|federal territory of (kuala lumpur|putrajaya|labuan)|kuala lumpur|putrajaya|labuan|selangor|selangor darul ehsan|johor|johor darul ta'zim|kedah|kelantan|melaka|malacca|negeri sembilan|pahang|perak|perlis|pulau pinang|penang|sabah|sarawak|terengganu)$/i;
+  function cleanAddress(addr, name, brand) {
+    let parts = String(addr || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (parts.length > 1 && /^malaysia$/i.test(parts[parts.length - 1])) parts.pop();
+    const pc = parts.findIndex((x) => /^\d{5}\s+\S/.test(x));
+    if (pc >= 0) parts = parts.slice(0, pc + 1).concat(parts.slice(pc + 1).filter((x) => !STATE_RE.test(x)));
+    const nm = String(name || '').trim().toLowerCase(), br = String(brand || '').trim().toLowerCase();
+    while (parts.length > 1) {
+      const x = parts[0], lx = x.toLowerCase();
+      if (/^\d+[a-z]?$/i.test(x) || lx === nm || (br && lx.includes(br))) parts.shift(); else break;
+    }
+    return parts.join(', ');
+  }
+
   return {
-    DAILY_GUARD, REUSE_MS, FUEL_ID,
+    DAILY_GUARD, REUSE_MS, FUEL_ID, cleanAddress,
     ON_SIDE_KM, ON_SIDE_MIN, sideOf, onSide, groupRows, sideRankKey, SEARCHED_KM, SEARCHED_DAYS, unsearched, addSearched,
     pointSegKm, offRoadKm, alongPoints, thinShape, roadStore, offKmOf, estAddedOff, MAX_FUEL_ROWS, FUEL_EXTRA_REQUESTS,
     haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText, estAddedMin, rankByAdded,
