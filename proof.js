@@ -399,8 +399,50 @@
     });
     return logoP;
   }
-  function toBlob(canvas, q) {
-    return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))), 'image/jpeg', q));
+  // block AI (road notes 85 + 94): canvas.toBlob encodes in the page's idle time, and on the phone, on a still screen
+  // ("Straightening…", "Stamping photos…"), that wait was 4-17 s (15 Dec export). jpegNow encodes at once: toDataURL is synchronous,
+  // so it cannot wait for anything. toBlob(canvas, q, k, now): now -> jpegNow straight away (he is waiting on it); otherwise (a
+  // background preparation) canvas.toBlob gets ENC_WAIT ms, then jpegNow takes over and the late answer is dropped. Every encode is
+  // noted {k, how, ms}: how 'sync' (jpegNow at once), 'idle' (canvas.toBlob answered), 'late' (jpegNow after ENC_WAIT); takeEncodes()
+  // hands the notes over and empties the list (proofTimes.enc in Export JSON; nothing on screen).
+  const ENC_WAIT = 400, ENC_MAX = 80;
+  let encLog = [];
+  const encNow = () => (root.performance && root.performance.now ? root.performance.now() : Date.now());
+  function jpegNow(canvas, q) {
+    const url = String(canvas.toDataURL('image/jpeg', q));
+    const at = url.indexOf(',');
+    if (at < 0 || url.slice(0, at) !== 'data:image/jpeg;base64') throw new Error('JPEG encode failed');
+    const bin = atob(url.slice(at + 1));
+    if (!bin.length) throw new Error('JPEG encode failed');
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([u8], { type: 'image/jpeg' });
+  }
+  function noteEnc(k, how, t0) {
+    encLog.push({ k: k || null, how, ms: Math.max(0, Math.round(encNow() - t0)) });
+    if (encLog.length > ENC_MAX) encLog = encLog.slice(-ENC_MAX);
+  }
+  function takeEncodes() { const L = encLog; encLog = []; return L; }
+  function toBlob(canvas, q, k, now) {
+    const t0 = encNow();
+    const idle = () => new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))), 'image/jpeg', q));
+    if (now) {
+      let b = null;
+      try { b = jpegNow(canvas, q); } catch (e) { b = null; }
+      if (b) { noteEnc(k, 'sync', t0); return Promise.resolve(b); }
+      return idle().then((x) => { noteEnc(k, 'idle', t0); return x; });
+    }
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        let b = null;
+        try { b = jpegNow(canvas, q); } catch (e) { b = null; } // cannot encode here: the idle encode still answers
+        if (b && !done) { done = true; noteEnc(k, 'late', t0); resolve(b); }
+      }, ENC_WAIT);
+      idle().then((x) => { if (done) return; done = true; clearTimeout(timer); noteEnc(k, 'idle', t0); resolve(x); },
+        (e) => { if (done) return; done = true; clearTimeout(timer); reject(e); });
+    });
   }
   async function bitmapOf(input) {
     if (input && typeof input.width === 'number' && typeof input.close === 'function') return input; // an ImageBitmap already
@@ -440,8 +482,8 @@
       y += lh;
     });
     if (bmp.close && bmp !== input) bmp.close();
-    let blob = await toBlob(c, Q1);
-    if (blob.size > MAX_BYTES) blob = await toBlob(c, Q2);
+    let blob = await toBlob(c, Q1, 'stamp', !!o.now); // block AI: opts.now (Save): encoded at once
+    if (blob.size > MAX_BYTES) blob = await toBlob(c, Q2, 'stamp', !!o.now);
     return blob;
   }
   // composePlain(rawBitmapOrBlob) -> JPEG Blob of an item photo at a collection: NO band, logo or text; EXIF orientation honoured,
@@ -454,8 +496,8 @@
     c.width = W; c.height = H;
     c.getContext('2d').drawImage(bmp, 0, 0, W, H);
     if (bmp.close && bmp !== input) bmp.close();
-    let blob = await toBlob(c, Q1);
-    if (blob.size > MAX_BYTES) blob = await toBlob(c, Q2);
+    let blob = await toBlob(c, Q1, 'plain');
+    if (blob.size > MAX_BYTES) blob = await toBlob(c, Q2, 'plain');
     return blob;
   }
   // shrink(rawBitmapOrBlob, longSide) -> JPEG Blob: EXIF orientation honoured, long side at most longSide (1600 default), quality
@@ -471,7 +513,7 @@
     c.width = W; c.height = H;
     c.getContext('2d').drawImage(bmp, 0, 0, W, H);
     if (bmp.close && bmp !== input) bmp.close();
-    return toBlob(c, PREP_Q);
+    return toBlob(c, PREP_Q, 'shrink');
   }
   // composeDo(rawBitmapOrBlob) -> JPEG Blob of a DO photo: no band, no logo, no text; EXIF orientation honoured, long side at most
   // 2000 px, quality 0.85, 0.75 when over 600 KB.
@@ -484,8 +526,8 @@
     c.width = W; c.height = H;
     c.getContext('2d').drawImage(bmp, 0, 0, W, H);
     if (bmp.close && bmp !== input) bmp.close();
-    let blob = await toBlob(c, DO_Q1);
-    if (blob.size > DO_MAX_BYTES) blob = await toBlob(c, DO_Q2);
+    let blob = await toBlob(c, DO_Q1, 'do');
+    if (blob.size > DO_MAX_BYTES) blob = await toBlob(c, DO_Q2, 'do');
     return blob;
   }
 
@@ -518,6 +560,6 @@
     REASONS, MAX_PHOTOS, MAX_PER_KIND: MAX_PHOTOS, RECEIVER_MAX, KEEP_DAYS, GPS_MAX_AGE_MS, DO_LONG,
     isProofStop, isCollectionStop, proofKindOf, proofPickups, isCollection, combinedPickups, isCombined, partOf, countParts, step2Title, collectSummaryOf, proofDeliveries, caption, stampLines, expired, fileName, galleryName, slug, kindOf, byCapture, shareList, shareFiles, sendStep, afterShare, sendLabel, restDue, extrasDue, addPhotos, extrasSent, sendStateOf, step2Auto, voided, countKinds, csvCell, summaryOf, klDay, klDate,
     open, putProof, getProof, listProofs, putPhoto, getPhoto, photosOf, deletePhoto, deleteProof, voidAndPurge, saveStamped, usage, runRetention, persistOnce, persisted,
-    compose, composeDo, composePlain, shrink, loadLogo,
+    compose, composeDo, composePlain, shrink, loadLogo, jpegNow, takeEncodes, ENC_WAIT, _toBlob: toBlob,
   };
 });

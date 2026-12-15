@@ -582,6 +582,18 @@
   function toBlob(canvas, q) {
     return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))), 'image/jpeg', q));
   }
+  // block AI (road note 85): the JPEG at once. canvas.toBlob encodes in the page's idle time; on the phone that wait was 4-13 s of
+  // "Straightening…" (15 Dec export). toDataURL is synchronous, so it cannot wait.
+  function jpegNow(canvas, q) {
+    const url = String(canvas.toDataURL('image/jpeg', q));
+    const at = url.indexOf(',');
+    if (at < 0 || url.slice(0, at) !== 'data:image/jpeg;base64') throw new Error('JPEG encode failed');
+    const bin = atob(url.slice(at + 1));
+    if (!bin.length) throw new Error('JPEG encode failed');
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([u8], { type: 'image/jpeg' });
+  }
   // warpPlan(corners, size, span, imgW, imgH) -> how straighten samples the still (pure; item 71): the crop box (x0, y0, sw, sh: the
   // corners' bounding box + 2 px, inside the image), the size it is drawn at (cw, ch: shrunk so the page spans at most PRE_X times the
   // output's long side, never enlarged), the scale per axis (kx, ky) and ss (the warp's samples per axis: the page's span in the drawn
@@ -664,7 +676,7 @@
   // still cropped to the corners' bounding box, pre-shrunk by the browser (drawImage, high quality) so the page spans at most twice
   // the output (item 71: a 4000 px still into a 2000 px page no longer warps 9 samples per pixel); opts.clean: enhancePage on the result.
   // Road note 85: the warp runs on the graphics chip (glWarp) and falls back to warp() here when it cannot; opts.timing (an object)
-  // is filled with {gpu, outW, outH, crop, warp, clean, jpeg, total} in ms.
+  // is filled with {gpu, outW, outH, crop, warp, clean, jpeg, total} in ms and, from block AI, enc: 'sync' (jpegNow) or 'idle' (toBlob).
   async function straighten(bmp, corners, maxLong, opts) {
     const now = () => (root.performance && root.performance.now ? root.performance.now() : Date.now());
     const t0 = now(); let t = t0;
@@ -692,7 +704,9 @@
     const img = dg.createImageData(size.w, size.h);
     if (px) img.data.set(px);
     dg.putImageData(img, 0, 0);
-    const blob = await toBlob(dc, 0.92);
+    let blob = null; // block AI: encoded at once; canvas.toBlob only when that cannot be done here
+    try { blob = jpegNow(dc, 0.92); tm.enc = 'sync'; } catch (e) { blob = null; }
+    if (!blob) { blob = await toBlob(dc, 0.92); tm.enc = 'idle'; }
     lap('jpeg');
     tm.outW = size.w; tm.outH = size.h; tm.total = Math.round(now() - t0);
     return blob;
@@ -933,6 +947,6 @@
   const closeCornerScreen = () => { if (current) current.close(); };
   const cornerScreenOpen = () => !!current;
 
-  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, expandQuad, pickCorners, orderCorners, homography, apply, outputSize, warpPlan, PRE_X, SS_MAX, warp, glWarp, _setGl: (on) => { GL.off = !on; }, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf,
+  return { DETECT_LONG, MAX_LONG, CLEAN_KEY, toGray, detectPage, fitCorners, fitLine, refineQuad, expandQuad, pickCorners, orderCorners, homography, apply, outputSize, warpPlan, PRE_X, SS_MAX, warp, glWarp, _setGl: (on) => { GL.off = !on; }, enhancePage, insetCorners, isConvexQuad, cornerScreen, closeCornerScreen, cornerScreenOpen, straighten, sizeOf, jpegNow,
     mlCorners, mlLoad, mlState, mlCached, mlPrefetch, ML_FILES, _setMl: setMl, _setMlLoad: setMlLoad, _cornersFor: cornersFor };
 });

@@ -1,10 +1,10 @@
 {
- "version": "8f6dce09",
- "at": "2026-12-15T05:26:29.857Z",
+ "version": "d505eed8",
+ "at": "2026-12-15T10:20:51.431Z",
  "files": [
   {
    "file_name": "app.js",
-   "file_hash": "774a81a14a9adf0b3836b3356311d9a043c0e8d6cc86844b2e419711bd8dc527",
+   "file_hash": "2a4fdfbdb03b2e393b41e5e19aaca8def1494af64bad06a477c9adf0dfb65f22",
    "download_url": "https://happymale96.github.io/waypoint/app.js"
   },
   {
@@ -149,7 +149,7 @@
   },
   {
    "file_name": "proof.js",
-   "file_hash": "4aa424f95bb0188f2955b307d7482a80e4245d6471fd8959949cd241d8e2c63e",
+   "file_hash": "8a88f1783ca38d56d536bfa676407de0548b98c470cf7b39427ab71c6667c84d",
    "download_url": "https://happymale96.github.io/waypoint/proof.js"
   },
   {
@@ -164,7 +164,7 @@
   },
   {
    "file_name": "scan.js",
-   "file_hash": "6fd17b62ab1c74c70c2c6c9260531e42342fa8b7e3cdfb5043f66aba8e5374cf",
+   "file_hash": "95dbd23076e382e6c856477bc70bd2c62b2e320a1244a77d9a29e899a3c947b9",
    "download_url": "https://happymale96.github.io/waypoint/scan.js"
   },
   {
@@ -189,7 +189,7 @@
   },
   {
    "file_name": "sw.js",
-   "file_hash": "b581f3c1aade323b9c1e86fc095f9769e952b4e5bd959886cb81b803cd2701fb",
+   "file_hash": "75de9756b1b2691244cd23f2045313ec36b37ce71d7e0c4db8dae476ea9caf4e",
    "download_url": "https://happymale96.github.io/waypoint/sw.js"
   },
   {

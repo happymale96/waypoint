@@ -157,6 +157,7 @@ function serve() {
     srv.listen(0, '127.0.0.1', () => resolve(srv));
   });
 }
+const CDP_WAIT = 90000;
 function cdp(wsUrl) {
   const ws = new WebSocket(wsUrl);
   let id = 0; const pending = new Map(); const logs = [];
@@ -167,7 +168,13 @@ function cdp(wsUrl) {
     else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') logs.push('console.error ' + msg.params.args.map((a) => a.value || a.description).join(' '));
   };
   const opened = new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('websocket error')); });
-  const send = (method, params) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params: params || {} })); });
+  // block AI: a DevTools call that never answers (the hang after test 60, block T) fails after CDP_WAIT instead of hanging the run
+  const send = (method, params) => new Promise((res, rej) => {
+    const i = ++id;
+    const timer = setTimeout(() => { if (pending.delete(i)) rej(new Error('DevTools call got no answer in ' + (CDP_WAIT / 1000) + ' s: ' + method)); }, CDP_WAIT);
+    pending.set(i, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } });
+    ws.send(JSON.stringify({ id: i, method, params: params || {} }));
+  });
   return { opened, send, close: () => ws.close(), logs };
 }
 

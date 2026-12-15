@@ -316,6 +316,7 @@ async function rest({ ev, waitFor, click, offsite }) {
   const list = JSON.parse(st) || [];
   const e = list[0] || {};
   check(list.length === 1 && e.gpu === true && e.cleaned === true && e.srcW === 3060 && e.srcH === 4080 && e.outW === 1500 && e.outH === 2000 && typeof e.ms.total === 'number', 'one scanTimes entry: gpu, cleaned, 3060 x 4080 -> 1500 x 2000, ms per step', list);
+  check(e.enc === 'sync', 'block AI: the page JPEG was encoded at once (scanTimes enc sync)', e.enc);
   await ev('(() => { const s = document.getElementById("proofSheet"); const b = [...s.querySelectorAll("button")].find((x) => /^Cancel$|^Close$/.test(x.textContent.trim())); if (b) b.click(); return true; })()');
   await sleep(300);
   await ev('(() => { document.querySelectorAll(".backdrop").forEach((b) => b.remove()); return true; })()');

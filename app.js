@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '8f6dce09'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'd505eed8'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -3482,6 +3482,7 @@
     PF.sheet = sh;
     // block AG (11m): this sheet's waits, kept at Save in meta proofTimes (Export JSON only; nothing on screen)
     const PT = Proof.newTimes({ id: proof.id, at: new Date().toISOString(), stop: both ? 'both' : coll ? 'collect' : 'deliver', add: adding });
+    Proof.takeEncodes(); // block AI: this sheet's encode notes start empty
     sh.sheet.id = 'proofSheet'; sh.sheet.classList.add('proof-sheet'); sh.back.classList.add('proof-back'); // full screen: Cancel / Save / No photo close it
     const close = () => sh.close();
     const MAXK = Proof.MAX_PER_KIND;
@@ -3577,7 +3578,7 @@
     async function finalOf(ph) {
       try {
         const src = await prepOf(ph);
-        return Proof.kindOf(ph) === 'do' || coll || Proof.partOf(ph) === 'collect' ? src : await Proof.compose(src, proof, { takenAt: ph.takenAt, gps: ph.gps || null });
+        return Proof.kindOf(ph) === 'do' || coll || Proof.partOf(ph) === 'collect' ? src : await Proof.compose(src, proof, { takenAt: ph.takenAt, gps: ph.gps || null }, { now: true }); // block AI: the stamp at Save is encoded at once
       } catch (e) { return ph.blob; }
     }
     // a photo of kind k into the draft (IndexedDB) the moment it is taken; at = the capture time; src = {srcW, srcH}: the pixel
@@ -3612,7 +3613,7 @@
       try {
         const t = r.timing;
         S.scanTimes = (S.scanTimes || []).concat([{ at: new Date().toISOString(), srcW: r.srcW || null, srcH: r.srcH || null, outW: t.outW, outH: t.outH, cleaned: !!r.cleaned,
-          gpu: !!t.gpu, ms: { crop: t.crop, warp: t.warp, clean: t.clean, jpeg: t.jpeg, total: t.total } }]).slice(-50);
+          gpu: !!t.gpu, enc: t.enc || null, ms: { crop: t.crop, warp: t.warp, clean: t.clean, jpeg: t.jpeg, total: t.total } }]).slice(-50);
         WPStore.set('meta', 'scanTimes', { list: S.scanTimes }).catch(() => {});
       } catch (e) { /* never block the photo */ }
     }
@@ -3620,6 +3621,7 @@
     function noteProofTimes(save) {
       try {
         PT.save = { ms: Proof.msOf(save.ms), photos: save.photos, notReady: save.notReady, noPhoto: !!save.noPhoto };
+        PT.enc = Proof.takeEncodes(); // block AI: every JPEG encode of this sheet {k, how, ms}
         S.proofTimes = Proof.keepTimes(S.proofTimes || [], JSON.parse(JSON.stringify(PT)), Proof.TIMES_MAX);
         WPStore.set('meta', 'proofTimes', { list: S.proofTimes }).catch(() => {});
       } catch (e) { /* never block the proof */ }

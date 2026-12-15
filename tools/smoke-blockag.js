@@ -217,6 +217,8 @@ async function rest({ ev, waitFor, click, offsite }) {
   check(e.corners.length === 1 && e.corners[0].source === 'ml' && whole(e.corners[0].ms) && whole(e.corners[0].waitMs), 'one corner find: from the page finder, find and wait in whole ms', e.corners);
   check(e.prep.length === 2 && e.prep.every((p) => p.ok === true && whole(p.ms) && whole(p.waitMs)) && e.prep.map((p) => p.k).sort().join() === 'do,item', 'two preparations (item, do): work and queue wait', e.prep);
   check(e.save && whole(e.save.ms) && e.save.photos === 2 && whole(e.save.notReady) && e.save.noPhoto === false, 'the Save wait: ms, 2 photos, how many were not ready', e.save);
+  // block AI: every JPEG encode of the sheet {k, how, ms}; the stamp at Save is encoded at once
+  check(Array.isArray(e.enc) && e.enc.length >= 3 && e.enc.every((x) => ['stamp', 'shrink', 'do', 'plain'].indexOf(x.k) >= 0 && ['sync', 'idle', 'late'].indexOf(x.how) >= 0 && whole(x.ms)) && e.enc.some((x) => x.k === 'stamp' && x.how === 'sync') && e.enc.filter((x) => x.k !== 'stamp').every((x) => x.how !== 'sync'), 'block AI: the encodes are noted; the stamp at Save sync, the preparations idle or late', e.enc);
   const sd = e.send[0] || {};
   check(e.send.length === 1 && sd.step === 1 && sd.files === 2 && whole(sd.toShareMs) && sd.copyMs === null && sd.bytes === null && sd.shared === true, 'one send: step 1, 2 files, tap -> share call in whole ms, no cache copy in a browser, shared', sd);
   check(Object.keys(sd).sort().join() === 'bytes,copyMs,files,shared,step,toShareMs', 'nothing after the share call is timed: the send holds only these keys', Object.keys(sd));
