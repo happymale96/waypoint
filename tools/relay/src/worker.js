@@ -1,0 +1,432 @@
+// Waypoint relay, slice 1 (Notion -> phone). Standard web code; the Cloudflare-only
+// parts are the Durable Object class, its alarm and the scheduled handler.
+// No secret, place name or Notion text lives in this file.
+import { DurableObject } from 'cloudflare:workers';
+
+const BUILD = '1a-3';
+const NOTION = 'https://api.notion.com/v1';
+const NOTION_VERSION = '2025-09-03';
+const LOG_MAX = 200;
+const LOG_DAYS = 30;
+const DUE_PER_ALARM = 15;
+const GONE_PER_SWEEP = 10;
+const MAX_TRIES = 5;
+const DS_TTL = 24 * 3600e3;
+
+const enc = new TextEncoder();
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+const text = (s, status = 200) => new Response(s, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const norm = (s) => String(s == null ? '' : s).trim().toLowerCase();
+const clip = (s, n = 200) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const plain = (rt) => (Array.isArray(rt) ? rt.map((t) => (t && t.plain_text) || '').join('') : '');
+const dashless = (id) => String(id || '').replace(/-/g, '').toLowerCase();
+
+async function sameText(a, b) {
+  const [x, y] = await Promise.all([crypto.subtle.digest('SHA-256', enc.encode(String(a))), crypto.subtle.digest('SHA-256', enc.encode(String(b)))]);
+  return crypto.subtle.timingSafeEqual(x, y);
+}
+async function hmacHex(key, body) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', k, enc.encode(body)));
+}
+// 12-hour clock, Malaysia time (UTC+8, no daylight saving): "15 Dec 9:12 pm".
+function when(ms) {
+  if (!ms) return '';
+  const d = new Date(ms + 8 * 3600e3);
+  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()];
+  const h = d.getUTCHours(), m = String(d.getUTCMinutes()).padStart(2, '0');
+  return d.getUTCDate() + ' ' + mon + ' ' + (h % 12 || 12) + ':' + m + ' ' + (h < 12 ? 'am' : 'pm');
+}
+const dayOf = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
+
+function configOf(env) {
+  try {
+    const c = JSON.parse(env.CONFIG || '');
+    const statuses = (c.statuses || []).map(norm).filter(Boolean);
+    if (!statuses.length) return null;
+    return { statuses, supplier: c.supplier || 'Supplier' };
+  } catch (e) { return null; }
+}
+const lineOf = (c) => ({ new: 'New', changed: 'Changed', removed: 'Removed' })[c.kind] + ': ' + (c.supplier || '(no supplier text)') + ' → ' + (c.customer || '(no customer)') + (c.statusOnly ? ' · now: ' + c.status : '');
+function pushText(lines) {
+  const n = lines.length;
+  const body = lines.slice(0, 5);
+  if (n > 5) body.push('+' + (n - 5) + ' more');
+  return { title: 'Notion: ' + n + ' change' + (n === 1 ? '' : 's'), body: body.join('\n') };
+}
+
+export class Relay extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); this.s = ctx.storage; }
+  get holdMs() { const n = Number(this.env.HOLD_MS); return n > 0 ? n : 120000; }
+
+  async stat(patch) {
+    const st = (await this.s.get('stat')) || {};
+    if (patch) { Object.assign(st, patch); await this.s.put('stat', st); }
+    return st;
+  }
+  async fail(where, e) { await this.stat({ lastError: clip(where + ': ' + ((e && e.message) || e), 160), lastErrorAt: Date.now() }); }
+  async hookId() {
+    let h = await this.s.get('hook');
+    if (!h) { h = hex(crypto.getRandomValues(new Uint8Array(20))); await this.s.put('hook', h); }
+    return h;
+  }
+
+  // ---------- Notion webhook ----------
+  async notion(hook, raw, sig) {
+    if (!(await sameText(hook, await this.hookId()))) return { status: 404, body: 'not found' };
+    let body;
+    try { body = JSON.parse(raw); } catch (e) { return { status: 400, body: 'bad json' }; }
+    let tokens = (await this.s.get('vt')) || [];
+    if (body && typeof body.verification_token === 'string' && !body.type) {
+      tokens = tokens.filter((t) => t.verified).concat([{ t: body.verification_token, at: Date.now(), verified: 0 }]).slice(-2);
+      await this.s.put('vt', tokens);
+      return { status: 200, body: 'ok' };
+    }
+    let good = null;
+    for (const t of tokens) if (await sameText(sig, 'sha256=' + (await hmacHex(t.t, raw)))) good = t;
+    if (!good) return { status: 401, body: 'bad signature' };
+    if (!good.verified) { good.verified = Date.now(); await this.s.put('vt', [good]); }
+    await this.stat({ lastEvent: Date.now() });
+    const type = String((body && body.type) || '');
+    const ent = (body && body.entity) || {};
+    if (ent.type !== 'page' || !ent.id) return { status: 200, body: 'ok' };
+    if (!['page.created', 'page.properties_updated', 'page.deleted', 'page.undeleted', 'page.moved'].includes(type)) return { status: 200, body: 'ok' };
+    if (type === 'page.properties_updated') {
+      const ids = body.data && body.data.updated_properties;
+      const ds = await this.s.get('ds');
+      if (Array.isArray(ids) && ids.length && ds && ds.watch) {
+        const dec = (x) => { try { return decodeURIComponent(String(x)); } catch (e) { return String(x); } };
+        const watch = new Set(ds.watch.map(dec));
+        const hit = ids.some((id) => watch.has(dec(id)));
+        if (!hit) { const st = await this.stat(); await this.stat({ dropped: (st.dropped || 0) + 1 }); return { status: 200, body: 'ok' }; }
+      }
+    }
+    await this.hold(ent.id, Date.now() + this.holdMs);
+    return { status: 200, body: 'ok' };
+  }
+
+  async hold(pageId, due) {
+    const p = (await this.s.get('pending')) || {};
+    p[pageId] = { due, tries: 0 };
+    await this.s.put('pending', p);
+    await this.arm(p);
+  }
+  async arm(p) {
+    const dues = Object.values(p).map((x) => x.due);
+    if (!dues.length) return;
+    await this.s.setAlarm(Math.max(Date.now() + 50, Math.min(...dues)));
+  }
+
+  async alarm() {
+    const now = Date.now();
+    const p = (await this.s.get('pending')) || {};
+    const due = Object.keys(p).filter((id) => p[id].due <= now).slice(0, DUE_PER_ALARM);
+    const changes = [];
+    for (const id of due) {
+      try {
+        await this.apply(id, await this.fetchRow(id), changes);
+        delete p[id];
+      } catch (e) {
+        p[id].tries = (p[id].tries || 0) + 1;
+        if (p[id].tries >= MAX_TRIES) delete p[id]; else p[id].due = now + 60000;
+        await this.fail('Notion row', e);
+      }
+    }
+    // An edit that arrived while this alarm was working must not be lost.
+    const fresh = (await this.s.get('pending')) || {};
+    for (const id of Object.keys(fresh)) if (!due.includes(id)) p[id] = fresh[id];
+    for (const id of due) if (fresh[id] && fresh[id].due > now && !p[id]) p[id] = fresh[id];
+    await this.s.put('pending', p);
+    await this.record(changes);
+    await this.arm(p);
+  }
+
+  // ---------- Notion reads ----------
+  async napi(method, path, body) {
+    if (!this.env.NOTION_TOKEN) throw new Error('Notion token missing');
+    const r = await fetch(NOTION + path, {
+      method,
+      headers: { authorization: 'Bearer ' + this.env.NOTION_TOKEN, 'notion-version': NOTION_VERSION, 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('Notion answered ' + r.status);
+    return r.json();
+  }
+  async source(force) {
+    let ds = await this.s.get('ds');
+    if (ds && !force && Date.now() - ds.at < DS_TTL) return ds;
+    const cfg = configOf(this.env);
+    if (!cfg) throw new Error('Statuses to follow are not set');
+    const found = await this.napi('POST', '/search', { filter: { property: 'object', value: 'data_source' }, page_size: 10 });
+    const list = ((found && found.results) || []).filter((x) => x.object === 'data_source');
+    if (list.length !== 1) throw new Error('Expected 1 Notion database, found ' + list.length);
+    const schema = await this.napi('GET', '/data_sources/' + list[0].id);
+    if (!schema) throw new Error('Notion database not readable');
+    const props = schema.properties || {};
+    let title = null, status = null, supplier = null;
+    for (const [name, p] of Object.entries(props)) {
+      if (p.type === 'title') title = { name, id: p.id };
+      if (p.type === 'status' && !status) status = { name, id: p.id, options: ((p.status && p.status.options) || []).map((o) => o.name) };
+      if (p.type === 'rich_text' && norm(name) === norm(cfg.supplier)) supplier = { name, id: p.id };
+    }
+    if (!title || !status || !supplier) throw new Error('Notion columns not found (title / status / supplier)');
+    const follow = status.options.filter((o) => cfg.statuses.includes(norm(o)));
+    ds = { at: Date.now(), id: list[0].id, title, status: { name: status.name, id: status.id }, supplier, follow, wanted: cfg.statuses.length, watch: [title.id, 'title', status.id, supplier.id] };
+    await this.s.put('ds', ds);
+    return ds;
+  }
+  rowOf(page, ds) {
+    if (!page || page.object !== 'page' || page.archived || page.in_trash) return null;
+    const par = page.parent || {};
+    const pid = par.data_source_id || par.database_id;
+    if (par.data_source_id && dashless(pid) !== dashless(ds.id)) return null;
+    const pr = page.properties || {};
+    if (!pr[ds.status.name] || !pr[ds.title.name]) return null;
+    const status = (pr[ds.status.name].status && pr[ds.status.name].status.name) || '';
+    return {
+      status,
+      customer: clip(plain(pr[ds.title.name].title)),
+      supplier: clip(plain(pr[ds.supplier.name] && pr[ds.supplier.name].rich_text)),
+      mine: ds.follow.map(norm).includes(norm(status)),
+      edited: Date.parse(page.last_edited_time) || 0,
+    };
+  }
+  async fetchRow(pageId) {
+    const ds = await this.source();
+    return this.rowOf(await this.napi('GET', '/pages/' + pageId), ds);
+  }
+
+  // ---------- Change rules (Q8, reused row, 15 Dec 17:47) ----------
+  async apply(pageId, cur, changes) {
+    const key = 'row:' + pageId;
+    const old = await this.s.get(key);
+    const was = !!(old && old.mine), is = !!(cur && cur.mine);
+    const mk = (kind, r, extra) => changes.push(Object.assign({ kind, pageId, supplier: r.supplier, customer: r.customer, status: r.status, push: true }, extra));
+    if (!was && is) mk('new', cur);
+    else if (was && !is) mk('removed', old, { now: cur ? cur.status : 'deleted' });
+    else if (was && is) {
+      const c = old.customer !== cur.customer, s = old.supplier !== cur.supplier, t = norm(old.status) !== norm(cur.status);
+      if (c && s) { mk('removed', old, { now: 'reused' }); mk('new', cur); }
+      else if (c || s) mk('changed', cur, { was: { supplier: old.supplier, customer: old.customer, status: old.status } });
+      else if (t) mk('changed', cur, { was: { supplier: old.supplier, customer: old.customer, status: old.status }, statusOnly: true });
+    }
+    if (is) await this.s.put(key, cur); else if (old) await this.s.delete(key);
+  }
+
+  async record(changes) {
+    if (!changes.length) return;
+    const now = Date.now();
+    let seq = (await this.s.get('seq')) || 0;
+    let log = (await this.s.get('log')) || [];
+    for (const c of changes) { c.seq = ++seq; c.at = now; log.push(c); }
+    log = log.filter((c) => now - c.at < LOG_DAYS * 86400e3).slice(-LOG_MAX);
+    await this.s.put('seq', seq);
+    await this.s.put('log', log);
+    const lines = changes.filter((c) => c.push).map(lineOf);
+    if (!lines.length) return;
+    const phone = await this.s.get('phone');
+    if (!phone) return;
+    const out = ((await this.s.get('outbox')) || []).concat(lines).slice(-30);
+    await this.s.put('outbox', out);
+    await this.flush();
+  }
+
+  // ---------- Sweep (every 15 min, and "Check Notion now") ----------
+  async sweep() {
+    try {
+      const ds = await this.source();
+      const now = Date.now();
+      const pending = (await this.s.get('pending')) || {};
+      const st = await this.stat();
+      const seen = new Set();
+      const changes = [];
+      let cursor, pages = 0, held = false;
+      if (ds.follow.length) do {
+        const q = { page_size: 100, filter: { or: ds.follow.map((name) => ({ property: ds.status.name, status: { equals: name } })) } };
+        if (cursor) q.start_cursor = cursor;
+        const res = await this.napi('POST', '/data_sources/' + ds.id + '/query', q);
+        if (!res) throw new Error('Notion database not found');
+        for (const page of res.results || []) {
+          const cur = this.rowOf(page, ds);
+          if (!cur || !cur.mine) continue;
+          seen.add(page.id);
+          if (pending[page.id]) continue;
+          const old = await this.s.get('row:' + page.id);
+          if (old && old.status === cur.status && old.customer === cur.customer && old.supplier === cur.supplier) continue;
+          if (!st.baselined) { await this.s.put('row:' + page.id, cur); continue; }
+          if (cur.edited + this.holdMs > now) { pending[page.id] = { due: cur.edited + this.holdMs, tries: 0 }; held = true; continue; }
+          await this.apply(page.id, cur, changes);
+        }
+        cursor = res.has_more ? res.next_cursor : null;
+      } while (cursor && ++pages < 5);
+      const stored = await this.s.list({ prefix: 'row:' });
+      let gone = 0;
+      for (const k of stored.keys()) {
+        const id = k.slice(4);
+        if (seen.has(id) || pending[id] || gone >= GONE_PER_SWEEP) continue;
+        gone++;
+        await this.apply(id, await this.fetchRow(id), changes);
+      }
+      if (held) { const p2 = Object.assign((await this.s.get('pending')) || {}, pending); await this.s.put('pending', p2); await this.arm(p2); }
+      await this.stat({ baselined: true, lastSweep: now, sweepRows: seen.size, lastError: '', lastErrorAt: 0 });
+      await this.record(changes);
+      if (!changes.length) await this.flush();
+      return { ok: true, rows: seen.size, changes: changes.length };
+    } catch (e) { await this.fail('Sweep', e); return { ok: false, error: String((e && e.message) || e) }; }
+  }
+
+  // ---------- Google push (FCM HTTP v1) ----------
+  async googleToken() {
+    const cached = await this.s.get('gtok');
+    if (cached && cached.exp > Date.now() + 60000) return cached;
+    let sa;
+    try { sa = JSON.parse(this.env.FCM_KEY || ''); } catch (e) { throw new Error('Google push key missing'); }
+    if (!sa.private_key || !sa.client_email || !sa.project_id) throw new Error('Google push key incomplete');
+    const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+    const aud = sa.token_uri || 'https://oauth2.googleapis.com/token';
+    const iat = Math.floor(Date.now() / 1000);
+    const head = b64url(enc.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+    const claim = b64url(enc.encode(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud, iat, exp: iat + 3600 })));
+    const sig = b64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, enc.encode(head + '.' + claim)));
+    const r = await fetch(aud, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + head + '.' + claim + '.' + sig });
+    if (!r.ok) throw new Error('Google refused the key (' + r.status + ')');
+    const j = await r.json();
+    const tok = { token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000, project: sa.project_id };
+    await this.s.put('gtok', tok);
+    return tok;
+  }
+  async fcm(message, validateOnly) {
+    const tok = await this.googleToken();
+    const r = await fetch('https://fcm.googleapis.com/v1/projects/' + tok.project + '/messages:send', {
+      method: 'POST', headers: { authorization: 'Bearer ' + tok.token, 'content-type': 'application/json' },
+      body: JSON.stringify(validateOnly ? { validate_only: true, message } : { message }),
+    });
+    return r;
+  }
+  async flush() {
+    const out = (await this.s.get('outbox')) || [];
+    const phone = await this.s.get('phone');
+    if (!out.length || !phone) return;
+    try {
+      const t = pushText(out);
+      const r = await this.fcm({ token: phone.token, notification: { title: t.title, body: t.body }, data: { kind: 'notion', seq: String((await this.s.get('seq')) || 0) }, android: { priority: 'HIGH', notification: { channel_id: 'from_notion', visibility: 'PRIVATE', tag: 'from_notion' } } });
+      if (r.status === 404 || r.status === 400) {
+        const j = await r.json().catch(() => ({}));
+        if (JSON.stringify(j).includes('UNREGISTERED') || r.status === 404) { await this.s.delete('phone'); await this.s.delete('outbox'); throw new Error('Phone no longer registered'); }
+      }
+      if (!r.ok) throw new Error('Google push answered ' + r.status);
+      await this.s.delete('outbox');
+      const st = await this.stat(), day = dayOf(Date.now());
+      await this.stat({ sentDay: day, sentCount: (st.sentDay === day ? st.sentCount || 0 : 0) + 1 });
+    } catch (e) { await this.fail('Push', e); }
+  }
+  async checkGoogle() {
+    let g;
+    try {
+      await this.s.delete('gtok');
+      const r = await this.fcm({ topic: 'relaycheck', notification: { title: 'Relay check', body: 'Relay check' } }, true);
+      g = r.ok ? { ok: true, at: Date.now() } : { ok: false, at: Date.now(), msg: 'Google answered ' + r.status };
+    } catch (e) { g = { ok: false, at: Date.now(), msg: clip((e && e.message) || e, 120) }; }
+    await this.stat({ google: g });
+    return g;
+  }
+
+  // ---------- Phone (used by the app from relay block 1B) ----------
+  async setPhone(token) {
+    if (typeof token !== 'string' || token.length < 20 || token.length > 4096) return { ok: false };
+    await this.s.put('phone', { token, at: Date.now() });
+    return { ok: true };
+  }
+  async changesSince(since) {
+    const seq = (await this.s.get('seq')) || 0;
+    const st = await this.stat();
+    if (!(since > 0) || since > seq) {
+      const rows = [];
+      for (const [k, r] of await this.s.list({ prefix: 'row:' })) rows.push({ pageId: k.slice(4), supplier: r.supplier, customer: r.customer, status: r.status });
+      return { seq, first: true, ready: !!st.baselined, rows };
+    }
+    const log = (await this.s.get('log')) || [];
+    return { seq, first: false, ready: !!st.baselined, changes: log.filter((c) => c.seq > since) };
+  }
+
+  // ---------- Status page data ----------
+  async status(origin) {
+    const st = await this.stat();
+    const tokens = (await this.s.get('vt')) || [];
+    const verified = tokens.find((t) => t.verified);
+    const waiting = tokens.filter((t) => !t.verified).pop();
+    const ds = await this.s.get('ds');
+    const cfg = configOf(this.env);
+    const pending = (await this.s.get('pending')) || {};
+    const phone = await this.s.get('phone');
+    const log = (await this.s.get('log')) || [];
+    const day = dayOf(Date.now());
+    return {
+      build: BUILD,
+      hookUrl: origin + '/notion/' + (await this.hookId()),
+      notionToken: this.env.NOTION_TOKEN ? 'set' : 'missing',
+      webhook: verified ? 'verified ' + when(verified.verified) : waiting ? 'waiting for Notion' : 'not set up',
+      verificationToken: waiting ? waiting.t : '',
+      statuses: !cfg ? 'not set' : ds ? ds.follow.length + ' of ' + ds.wanted + ' found' : cfg.statuses.length + ' set, not checked yet',
+      lastEvent: when(st.lastEvent) || 'none yet',
+      lastSweep: st.lastSweep ? when(st.lastSweep) + ' · rows in your statuses: ' + (st.sweepRows || 0) : 'none yet',
+      google: !this.env.FCM_KEY ? 'missing' : !st.google ? 'set, not checked yet' : st.google.ok ? 'set, accepted by Google ' + when(st.google.at) : 'refused: ' + st.google.msg,
+      phone: phone ? 'registered ' + when(phone.at) : 'not registered yet',
+      waiting: Object.keys(pending).length,
+      sentToday: st.sentDay === day ? st.sentCount || 0 : 0,
+      lastError: st.lastError ? st.lastError + ' (' + when(st.lastErrorAt) + ')' : 'none',
+      changes: log.slice(-20).reverse().map((c) => ({ at: when(c.at), line: lineOf(c) })),
+    };
+  }
+}
+
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Waypoint relay</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#00243C;color:#e8eef2}main{max-width:560px;margin:0 auto;padding:16px}h1{font-size:20px;margin:8px 0 14px}.card{background:#0c3552;border-radius:10px;padding:12px 14px;margin:0 0 12px}.row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #1d4663}.row:last-child{border:0}.k{color:#9fb6c6;flex:none}.v{text-align:right;overflow-wrap:anywhere}input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #2c5a7a;background:#062b44;color:#fff;font-size:15px}button{margin:8px 8px 0 0;padding:9px 14px;border-radius:8px;border:0;background:#1d9e75;color:#fff;font-size:15px}button.q{background:#2c5a7a}.msg{color:#ffb4a8;min-height:1.4em}.chg{padding:5px 0;border-bottom:1px solid #1d4663;overflow-wrap:anywhere}.chg:last-child{border:0}.t{color:#9fb6c6;font-size:13px}h2{font-size:15px;margin:0 0 6px}</style></head><body><main>
+<h1>Waypoint relay</h1>
+<div class="card" id="keyCard"><label for="key" class="k">Relay key</label><input id="key" type="password" autocomplete="off"><button id="open">Open</button><div class="msg" id="msg"></div></div>
+<div id="out" hidden><div class="card" id="rows"></div><div class="card"><button id="chkN">Check Notion now</button><button id="chkG">Check Google key</button><button id="again" class="q">Refresh</button><button id="forget" class="q">Forget key on this device</button></div><div class="card"><h2>Latest changes</h2><div id="chg"></div></div></div>
+</main><script>
+(function(){var $=function(i){return document.getElementById(i)};var key='';try{key=localStorage.getItem('relayKey')||''}catch(e){}
+function el(t,c,x){var n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n}
+function call(m,p){return fetch(p,{method:m,headers:{authorization:'Bearer '+key}}).then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})}
+var LABELS=[['relay','Relay'],['hookUrl','Webhook address'],['notionToken','Notion token'],['webhook','Notion webhook'],['verificationToken','Notion verification token (paste into Notion)'],['statuses','Statuses followed'],['lastEvent','Last Notion event'],['lastSweep','Last sweep'],['google','Google push key'],['phone','Phone'],['send','Waiting to send'],['lastError','Last error']];
+function draw(d){d.relay='running \\u00b7 build '+d.build;d.send=d.waiting+' \\u00b7 Sent today: '+d.sentToday;var box=$('rows');box.textContent='';LABELS.forEach(function(l){if(l[0]==='verificationToken'&&!d[l[0]])return;var r=el('div','row');r.appendChild(el('span','k',l[1]));r.appendChild(el('span','v',String(d[l[0]])));box.appendChild(r)});var c=$('chg');c.textContent='';if(!d.changes.length)c.appendChild(el('div','t','None yet'));d.changes.forEach(function(x){var r=el('div','chg');r.appendChild(el('div',null,x.line));r.appendChild(el('div','t',x.at));c.appendChild(r)})}
+function load(){if(!key)return;$('msg').textContent='';call('GET','/status').then(function(a){if(a.s===200){try{localStorage.setItem('relayKey',key)}catch(e){}$('keyCard').hidden=true;$('out').hidden=false;draw(a.j)}else{$('out').hidden=true;$('keyCard').hidden=false;$('msg').textContent=a.j.error||'Could not open'}}).catch(function(){$('msg').textContent="Can't reach the relay"})}
+$('open').onclick=function(){key=$('key').value.trim();if(!key){$('msg').textContent='Enter the relay key';return}load()};
+$('again').onclick=load;$('chkN').onclick=function(){call('POST','/check-notion').then(load)};$('chkG').onclick=function(){call('POST','/check-google').then(load)};
+$('forget').onclick=function(){key='';try{localStorage.removeItem('relayKey')}catch(e){}$('out').hidden=true;$('keyCard').hidden=false;$('key').value=''};
+load()})();
+</script></body></html>`;
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname, m = req.method;
+    if (m === 'GET' && p === '/health') return text('ok ' + BUILD);
+    if (m === 'GET' && p === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'" } });
+    const relay = env.RELAY.get(env.RELAY.idFromName('relay'));
+    if (m === 'POST' && p.startsWith('/notion/')) {
+      const raw = await req.text();
+      if (raw.length > 100000) return text('too large', 413);
+      const r = await relay.notion(p.slice(8), raw, req.headers.get('x-notion-signature') || '');
+      return text(r.body, r.status);
+    }
+    const key = env.RELAY_KEY || '';
+    if (key.length < 16) return json({ error: 'Relay key: not set' }, 503);
+    const got = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    if (!got || !(await sameText(got, key))) return json({ error: 'Wrong key' }, 401);
+    if (m === 'GET' && p === '/status') return json(await relay.status(url.origin));
+    if (m === 'POST' && p === '/check-notion') return json(await relay.sweep());
+    if (m === 'POST' && p === '/check-google') return json(await relay.checkGoogle());
+    if (m === 'POST' && p === '/phone/token') { let b = {}; try { b = await req.json(); } catch (e) {} return json(await relay.setPhone(b.token)); }
+    if (m === 'GET' && p === '/phone/changes') return json(await relay.changesSince(Number(url.searchParams.get('since')) || 0));
+    return json({ error: 'Not found' }, 404);
+  },
+  async scheduled(ev, env, ctx) {
+    ctx.waitUntil(env.RELAY.get(env.RELAY.idFromName('relay')).sweep());
+  },
+};

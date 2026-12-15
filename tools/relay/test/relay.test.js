@@ -1,0 +1,235 @@
+// Runs the Worker on the real Workers runtime (workerd, through miniflare) with
+// Notion and Google played by this script. Run: node test/relay.test.js
+import { Miniflare } from 'miniflare';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const src = fs.readFileSync(here + '../src/worker.js', 'utf8');
+const HOLD = 700, KEY = 'test-relay-key-0123456789', DS = '04e2a519-0000-4000-8000-000000000001';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let pass = 0, fail = 0;
+const check = (name, ok, extra) => { if (ok) pass++; else { fail++; console.log('FAIL ' + name + (extra !== undefined ? ' :: ' + JSON.stringify(extra) : '')); } };
+
+const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const SA = { project_id: 'proj-test', client_email: 'relay@proj-test.iam.gserviceaccount.com', token_uri: 'https://oauth2.googleapis.com/token', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+const STATUSES = ['Mine - Collect & Send', 'Mine To Collect', 'Mine To SEND', 'Not In This Database'];
+
+const W = { pages: new Map(), req: [], tokenReqs: 0, jwtOk: null, sends: [], fcmStatus: 200, searchCount: 1 };
+const page = (id, customer, status, supplier, editedAgoMs = 3600e3) => ({
+  object: 'page', id, archived: false, in_trash: false, last_edited_time: new Date(Date.now() - editedAgoMs).toISOString(),
+  parent: { type: 'data_source_id', data_source_id: DS },
+  properties: {
+    Customer: { id: 'title', type: 'title', title: [{ plain_text: customer }] },
+    'Description ': { id: 'st%3A1', type: 'status', status: { name: status } },
+    Supplier: { id: 'sup1', type: 'rich_text', rich_text: supplier ? [{ plain_text: supplier.slice(0, 3) }, { plain_text: supplier.slice(3) }] : [] },
+    'Tracking ': { id: 'trk1', type: 'rich_text', rich_text: [] },
+  },
+});
+const put = (id, c, s, sup, ago) => W.pages.set(id, page(id, c, s, sup, ago));
+const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+
+async function outside(request) {
+  const u = new URL(request.url);
+  const body = request.method === 'POST' ? await request.text() : '';
+  if (u.host === 'api.notion.com') {
+    W.req.push(request.method + ' ' + u.pathname);
+    if (request.headers.get('authorization') !== 'Bearer ntn_test' || request.headers.get('notion-version') !== '2025-09-03') return J({}, 401);
+    if (u.pathname === '/v1/search') return J({ results: Array.from({ length: W.searchCount }, () => ({ object: 'data_source', id: DS })) });
+    if (u.pathname === '/v1/data_sources/' + DS) return J({ object: 'data_source', id: DS, properties: {
+      Customer: { id: 'title', type: 'title' }, Supplier: { id: 'sup1', type: 'rich_text' }, 'Tracking ': { id: 'trk1', type: 'rich_text' },
+      'Description ': { id: 'st%3A1', type: 'status', status: { options: ['Mine - Collect & Send', 'Mine To Collect', 'Mine To SEND', 'Ordered', 'Sent'].map((name) => ({ name })) } } } });
+    if (u.pathname === '/v1/data_sources/' + DS + '/query') {
+      const want = JSON.parse(body).filter.or.map((f) => f.status.equals);
+      return J({ results: [...W.pages.values()].filter((p) => !p.in_trash && want.includes(p.properties['Description '].status.name)), has_more: false });
+    }
+    const m = u.pathname.match(/^\/v1\/pages\/(.+)$/);
+    if (m) return W.pages.has(m[1]) ? J(W.pages.get(m[1])) : J({ object: 'error' }, 404);
+    return J({}, 400);
+  }
+  if (u.host === 'oauth2.googleapis.com') {
+    W.tokenReqs++;
+    const jwt = new URLSearchParams(body).get('assertion') || '';
+    const [h, c, s] = jwt.split('.');
+    const claim = JSON.parse(Buffer.from(c, 'base64url').toString());
+    W.jwtOk = crypto.verify('RSA-SHA256', Buffer.from(h + '.' + c), publicKey, Buffer.from(s, 'base64url')) && claim.iss === SA.client_email && claim.scope === 'https://www.googleapis.com/auth/firebase.messaging' && claim.aud === SA.token_uri && claim.exp - claim.iat === 3600;
+    return W.jwtOk ? J({ access_token: 'ya29.test', expires_in: 3600 }) : J({}, 400);
+  }
+  if (u.host === 'fcm.googleapis.com') {
+    const b = JSON.parse(body);
+    W.sends.push({ path: u.pathname, auth: request.headers.get('authorization'), b });
+    if (W.fcmStatus !== 200) return J({ error: { details: [{ errorCode: 'UNREGISTERED' }] } }, W.fcmStatus);
+    return J({ name: 'projects/proj-test/messages/1' });
+  }
+  return J({}, 599);
+}
+
+const make = (bindings) => new Miniflare({
+  modules: [{ type: 'ESModule', path: 'worker.js', contents: src }], compatibilityDate: '2026-07-01',
+  durableObjects: { RELAY: { className: 'Relay', useSQLite: true } }, bindings, outboundService: outside,
+});
+const FULL = { HOLD_MS: String(HOLD), RELAY_KEY: KEY, NOTION_TOKEN: 'ntn_test', FCM_KEY: JSON.stringify(SA), CONFIG: JSON.stringify({ statuses: STATUSES, supplier: 'supplier' }) };
+let mf = make(FULL);
+const B = 'https://relay.test';
+const get = async (p, key = KEY) => { const r = await mf.dispatchFetch(B + p, { headers: key ? { authorization: 'Bearer ' + key } : {} }); return { s: r.status, t: await r.text() }; };
+const getj = async (p, key) => { const r = await get(p, key); return { s: r.s, j: JSON.parse(r.t) }; };
+const post = async (p, body, key = KEY) => { const r = await mf.dispatchFetch(B + p, { method: 'POST', headers: Object.assign({ 'content-type': 'application/json' }, key ? { authorization: 'Bearer ' + key } : {}), body: body ? JSON.stringify(body) : undefined }); return { s: r.status, j: await r.json().catch(() => null) }; };
+let HOOK = '', VT = 'secret_verify_abc';
+const hook = async (obj, token = VT, path = HOOK) => {
+  const raw = JSON.stringify(obj);
+  const headers = { 'content-type': 'application/json' };
+  if (token) headers['x-notion-signature'] = 'sha256=' + crypto.createHmac('sha256', token).update(raw).digest('hex');
+  const r = await mf.dispatchFetch(B + path, { method: 'POST', headers, body: raw });
+  return r.status;
+};
+const ev = (type, id, props) => ({ id: crypto.randomUUID(), type, entity: { id, type: 'page' }, data: Object.assign({ parent: { id: DS, type: 'data_source' } }, props ? { updated_properties: props } : {}) });
+const log = async () => (await getj('/phone/changes?since=0.5')).j;
+const kinds = (l, from) => l.changes.filter((c) => c.seq > from).map((c) => c.kind + (c.push ? '' : '-quiet'));
+
+try {
+  // 1. Doors
+  let r = await get('/health', null); check('health is public', r.s === 200 && /^ok 1a-/.test(r.t), r);
+  r = await get('/', null); check('page served, holds no data', r.s === 200 && r.t.includes('Waypoint relay') && !r.t.includes('ntn_') && !r.t.includes(KEY));
+  check('status needs a key', (await get('/status', null)).s === 401);
+  check('status refuses a wrong key', (await get('/status', 'wrong-key-wrong-key-wrong')).s === 401);
+  check('phone API refuses a wrong key', (await get('/phone/changes?since=0', 'nope')).s === 401);
+  let st = (await getj('/status')).j;
+  HOOK = new URL(st.hookUrl).pathname;
+  check('fresh status', st.webhook === 'not set up' && st.notionToken === 'set' && st.phone === 'not registered yet' && st.lastError === 'none' && /^\/notion\/[0-9a-f]{40}$/.test(HOOK), st);
+
+  // 2. Webhook handshake and signature
+  check('wrong webhook address', (await hook({ verification_token: 'x' }, null, '/notion/' + '0'.repeat(40))) === 404);
+  check('handshake accepted', (await hook({ verification_token: VT }, null)) === 200);
+  st = (await getj('/status')).j;
+  check('token shown while waiting', st.webhook === 'waiting for Notion' && st.verificationToken === VT);
+  check('unsigned event refused', (await hook(ev('page.created', 'p-x'), null)) === 401);
+  check('wrongly signed event refused', (await hook(ev('page.created', 'p-x'), 'secret_other')) === 401);
+
+  // 3. Baseline sweep is silent; first sync gives the rows
+  put('p1', 'Alpha Yusrie', 'Mine - Collect & Send', 'Bearing Co 6204 x2');
+  put('p2', 'Beta Stan', 'Mine To SEND', 'IN OFFICE Relay 24V');
+  put('p3', 'Gamma', 'Ordered', 'Valve Shop');
+  r = await post('/check-notion'); check('baseline sweep ok', r.j.ok && r.j.rows === 2 && r.j.changes === 0, r.j);
+  st = (await getj('/status')).j;
+  check('statuses matched against the schema', st.statuses === '3 of 4 found' && /rows in your statuses: 2$/.test(st.lastSweep), st);
+  let first = (await getj('/phone/changes?since=0')).j;
+  check('first sync lists current rows', first.first && first.ready && first.rows.length === 2 && first.seq === 0 && first.rows.find((x) => x.pageId === 'p2').supplier === 'IN OFFICE Relay 24V', first);
+  check('nothing logged at baseline', st.changes.length === 0);
+
+  // 4. Phone registers; a new row: two edits, one push, after the hold
+  check('short phone token refused', (await post('/phone/token', { token: 'x' })).j.ok === false);
+  check('phone token stored', (await post('/phone/token', { token: 'fcm-device-token-0123456789abcdef' })).j.ok === true);
+  put('p4', 'Delta', 'Mine To Collect', 'Hose Maker hose 2m', 0);
+  W.req.length = 0;
+  const t0 = Date.now();
+  check('signed event accepted', (await hook(ev('page.created', 'p4'))) === 200);
+  st = (await getj('/status')).j;
+  check('verified, token gone from the page', /^verified /.test(st.webhook) && st.verificationToken === '' && st.waiting === 1, st);
+  await sleep(400);
+  W.pages.get('p4').properties.Supplier.rich_text = [{ plain_text: 'Hose Maker hose 3m' }];
+  await hook(ev('page.properties_updated', 'p4', ['sup1']));
+  await sleep(HOLD - 250);
+  check('still held after the second edit', W.sends.length === 0 && (await getj('/status')).j.waiting === 1);
+  await sleep(700);
+  check('one push, after the hold', W.sends.length === 1 && Date.now() - t0 >= 400 + HOLD, W.sends.length);
+  const m = W.sends[0] && W.sends[0].b.message;
+  check('push text', m && m.notification.title === 'Notion: 1 change' && m.notification.body === 'New: Hose Maker hose 3m → Delta' && m.token === 'fcm-device-token-0123456789abcdef' && m.android.notification.channel_id === 'from_notion' && m.android.notification.visibility === 'PRIVATE', m);
+  check('push went to the right project with the token', W.sends[0].path === '/v1/projects/proj-test/messages:send' && W.sends[0].auth === 'Bearer ya29.test' && W.jwtOk === true && W.tokenReqs === 1);
+  let l = await log(); check('logged as New', l.seq === 1 && l.changes[0].kind === 'new' && l.changes[0].pageId === 'p4', l);
+
+  // 5. Tracking-only edit: dropped with no Notion request
+  W.req.length = 0;
+  await hook(ev('page.properties_updated', 'p4', ['trk1']));
+  await sleep(HOLD + 400);
+  check('tracking edit dropped without a fetch', W.req.length === 0 && W.sends.length === 1 && (await log()).seq === 1, W.req);
+  await hook(ev('page.properties_updated', 'p4', ['st:1']));
+  await sleep(HOLD + 400);
+  check('status id matched after decoding, no change made', W.req.includes('GET /v1/pages/p4') && (await log()).seq === 1, W.req);
+
+  // 6. The change rules
+  let seq = 1;
+  const edit = async (id, f, type = 'page.properties_updated') => { if (f) f(W.pages.get(id)); await hook(ev(type, id)); await sleep(HOLD + 500); const x = await log(); const k = kinds(x, seq); seq = x.seq; return { k, x }; };
+  let e = await edit('p1', (p) => { p.properties.Customer.title = [{ plain_text: 'Alpha Niza' }]; });
+  check('customer edit -> Changed', e.k.join() === 'changed' && e.x.changes.at(-1).was.customer === 'Alpha Yusrie', e.k);
+  check('second push reused the Google token', W.sends.length === 2 && W.tokenReqs === 1 && W.sends[1].b.message.notification.body === 'Changed: Bearing Co 6204 x2 → Alpha Niza');
+  e = await edit('p1', (p) => { p.properties.Customer.title = [{ plain_text: 'Omega' }]; p.properties.Supplier.rich_text = [{ plain_text: 'Motor House 1HP' }]; });
+  check('customer + supplier -> Removed + New', e.k.join() === 'removed,new', e.k);
+  check('reused row push has two lines', W.sends.length === 3 && W.sends[2].b.message.notification.title === 'Notion: 2 changes' && W.sends[2].b.message.notification.body === 'Removed: Bearing Co 6204 x2 → Alpha Niza\nNew: Motor House 1HP → Omega', W.sends[2] && W.sends[2].b.message.notification);
+  e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Mine To SEND'; });
+  check('status change inside his statuses -> Changed, pushed with the new status', e.k.join() === 'changed' && W.sends.length === 4 && W.sends[3].b.message.notification.body === 'Changed: Motor House 1HP → Omega · now: Mine To SEND', W.sends[3] && W.sends[3].b.message.notification);
+  e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Sent'; });
+  check('status leaves -> Removed', e.k.join() === 'removed' && e.x.changes.at(-1).now === 'Sent' && W.sends.length === 5, e.k);
+  e = await edit('p3', (p) => { p.properties['Description '].status.name = 'mine to collect '; });
+  check('status enters, case and spaces forgiven -> New', e.k.join() === 'new', e.k);
+  e = await edit('p3', (p) => { p.properties['Description '].status.name = 'Mine To Collect'; });
+  check('same status retyped -> nothing', e.k.join() === '', e.k);
+  W.pages.delete('p3');
+  e = await edit('p3', null, 'page.deleted');
+  check('deleted row -> Removed', e.k.join() === 'removed' && e.x.changes.at(-1).now === 'deleted', e.k);
+  W.pages.get('p2').in_trash = true;
+  e = await edit('p2', null, 'page.deleted');
+  check('trashed row -> Removed', e.k.join() === 'removed', e.k);
+  e = await edit('p2', (p) => { p.in_trash = false; }, 'page.undeleted');
+  check('restored row -> New', e.k.join() === 'new', e.k);
+  e = await edit('p4', null, 'page.content_updated');
+  check('content-only event ignored', e.k.join() === '');
+
+  // 7. Sweep catches what the webhook missed; a fresh edit is still held
+  const sends0 = W.sends.length;
+  put('p5', 'Epsilon', 'Mine To Collect', 'Old edit', 3600e3);
+  put('p6', 'Zeta', 'Mine To Collect', 'Fresh edit', 0);
+  r = await post('/check-notion');
+  let x = await log(); let k = kinds(x, seq); seq = x.seq;
+  check('sweep applies the old edit at once', r.j.ok && k.join() === 'new' && x.changes.at(-1).pageId === 'p5', { k, r: r.j });
+  check('sweep holds the fresh edit', (await getj('/status')).j.waiting === 1);
+  await sleep(HOLD + 600);
+  x = await log(); k = kinds(x, seq); seq = x.seq;
+  check('held row sent after its hold', k.join() === 'new' && x.changes.at(-1).pageId === 'p6' && W.sends.length === sends0 + 2, k);
+  W.pages.get('p5').properties['Description '].status.name = 'Sent';
+  W.pages.get('p5').last_edited_time = new Date(Date.now() - 3600e3).toISOString();
+  const w = await mf.getWorker(); await w.scheduled({ cron: '*/15 * * * *' }); await sleep(600);
+  x = await log(); k = kinds(x, seq); seq = x.seq;
+  check('scheduled sweep sees a row that left', k.join() === 'removed' && x.changes.at(-1).pageId === 'p5', k);
+  r = await post('/check-notion'); x = await log();
+  check('a second sweep changes nothing', r.j.changes === 0 && x.seq === seq);
+  check('later sync gets only later changes', (await getj('/phone/changes?since=' + (seq - 1))).j.changes.length === 1 && (await getj('/phone/changes?since=' + seq)).j.changes.length === 0);
+  check('a since beyond the log falls back to first sync', (await getj('/phone/changes?since=99999')).j.first === true);
+
+  // 8. Status page lines and Google check
+  r = await post('/check-google');
+  const v = W.sends.at(-1).b;
+  check('Google check is a dry run to a topic', r.j.ok === true && v.validate_only === true && v.message.topic === 'relaycheck' && !v.message.token && W.tokenReqs === 2, v);
+  st = (await getj('/status')).j;
+  check('status after a working day', /^set, accepted by Google /.test(st.google) && /^registered /.test(st.phone) && st.lastError === 'none' && st.sentToday === W.sends.filter((s) => !s.b.validate_only).length && st.changes.length === seq && st.changes[0].line === 'Removed: Old edit → Epsilon' && /^\d{1,2} [A-Z][a-z]{2} \d{1,2}:\d\d (am|pm)$/.test(st.changes[0].at), st);
+  check('status move shows the new status', st.changes.some((c) => c.line === 'Changed: Motor House 1HP → Omega · now: Mine To SEND'), st.changes.map((c) => c.line));
+
+  // 9. Failures
+  W.fcmStatus = 404;
+  e = await edit('p4', (p) => { p.properties.Customer.title = [{ plain_text: 'Delta 2' }]; });
+  st = (await getj('/status')).j;
+  check('unregistered phone is dropped, change still logged', e.k.join() === 'changed' && st.phone === 'not registered yet' && /^Push: Phone no longer registered/.test(st.lastError), st.lastError);
+  W.fcmStatus = 200;
+  const n = W.sends.length;
+  e = await edit('p4', (p) => { p.properties.Customer.title = [{ plain_text: 'Delta 3' }]; });
+  check('no phone, no push, change logged', e.k.join() === 'changed' && W.sends.length === n);
+  W.searchCount = 2;
+  await mf.dispose();
+
+  mf = make(FULL);
+  r = await post('/check-notion');
+  st = (await getj('/status')).j;
+  check('two databases visible -> refuses, says so', r.j.ok === false && /^Sweep: Expected 1 Notion database, found 2/.test(st.lastError), st.lastError);
+  await mf.dispose();
+  mf = make({ HOLD_MS: String(HOLD), RELAY_KEY: KEY });
+  st = (await getj('/status')).j;
+  check('nothing set: page says so', st.notionToken === 'missing' && st.google === 'missing' && st.statuses === 'not set' && st.webhook === 'not set up');
+  r = await post('/check-notion'); check('sweep without setup fails softly', r.j.ok === false);
+  r = await post('/check-google'); check('Google check without a key fails softly', r.j.ok === false && /missing/.test(r.j.msg), r.j);
+  await mf.dispose();
+  mf = make({ HOLD_MS: String(HOLD), RELAY_KEY: 'short' });
+  check('short relay key: locked', (await get('/status', 'short')).s === 503 && (await get('/health', null)).s === 200);
+} catch (err) { fail++; console.log('CRASH', err && err.stack || err); }
+await mf.dispose().catch(() => {});
+console.log('relay.test: ' + pass + ' passed, ' + fail + ' failed');
+process.exit(fail ? 1 : 0);
