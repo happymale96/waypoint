@@ -275,6 +275,8 @@ async function rest({ ev, waitFor, click, send, appUrl, offsite }) {
   check(btns.hint === 'Drag the corners onto the page' && btns.btns === 'Retake|Keep as shot|Use' && btns.clean === 'Clean up page' && btns.src === '4000 x 3000', 'the hint and every button as before (' + btns.hint + ')', btns);
   await click('#scanUse');
   await waitFor('!document.getElementById("scanScreen") && document.querySelectorAll("#proofThumbs .proof-group[data-kind=do] .proof-thumb").length === 1', 'the straightened DO photo', 30000);
+  // the sheet shows the thumbnail first and writes the draft right after (6-16 ms here); block AI's faster encode made that gap visible
+  await waitFor('(async () => { const p = (await Proof.listProofs()).find((x) => x.state === "draft"); return p && (await Proof.photosOf(p.id)).some((x) => x.kind === "do"); })()', 'the DO photo in the draft');
   const out2 = await ev('(async () => { const p = (await Proof.listProofs()).find((x) => x.state === "draft"); const ph = (await Proof.photosOf(p.id)).find((x) => x.kind === "do"); const b = await createImageBitmap(ph.blob); return { w: b.width, h: b.height, type: ph.blob.type }; })()');
   const d = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const pageAspect = ((d(QUAD[0], QUAD[1]) + d(QUAD[3], QUAD[2])) / 2) / ((d(QUAD[0], QUAD[3]) + d(QUAD[1], QUAD[2])) / 2);
