@@ -57,7 +57,7 @@ ok((app.match(/noteProofTimes\(\{ ms: tnowP\(\) - ts0, photos: photos\.length, n
 ok(/noteSend\(id, step \+ 1, data, t0, callAt, ok\)/.test(app) && /noteSend\(id, 'extra', data, t0, callAt, ok\)/.test(app) && /askNotify\(m, \(\) => \{ t0 = tnowP\(\); share\(data, files\); \}\)/.test(app), 'both share paths record the send; the notifications question is not timed');
 const noteSendSrc = app.slice(app.indexOf('function noteSend('), app.indexOf('function sendTap('));
 ok(/toShareMs: Proof\.msOf\(callAt - t0\)/.test(noteSendSrc) && !/Date\.now\(\)/.test(noteSendSrc), 'a send times only the tap -> share call (and the cache copy); no wall clock');
-ok(/onOpened\(tnow\(\) - t0, \{ step: st\.step \}\)/.test(cam) && /if \(!st\.opened\) \{ st\.opened = true;/.test(cam), 'camera.js: onOpened once per view (a lens switch is not counted)');
+ok(/onOpened\(tnow\(\) - t0, \{ step: st\.step(, lens: lensInfo\(st\))? \}\)/.test(cam) && /if \(!st\.opened\) \{ st\.opened = true;/.test(cam), 'camera.js: onOpened once per view (a lens switch is not counted)');
 ok(/\{ srcW: s\.w, srcH: s\.h, shotMs, from: s\.from \}/.test(cam), 'camera.js: the shutter time and source go with the photo');
 ok(/resolve\(\{ action, blob: action === 'retake' \? null : out, srcW, srcH, cleaned, timing, find \}\);/.test(scan) && /const find = \{ ms: tnow\(\) - tf, waitMs:/.test(scan), 'scan.js: the corner screen reports find {ms, waitMs, source}');
 ok(/lastShare = \{ at: t0, copyMs: tnow\(\) - t0, files: files\.length, bytes:/.test(nat) && /lastShare: \(\) => lastShare/.test(nat) && /lastShare: \(\) => null/.test(nat), 'native.js: the cache copy is timed; lastShare() in the shell, null in a browser');

@@ -1,10 +1,10 @@
 {
- "version": "b1284b0b",
- "at": "2026-12-14T19:52:54.330Z",
+ "version": "8f6dce09",
+ "at": "2026-12-15T05:26:29.857Z",
  "files": [
   {
    "file_name": "app.js",
-   "file_hash": "42f75fd3fe21bf203058558b3591264ce644c58f37b298632ab57f0f06a666ec",
+   "file_hash": "774a81a14a9adf0b3836b3356311d9a043c0e8d6cc86844b2e419711bd8dc527",
    "download_url": "https://happymale96.github.io/waypoint/app.js"
   },
   {
@@ -19,7 +19,7 @@
   },
   {
    "file_name": "camera.js",
-   "file_hash": "73c2b36f85a4732033f9fc52691ddfd4c8cc6ad460dfcf6636d80ccba509fac7",
+   "file_hash": "3a634a9c2e9b89de8f5a83dca914de4269085413defc6f1130dac2f06c3bf271",
    "download_url": "https://happymale96.github.io/waypoint/camera.js"
   },
   {
@@ -29,7 +29,7 @@
   },
   {
    "file_name": "daylog.js",
-   "file_hash": "7d3a9e3d20518c0b6812117f3e9c545060b067cea679f2135cbd280b27edd1e2",
+   "file_hash": "54815a472accee3da7c2a17d291efff584b2c9480dfe6833f290150ca41d9b7e",
    "download_url": "https://happymale96.github.io/waypoint/daylog.js"
   },
   {
@@ -179,7 +179,7 @@
   },
   {
    "file_name": "styles.css",
-   "file_hash": "d979216ed95e14a1d4465f38ba7caea4ad02ac3439c299721ec9733bd1754af7",
+   "file_hash": "e0cf9b41f80e2a53c8a5d8adfdfb6843ab975de4b81055c29e82328fe20b46f5",
    "download_url": "https://happymale96.github.io/waypoint/styles.css"
   },
   {
@@ -189,7 +189,7 @@
   },
   {
    "file_name": "sw.js",
-   "file_hash": "bc90f21487a44df1eaea4aeae7ac15104fde6fc3cac2deaab4c9e0359a0d55b9",
+   "file_hash": "b581f3c1aade323b9c1e86fc095f9769e952b4e5bd959886cb81b803cd2701fb",
    "download_url": "https://happymale96.github.io/waypoint/sw.js"
   },
   {
@@ -209,7 +209,7 @@
   },
   {
    "file_name": "traveltimes.js",
-   "file_hash": "f5be3097d2df4c83141a0e7520fbb3b6a0f419206ab5ffef52e099e259471de9",
+   "file_hash": "a398a59c48a92137665821fe4de46550db4afa1918ef411a1e0f6c914fcb8fd5",
    "download_url": "https://happymale96.github.io/waypoint/traveltimes.js"
   },
   {

@@ -723,16 +723,20 @@
     sum.notDone.forEach((r) => {
       const j = byId[r.jobId];
       if (!j) return;
-      const before = { status: j.status || 'pending', pickups: JSON.parse(JSON.stringify(j.pickups || [])), inHandItem: j.inHandItem || '', carryReason: j.carryReason || '', carriedFrom: j.carriedFrom || '' };
+      const before = { status: j.status || 'pending', pickups: JSON.parse(JSON.stringify(j.pickups || [])), inHandItem: j.inHandItem || '', carryReason: j.carryReason || '', carriedFrom: j.carriedFrom || '',
+        arriveAfter: j.arriveAfter || null, arriveBefore: j.arriveBefore || null, timeWhich: j.timeWhich || null };
+      // block AH (road note 88, his option A): a job carried to tomorrow loses its time window (after / before / Collect | Deliver);
+      // Undo of End day puts it back (reopenDay)
+      const clearWindow = () => { j.arriveAfter = null; j.arriveBefore = null; delete j.timeWhich; };
       if (!r.carry) {
         j.status = 'dropped'; j.droppedOn = day.date; j.droppedReason = r.reason || '';
         day.carried.push({ jobId: j.id, mode: 'dropped', reason: r.reason, before });
       } else if (r.type === 'delivery' && r.collectedAll && j.deliveryPlaceId) {
         // collected but not delivered: tomorrow it is an in-hand deliver-only job (notes / urgent kept, reason attached)
-        j.pickups = []; j.inHandItem = r.item; j.carryReason = r.reason || ''; j.carriedFrom = day.date;
+        j.pickups = []; j.inHandItem = r.item; j.carryReason = r.reason || ''; j.carriedFrom = day.date; clearWindow();
         day.carried.push({ jobId: j.id, mode: 'inhand', reason: r.reason, before });
       } else {
-        j.carryReason = r.reason || ''; j.carriedFrom = day.date;
+        j.carryReason = r.reason || ''; j.carriedFrom = day.date; clearWindow();
         day.carried.push({ jobId: j.id, mode: 'keep', reason: r.reason, before });
       }
       changed.push(j);
@@ -1007,6 +1011,10 @@
       delete j.droppedOn; delete j.droppedReason;
       if (c.before.carryReason) j.carryReason = c.before.carryReason; else delete j.carryReason;
       if (c.before.carriedFrom) j.carriedFrom = c.before.carriedFrom; else delete j.carriedFrom;
+      if ('arriveAfter' in c.before) { // block AH: the window a carry cleared (records closed before block AH have none to restore)
+        j.arriveAfter = c.before.arriveAfter || null; j.arriveBefore = c.before.arriveBefore || null;
+        if (c.before.timeWhich) j.timeWhich = c.before.timeWhich; else delete j.timeWhich;
+      }
       changed.push(j);
     });
     day.carried = [];

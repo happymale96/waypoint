@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'b1284b0b'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '8f6dce09'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1512,6 +1512,75 @@
     if (!m.coords) m.coords = {};
     m.stopIds.forEach((pid) => { if (m.coords[pid]) return; const p = S.places[pid] || (S.plan && S.plan.ctx.places[pid]) || S.places[baseId(pid)]; if (p && p.lat != null) m.coords[pid] = { lat: p.lat, lng: p.lng }; });
   }
+  // block AH (road notes 87 / 91): a plan timed exactly as retimeNow would time it (lunch break, live origin), NOT saved: the
+  // Alternatives cards. Untimed when it throws.
+  function timedView(plan) {
+    try {
+      const from = lastDoneIdx(plan), now = Date.now();
+      const at = from < 0 ? Math.max(now, Date.parse(S.plan.ctx.departAtISO)) : now;
+      return timedPlan(plan, from, iso(at), originFor(plan, at));
+    } catch (e) { return plan; }
+  }
+  // "Use this plan" (block AH): PLAN checked only #1 (and #2) live; the picked plan's legs are asked of TomTom at their planned
+  // departures (an answer of the last 10 min for a departure within 10 min is reused: S.tt.recent), written into the plan's table,
+  // then the plan is re-timed (lunch in) and saved (pickAlt; useAlt is the Avoid lunch card's). No key, TomTom out, Matrix mode or an order on estimates: re-timed only.
+  async function pickAlt(i) {
+    const P = S.plan;
+    if (!P || S.busy || !P.result || !P.result.plans[i]) return;
+    P.idx = i; P.alt = null;
+    S.busy = true;
+    render();
+    try { await checkPicked(); } catch (e) { /* the stored figures stay */ }
+    finally {
+      S.busy = false;
+      retimeNow();
+      await savePlan();
+      render();
+    }
+  }
+  async function checkPicked() {
+    const P = S.plan, plan = curPlan(), m = plan && plan.model;
+    if (!m || !Array.isArray(m.stopIds) || !m.matrices || m.matrices.length !== 1) return;
+    if (!S.settings.tomtomKey || ttService() === 'matrix' || S.tt.down || (P.provider && (P.provider.estimatedOrder || P.provider.estimated))) return;
+    const q = timedView(plan), k = m.stopIds.length;
+    const pend = q.stops.filter((x) => !x.status && !x.fuel && m.stopIds.indexOf(x.placeId) >= 0);
+    if (!pend.length) return;
+    const from = lastDoneIdx(q), now = Date.now();
+    let at = from < 0 ? Math.max(now, Date.parse(P.ctx.departAtISO)) : now;
+    const node = (ix) => (ix === 0 ? nodeOf('__start__', m.start, null) : ix === k + 1 ? nodeOf('__end__', P.ctx.end, P.ctx.end && P.ctx.end.id)
+      : nodeOf(m.stopIds[ix - 1], Solver.placeOf(P.ctx.places, m.stopIds[ix - 1]) || S.places[baseId(m.stopIds[ix - 1])], baseId(m.stopIds[ix - 1])));
+    const L = q.lunch, legs = [];
+    let prev = 0;
+    pend.concat([null]).forEach((x) => {
+      const ix = x ? m.stopIds.indexOf(x.placeId) + 1 : k + 1;
+      let dep = at;
+      if (L && L.endMs != null && (L.beforePlaceId === (x ? x.placeId : null))) dep = Math.max(dep, L.endMs);
+      const a = node(prev), b = node(ix);
+      if (!(a.pid != null && a.pid === b.pid)) legs.push({ i: prev, j: ix, a, b, at: dep });
+      if (x) at = x.departAt;
+      prev = ix;
+    });
+    if (!legs.length) return;
+    const sess = S.tt.planSess = TT.planSession();
+    banner('Getting travel times…', 'busy');
+    try {
+      const got = await TT.checkLegs(legs.map((l) => ({ a: l.a, b: l.b, at: l.at })), planFetch(sess), S.mem, Date.now(),
+        { onProgress: (d, n) => { if (n > 4) banner('Getting travel times ' + d + ' of ' + n + '…', 'busy'); }, seen: sess.learned });
+      const sl = m.matrices[0];
+      legs.forEach((l, n) => {
+        const v = got.values[n];
+        if (!v) return;
+        sl.m[l.i][l.j] = v.s;
+        if (sl.d && v.m != null) sl.d[l.i][l.j] = v.m;
+        if (sl.est) sl.est[l.i][l.j] = false;
+      });
+      saveMemory();
+    } finally {
+      banner(null);
+      if (S.tt.planSess === sess) S.tt.planSess = null;
+    }
+  }
+
   function retimeNow() { // also with nothing left to visit: the end arrival is then re-timed (from the last done stop, or the live origin)
     const P = S.plan, plan = curPlan();
     if (!plan) return false;
@@ -2364,14 +2433,20 @@
     v.append(h('button', { class: 'end-day', id: 'routeEndDay', onclick: endDayTap }, 'End day'));
     v.append(h('button', { class: 'text-btn', id: 'clearPlan', onclick: () => { if (confirm('Clear the current plan? Stops marked done will be forgotten.')) clearPlan(); } }, 'Clear plan'));
 
-    // alternatives
+    // alternatives (block AH, road notes 87 / 90 / 91): each card's times as the Route tab would show them (the same re-time, lunch
+    // break in); the list stays open across re-renders until he closes it (S.altOpen, memory only); "Use this plan" checks the
+    // picked plan's legs live before it shows (pickAlt)
     if (r.plans.length > 1) {
-      v.append(h('details', null, h('summary', null, 'Alternatives (' + (r.plans.length - 1) + ')'),
-        r.plans.map((alt, i) => i === P.idx ? null : h('div', { class: 'card' },
-          h('div', { class: 'row spread' }, h('b', null, 'Plan ' + (i + 1) + ' · ' + Solver.formatDuration(alt.totalSec)), h('span', { class: 'times' }, '→ ' + fmt(alt.endArrival))),
-          h('div', { class: 'muted' }, alt.order.map((id) => dName(pName(id))).join(' → ')),
-          alt.violations.length ? h('div', { class: 'chip closed' }, alt.violations.length + ' window issue(s)') : null,
-          h('button', { class: 'small', style: 'margin-top:8px', onclick: () => { P.idx = i; render(); } }, 'Use this plan')))));
+      v.append(h('details', { id: 'altList', open: S.altOpen ? true : null, ontoggle: (e) => { S.altOpen = !!e.target.open; } }, h('summary', null, 'Alternatives (' + (r.plans.length - 1) + ')'),
+        r.plans.map((alt0, i) => {
+          if (i === P.idx) return null;
+          const alt = timedView(alt0);
+          return h('div', { class: 'card alt-plan', 'data-alt': String(i) },
+            h('div', { class: 'row spread' }, h('b', null, 'Plan ' + (i + 1) + ' · ' + Solver.formatDuration(alt.totalSec)), h('span', { class: 'times' }, '→ ' + fmt(alt.endArrival))),
+            h('div', { class: 'muted' }, alt.order.map((id) => dName(pName(id))).join(' → ')),
+            alt.violations.length ? h('div', { class: 'chip closed' }, alt.violations.length + ' window issue(s)') : null,
+            h('button', { class: 'small', style: 'margin-top:8px', disabled: !!S.busy, onclick: () => pickAlt(i) }, 'Use this plan'));
+        })));
     }
   }
 
@@ -3563,7 +3638,7 @@
       if (busy || nOf(k, pt) >= MAXK) return;
       Camera.open(k, {
         label: k === 'do' ? (pt === 'collect' ? collDoLabel : doLabel) : 'Item photo', max: MAXK, count: (kk) => nOf(kk, pt),
-        onOpened: (ms, info) => { PT.cam.push({ k, ms: Proof.msOf(ms), step: info && info.step != null ? info.step : null }); }, // block AG
+        onOpened: (ms, info) => { PT.cam.push(Object.assign({ k, ms: Proof.msOf(ms), step: info && info.step != null ? info.step : null }, info && info.lens ? { lens: info.lens } : {})); }, // block AH: + the lens (92) // block AG
         onShot: async (blob, kk, src) => { const at = Date.now(); if (src && src.shotMs != null) PT.shots.push({ k: kk, ms: Proof.msOf(src.shotMs), from: src.from || null }); if (kk === 'do') await doShot(blob, at, Camera.view(), pt); else await addPhoto(blob, 'item', at, src, true, pt); },
         onFallback: (kk) => pickFile(kk, pt), // inside the tap: the file input opens the phone's camera app
         onGallery: k === 'do' ? () => { galleryPart = pt || 'deliver'; galleryIn.value = ''; galleryIn.click(); } : null, // inside the tap

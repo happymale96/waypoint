@@ -135,6 +135,12 @@
     kids.flat().forEach((c) => { if (c != null) e.append(c.nodeType ? c : root.document.createTextNode(String(c))); });
     return e;
   }
+  // block AH (road note 92, diagnostic only): the camera list as this open saw it - before the stream (devs0: what the lens choice
+  // used) and after it (devs1) - each {i (index among video inputs), label}; the lens asked for (want, its label; null = none picked:
+  // the facing-mode chain) and the lens that opened (got, the track's label). Into proofTimes (Export JSON); nothing on screen.
+  const devList = (devices) => videoInputs(devices).map((d, i) => ({ i, label: String(d.label || '') }));
+  const lensInfo = (st) => ({ devs0: st.devs0 || [], devs1: st.devs1 || [], want: st.wantLabel != null ? st.wantLabel : null,
+    got: st.track && st.track.label != null ? String(st.track.label) : null });
   function forgetLens() { try { root.localStorage.removeItem(LENS_KEY); } catch (e) { /* ignore */ } } // item 68: the old remembered lens goes
   const stopStream = (s) => { if (s) s.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* ignore */ } }); };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -228,7 +234,7 @@
       if (st.closed) return;
       const p = (async () => {
         let want = preferId || null;
-        if (!want) { try { const l = lensFor(md && md.enumerateDevices ? await md.enumerateDevices() : [], kind); want = l ? l.deviceId : null; } catch (e) { want = null; } }
+        if (!want) { try { const d0 = md && md.enumerateDevices ? await md.enumerateDevices() : []; if (!st.opened) st.devs0 = devList(d0); const l = lensFor(d0, kind); want = l ? l.deviceId : null; st.wantLabel = l ? String(l.label || '') : null; } catch (e) { want = null; } }
         if (st.closed || cur !== st) return;
         const r = await acquire(md, want);
         if (st.closed || cur !== st) { stopStream(r.stream); return; }
@@ -242,10 +248,11 @@
         msg.hidden = true;
         try {
           const devs = md.enumerateDevices ? await md.enumerateDevices() : [];
+          if (!st.opened) st.devs1 = devList(devs);
           sw.hidden = backDevices(devs).length < 2;
         } catch (e) { sw.hidden = true; }
         paint();
-        if (!st.opened) { st.opened = true; try { if (H.onOpened) H.onOpened(tnow() - t0, { step: st.step }); } catch (e) { /* never block the camera */ } }
+        if (!st.opened) { st.opened = true; try { if (H.onOpened) H.onOpened(tnow() - t0, { step: st.step, lens: lensInfo(st) }); } catch (e) { /* never block the camera */ } }
       })();
       st.starting = p;
       await p;
@@ -310,5 +317,5 @@
   const refresh = () => { if (cur && cur.paint) cur.paint(); }; // the counter again (photos added from the gallery)
   const lastStill = () => (cur && cur.last ? Object.assign({}, cur.last) : null);
 
-  return { LENS_KEY, STILL_MAX, STILL_MIN, STILL_DO, STILL_ITEM, stillMaxFor, lensFor, isMainLabel, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
+  return { devList, LENS_KEY, STILL_MAX, STILL_MIN, STILL_DO, STILL_ITEM, stillMaxFor, lensFor, isMainLabel, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
 });

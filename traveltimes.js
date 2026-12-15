@@ -609,12 +609,17 @@
     let checkRequests = 0, checks = 0, solves = 1;
     const base = { start: input.start, end: input.end, jobs: input.jobs, places: input.places, departAtISO: input.departAtISO, noDetour: !!input.noDetour, respectClosedWindows: !!input.respectClosedWindows };
     const timing = [{ departAt: input.departAtISO, m: tab.m.map((r) => r.slice()), d: tab.d.map((r) => r.slice()), est: tab.est.map((r) => r.slice()) }];
-    const solveOn = (m) => Solver.solve(Object.assign({}, base, { matrices: [{ departAt: input.departAtISO, m, d: tab.d, est: tab.est }] }));
     let res, matrices = timing, ratio = 0, runnerUpReq = 0;
     const runnerUp = { checked: false, switched: false, requests: 0 };
     const timedOf = (p) => { // the lunch break applied the same way the legs are timed (untimed when it throws)
       if (!o.timed) return p;
       try { return o.timed(Solver.retime(p, -1, input.departAtISO)); } catch (e) { return p; }
+    };
+    // block AH (road notes 87 / 91): the solver ranks its top plans without the lunch break; they are ranked again with it, so the
+    // plan checked live (#1) and the runner-up (#2) are the best two once lunch is in
+    const solveOn = (m) => {
+      const r = Solver.solve(Object.assign({}, base, { matrices: [{ departAt: input.departAtISO, m, d: tab.d, est: tab.est }] }));
+      return o.timed && !r.error && r.plans && r.plans.length > 1 ? Object.assign({}, r, { plans: rankTimed(r.plans, timedOf) }) : r;
     };
     if (tab.estimated || tab.down) res = solveOn(tab.ord);
     else { // a live table (5 stops or fewer) is checked the same way: each chosen leg at its planned departure
@@ -677,8 +682,25 @@
         }
       }
     }
-    if (!res.error) res = Object.assign({}, res, { plans: res.plans.map((p) => Solver.evaluate(Object.assign({}, base, { matrices }), p.order)) });
+    if (!res.error) {
+      const ps = res.plans.map((p) => Solver.evaluate(Object.assign({}, base, { matrices }), p.order));
+      // #1 stays the plan chosen and checked; the alternatives follow in order on the same table, lunch in (block AH)
+      res = Object.assign({}, res, { plans: o.timed && ps.length > 2 ? [ps[0]].concat(rankTimed(ps.slice(1), timedOf)) : ps });
+    }
     return { res, matrices, estimated: tab.estimated || !!tab.down, requests: tab.requests + checkRequests + runnerUpReq, tableRequests: tab.requests, checkRequests, checks, solves, ratio, runnerUp, live, bucket, down: tab.down, stopIds: bs.stopIds };
+  }
+  // Block AH: plans in the order of their times with the lunch break in (timedOf(plan) -> the timed plan): fewer missed windows,
+  // then less lateness, then the earlier end; a tie keeps the solver's order. Returns the same plan objects, reordered.
+  function rankTimed(plans, timedOf) {
+    const cnt = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
+    const keyed = plans.map((p, n) => {
+      let q = p;
+      try { q = timedOf(p) || p; } catch (e) { q = p; }
+      const end = Number(q.endArrival);
+      return { p, n, v: cnt(q.violations), l: Number(q.lateSec) || 0, e: isFinite(end) ? end : Infinity };
+    });
+    keyed.sort((a, b) => a.v - b.v || a.l - b.l || a.e - b.e || a.n - b.n);
+    return keyed.map((x) => x.p);
   }
   // The runner-up replaces #1 only when ALL hold: it ends strictly more than 60 s earlier, it is no later past a window
   // (lateSec) and it misses no more windows. p = {endArrival (ms), lateSec, violations (list or count)} -> {switched, saveSec}.
@@ -703,7 +725,7 @@
     BUCKETS, LABEL, MAX_SAMPLES, SNAP_M, CONCURRENCY, CHECK_RATIO, SWITCH_MIN_SEC, FULL_REFRESH_MAX, LIVE_TABLE_MAX, ORIGIN, END,
     bucketOf, bucketDepart, planBucket, minOfDay,
     emptyMemory, memKey, medianSample, mytDate, addSample, learned, pairCount, normaliseMemory, sampleOf, remember, learnedLine,
-    planSession, tally, sessionFetch, recentStore, runnerUpWins, knownLeg, fasterText, RECENT_MS, bannerText, LEARNED_CLEAR_FLAG, clearSamples, runLearnedClearOnce,
+    planSession, tally, sessionFetch, recentStore, runnerUpWins, rankTimed, knownLeg, fasterText, RECENT_MS, bannerText, LEARNED_CLEAR_FLAG, clearSamples, runLearnedClearOnce,
     snap, neededPairs, runFetches, buildTable, checkLegs, twoStep, planRoute, agreement, nextCandidates, lookAhead, decide, reorderText, reorderStops, moveStop, missingOrderLegs, solverAdapter,
   };
 });

@@ -211,6 +211,8 @@ async function rest({ ev, waitFor, click, offsite }) {
   console.log('  info ' + JSON.stringify(e));
   check(L.length === 1 && e.stop === 'deliver' && e.add === false && typeof e.id === 'string' && e.at === '2026-11-26T06:01:00.000Z', 'one entry: this proof, a delivery sheet, opened at the pinned time', { id: e.id, stop: e.stop, at: e.at });
   check(e.cam.length === 2 && e.cam.map((c) => c.k).join() === 'item,do' && e.cam.every((c) => whole(c.ms)), 'camera opened twice (item, do), each in whole ms', e.cam);
+  // block AH (road note 92, diagnostic): each open also carries the camera list before / after the stream, the lens asked for and the one opened
+  check(e.cam.every((c) => c.lens && Array.isArray(c.lens.devs0) && Array.isArray(c.lens.devs1) && c.lens.devs1.length >= 1 && c.lens.devs1.every((d) => Number.isInteger(d.i) && typeof d.label === 'string') && typeof c.lens.got === 'string' && c.lens.got.length > 0 && 'want' in c.lens), 'block AH: each camera open records the lens (devs0, devs1, want, got)', e.cam.map((c) => c.lens));
   check(e.shots.length === 2 && e.shots.map((c) => c.k).join() === 'item,do' && e.shots.every((c) => whole(c.ms) && (c.from === 'photo' || c.from === 'frame')), 'two shutters (item, do), each in whole ms with its source', e.shots);
   check(e.corners.length === 1 && e.corners[0].source === 'ml' && whole(e.corners[0].ms) && whole(e.corners[0].waitMs), 'one corner find: from the page finder, find and wait in whole ms', e.corners);
   check(e.prep.length === 2 && e.prep.every((p) => p.ok === true && whole(p.ms) && whole(p.waitMs)) && e.prep.map((p) => p.k).sort().join() === 'do,item', 'two preparations (item, do): work and queue wait', e.prep);

@@ -223,6 +223,8 @@ button.link-btn { min-height: 36px; height: auto; padding: 0 6px; border: 0; bac
 button.end-day { width: 100%; margin: 8px 0 0; min-height: 44px; }
 .card.stop.compact button.undo { flex: none; min-height: 32px; height: 32px; padding: 0 10px; font-size: 13px; }
 .card.job .job-notes.carried { color: var(--collect-ink); font-weight: 600; }
+/* block AH (road note 89, his pick E): the time window on a job row's line 2 stands out - teal on a tint, bold; no line grows */
+.card.job .win { color: var(--deliver-ink); background: var(--deliver-tint); font-weight: 700; border-radius: 4px; padding: 0 4px; }
 .sheet.summary { max-width: 640px; }
 .sum-sub { margin: 0 0 6px; }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0; }
