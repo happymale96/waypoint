@@ -4,6 +4,9 @@ import { Miniflare } from 'miniflare';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const src = fs.readFileSync(here + '../src/worker.js', 'utf8');
@@ -65,10 +68,10 @@ async function outside(request) {
   return J({}, 599);
 }
 
-const make = (bindings) => new Miniflare({
-  modules: [{ type: 'ESModule', path: 'worker.js', contents: src }], compatibilityDate: '2026-07-01',
+const make = (bindings, code, persist) => new Miniflare(Object.assign({
+  modules: [{ type: 'ESModule', path: 'worker.js', contents: code || src }], compatibilityDate: '2026-07-01',
   durableObjects: { RELAY: { className: 'Relay', useSQLite: true } }, bindings, outboundService: outside,
-});
+}, persist ? { durableObjectsPersist: persist } : {}));
 const FULL = { HOLD_MS: String(HOLD), RELAY_KEY: KEY, NOTION_TOKEN: 'ntn_test', FCM_KEY: JSON.stringify(SA), CONFIG: JSON.stringify({ statuses: STATUSES, supplier: 'supplier' }) };
 let mf = make(FULL);
 const B = 'https://relay.test';
@@ -84,7 +87,7 @@ const hook = async (obj, token = VT, path = HOOK) => {
   return r.status;
 };
 const ev = (type, id, props) => ({ id: crypto.randomUUID(), type, entity: { id, type: 'page' }, data: Object.assign({ parent: { id: DS, type: 'data_source' } }, props ? { updated_properties: props } : {}) });
-const log = async () => (await getj('/phone/changes?since=0.5')).j;
+const log = async () => (await getj('/phone/changes?since=1')).j;
 const kinds = (l, from) => l.changes.filter((c) => c.seq > from).map((c) => c.kind + (c.push ? '' : '-quiet'));
 
 try {
@@ -97,6 +100,21 @@ try {
   let st = (await getj('/status')).j;
   HOOK = new URL(st.hookUrl).pathname;
   check('fresh status', st.webhook === 'not set up' && st.notionToken === 'set' && st.phone === 'not registered yet' && st.lastError === 'none' && /^\/notion\/[0-9a-f]{40}$/.test(HOOK), st);
+
+  // 1b. Browser doors (CORS): the app's web view may call the keyed API, other pages may not
+  const opt = (p, origin) => mf.dispatchFetch(B + p, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization' } });
+  let o = await opt('/phone/changes?since=0', 'https://localhost');
+  check('preflight from the app is answered', o.status === 204 && o.headers.get('access-control-allow-origin') === 'https://localhost' && /authorization/.test(o.headers.get('access-control-allow-headers') || ''), o.status);
+  o = await opt('/phone/changes?since=0', 'https://evil.example');
+  check('preflight from another page is refused', o.status === 403 && !o.headers.get('access-control-allow-origin'), o.status);
+  o = await opt('/notion/' + '0'.repeat(40), 'https://localhost');
+  check('no preflight for the webhook door', o.status === 403, o.status);
+  o = await mf.dispatchFetch(B + '/phone/changes?since=0', { headers: { origin: 'https://localhost', authorization: 'Bearer ' + KEY } });
+  check('keyed answer carries the allow header', o.status === 200 && o.headers.get('access-control-allow-origin') === 'https://localhost'); await o.text();
+  o = await mf.dispatchFetch(B + '/phone/changes?since=0', { headers: { origin: 'https://localhost' } });
+  check('a refused call is still readable by the app (401 with the header)', o.status === 401 && o.headers.get('access-control-allow-origin') === 'https://localhost'); await o.text();
+  o = await mf.dispatchFetch(B + '/phone/changes?since=0', { headers: { origin: 'https://evil.example', authorization: 'Bearer ' + KEY } });
+  check('another page gets no allow header', !o.headers.get('access-control-allow-origin')); await o.text();
 
   // 2. Webhook handshake and signature
   check('wrong webhook address', (await hook({ verification_token: 'x' }, null, '/notion/' + '0'.repeat(40))) === 404);
@@ -114,8 +132,12 @@ try {
   st = (await getj('/status')).j;
   check('statuses matched against the schema', st.statuses === '3 of 4 found' && /rows in your statuses: 2$/.test(st.lastSweep), st);
   let first = (await getj('/phone/changes?since=0')).j;
-  check('first sync lists current rows', first.first && first.ready && first.rows.length === 2 && first.seq === 0 && first.rows.find((x) => x.pageId === 'p2').supplier === 'IN OFFICE Relay 24V', first);
+  check('first sync lists current rows; the counter starts at 1 after the baseline', first.first && first.ready && first.rows.length === 2 && first.seq === 1 && first.rows.every((x) => x.tracking === '') && first.rows.find((x) => x.pageId === 'p2').supplier === 'IN OFFICE Relay 24V', first);
   check('nothing logged at baseline', st.changes.length === 0);
+  let x0 = (await getj('/phone/changes?since=1')).j;
+  check('since 1 right after the baseline: no first sync, no changes', x0.first === false && x0.changes.length === 0 && x0.seq === 1, x0);
+  x0 = (await getj('/phone/changes?since=0.5')).j;
+  check('a since the log cannot answer is told to sync afresh', x0.first === true && x0.rows.length === 2, x0);
 
   // 4. Phone registers; a new row: two edits, one push, after the hold
   check('short phone token refused', (await post('/phone/token', { token: 'x' })).j.ok === false);
@@ -136,19 +158,19 @@ try {
   const m = W.sends[0] && W.sends[0].b.message;
   check('push text', m && m.notification.title === 'Notion: 1 change' && m.notification.body === 'New: Hose Maker hose 3m → Delta' && m.token === 'fcm-device-token-0123456789abcdef' && m.android.notification.channel_id === 'from_notion' && m.android.notification.visibility === 'PRIVATE', m);
   check('push went to the right project with the token', W.sends[0].path === '/v1/projects/proj-test/messages:send' && W.sends[0].auth === 'Bearer ya29.test' && W.jwtOk === true && W.tokenReqs === 1);
-  let l = await log(); check('logged as New', l.seq === 1 && l.changes[0].kind === 'new' && l.changes[0].pageId === 'p4', l);
+  let l = await log(); check('logged as New', l.seq === 2 && l.changes[0].kind === 'new' && l.changes[0].pageId === 'p4', l);
 
   // 5. Tracking-only edit: dropped with no Notion request
   W.req.length = 0;
   await hook(ev('page.properties_updated', 'p4', ['trk1']));
   await sleep(HOLD + 400);
-  check('tracking edit dropped without a fetch', W.req.length === 0 && W.sends.length === 1 && (await log()).seq === 1, W.req);
+  check('tracking edit dropped without a fetch', W.req.length === 0 && W.sends.length === 1 && (await log()).seq === 2, W.req);
   await hook(ev('page.properties_updated', 'p4', ['st:1']));
   await sleep(HOLD + 400);
-  check('status id matched after decoding, no change made', W.req.includes('GET /v1/pages/p4') && (await log()).seq === 1, W.req);
+  check('status id matched after decoding, no change made', W.req.includes('GET /v1/pages/p4') && (await log()).seq === 2, W.req);
 
   // 6. The change rules
-  let seq = 1;
+  let seq = 2;
   const edit = async (id, f, type = 'page.properties_updated') => { if (f) f(W.pages.get(id)); await hook(ev(type, id)); await sleep(HOLD + 500); const x = await log(); const k = kinds(x, seq); seq = x.seq; return { k, x }; };
   let e = await edit('p1', (p) => { p.properties.Customer.title = [{ plain_text: 'Alpha Niza' }]; });
   check('customer edit -> Changed', e.k.join() === 'changed' && e.x.changes.at(-1).was.customer === 'Alpha Yusrie', e.k);
@@ -193,6 +215,9 @@ try {
   check('scheduled sweep sees a row that left', k.join() === 'removed' && x.changes.at(-1).pageId === 'p5', k);
   r = await post('/check-notion'); x = await log();
   check('a second sweep changes nothing', r.j.changes === 0 && x.seq === seq);
+  W.pages.get('p6').properties['Tracking '].rich_text = [{ plain_text: 'SF1234567890' }];
+  r = await post('/check-notion'); x = await log();
+  check('a tracking number alone is no change, but the phone can read it', r.j.changes === 0 && x.seq === seq && (await getj('/phone/changes?since=0')).j.rows.find((y) => y.pageId === 'p6').tracking === 'SF1234567890' && x.tracking.p6 === 'SF1234567890', x.tracking);
   check('later sync gets only later changes', (await getj('/phone/changes?since=' + (seq - 1))).j.changes.length === 1 && (await getj('/phone/changes?since=' + seq)).j.changes.length === 0);
   check('a since beyond the log falls back to first sync', (await getj('/phone/changes?since=99999')).j.first === true);
 
@@ -201,7 +226,7 @@ try {
   const v = W.sends.at(-1).b;
   check('Google check is a dry run to a topic', r.j.ok === true && v.validate_only === true && v.message.topic === 'relaycheck' && !v.message.token && W.tokenReqs === 2, v);
   st = (await getj('/status')).j;
-  check('status after a working day', /^set, accepted by Google /.test(st.google) && /^registered /.test(st.phone) && st.lastError === 'none' && st.sentToday === W.sends.filter((s) => !s.b.validate_only).length && st.changes.length === seq && st.changes[0].line === 'Removed: Old edit → Epsilon' && /^\d{1,2} [A-Z][a-z]{2} \d{1,2}:\d\d (am|pm)$/.test(st.changes[0].at), st);
+  check('status after a working day', /^set, accepted by Google /.test(st.google) && /^registered /.test(st.phone) && st.lastError === 'none' && st.sentToday === W.sends.filter((s) => !s.b.validate_only).length && st.changes.length === seq - 1 && st.changes[0].line === 'Removed: Old edit → Epsilon' && /^\d{1,2} [A-Z][a-z]{2} \d{1,2}:\d\d (am|pm)$/.test(st.changes[0].at), st);
   check('status move shows the new status', st.changes.some((c) => c.line === 'Changed: Motor House 1HP → Omega · now: Mine To SEND'), st.changes.map((c) => c.line));
 
   // 9. Failures
@@ -215,6 +240,31 @@ try {
   check('no phone, no push, change logged', e.k.join() === 'changed' && W.sends.length === n);
   W.searchCount = 2;
   await mf.dispose();
+  W.searchCount = 1;
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-persist-'));
+    let old = '';
+    try { old = execFileSync('git', ['show', '4e55005:tools/relay/src/worker.js'], { cwd: here, encoding: 'utf8' }); } catch (e) { old = ''; }
+    if (!old) check('build 1a-3 found in git for the upgrade test', false);
+    else {
+      put('p7', 'Theta', 'Mine To Collect', 'Parcel', 3600e3);
+      W.pages.get('p7').properties['Tracking '].rich_text = [{ plain_text: 'SF999' }];
+      mf = make(FULL, old, dir);
+      await post('/check-notion');
+      check('1a-3 knows no tracking', (await getj('/phone/changes?since=0')).j.rows.every((y) => y.tracking === undefined));
+      await mf.dispose();
+      mf = make(FULL, src, dir);
+      const a = (await getj('/phone/changes?since=0')).j;
+      check('1a-3 left the counter at 0: 1a-4 moves it to 1', a.seq === 1 && (await getj('/phone/changes?since=1')).j.first === false, a.seq);
+      W.req.length = 0;
+      await post('/check-notion');
+      const b = (await getj('/phone/changes?since=0')).j;
+      check('1a-4 reads the columns again at once: Tracking arrives', W.req.includes('POST /v1/search') && b.rows.find((y) => y.pageId === 'p7').tracking === 'SF999', { req: W.req, rows: b.rows });
+      await mf.dispose();
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  W.searchCount = 2;
 
   mf = make(FULL);
   r = await post('/check-notion');

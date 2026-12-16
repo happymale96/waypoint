@@ -3,7 +3,9 @@
 // No secret, place name or Notion text lives in this file.
 import { DurableObject } from 'cloudflare:workers';
 
-const BUILD = '1a-3';
+const BUILD = '1a-4';
+// Pages allowed to call the keyed API from a browser: the app's web view and the app's site.
+const ORIGINS = ['https://localhost', 'https://happymale96.github.io'];
 const NOTION = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2025-09-03';
 const LOG_MAX = 200;
@@ -46,7 +48,7 @@ function configOf(env) {
     const c = JSON.parse(env.CONFIG || '');
     const statuses = (c.statuses || []).map(norm).filter(Boolean);
     if (!statuses.length) return null;
-    return { statuses, supplier: c.supplier || 'Supplier' };
+    return { statuses, supplier: c.supplier || 'Supplier', tracking: c.tracking || 'Tracking' };
   } catch (e) { return null; }
 }
 const lineOf = (c) => ({ new: 'New', changed: 'Changed', removed: 'Removed' })[c.kind] + ': ' + (c.supplier || '(no supplier text)') + ' → ' + (c.customer || '(no customer)') + (c.statusOnly ? ' · now: ' + c.status : '');
@@ -157,7 +159,13 @@ export class Relay extends DurableObject {
   }
   async source(force) {
     let ds = await this.s.get('ds');
-    if (ds && !force && Date.now() - ds.at < DS_TTL) return ds;
+    if (ds && !force && Date.now() - ds.at < DS_TTL && ds.build === BUILD) return ds;
+    const old = ds;
+    try { return await this.readSource(); }
+    catch (e) { if (old && !force && Date.now() - old.at < DS_TTL) return old; throw e; } // a new build whose re-read failed keeps working; it tries again next time
+  }
+  async readSource() {
+    let ds;
     const cfg = configOf(this.env);
     if (!cfg) throw new Error('Statuses to follow are not set');
     const found = await this.napi('POST', '/search', { filter: { property: 'object', value: 'data_source' }, page_size: 10 });
@@ -166,15 +174,16 @@ export class Relay extends DurableObject {
     const schema = await this.napi('GET', '/data_sources/' + list[0].id);
     if (!schema) throw new Error('Notion database not readable');
     const props = schema.properties || {};
-    let title = null, status = null, supplier = null;
+    let title = null, status = null, supplier = null, tracking = null;
     for (const [name, p] of Object.entries(props)) {
       if (p.type === 'title') title = { name, id: p.id };
       if (p.type === 'status' && !status) status = { name, id: p.id, options: ((p.status && p.status.options) || []).map((o) => o.name) };
       if (p.type === 'rich_text' && norm(name) === norm(cfg.supplier)) supplier = { name, id: p.id };
+      if (p.type === 'rich_text' && norm(name) === norm(cfg.tracking)) tracking = { name, id: p.id };
     }
     if (!title || !status || !supplier) throw new Error('Notion columns not found (title / status / supplier)');
     const follow = status.options.filter((o) => cfg.statuses.includes(norm(o)));
-    ds = { at: Date.now(), id: list[0].id, title, status: { name: status.name, id: status.id }, supplier, follow, wanted: cfg.statuses.length, watch: [title.id, 'title', status.id, supplier.id] };
+    ds = { at: Date.now(), build: BUILD, id: list[0].id, title, status: { name: status.name, id: status.id }, supplier, tracking, follow, wanted: cfg.statuses.length, watch: [title.id, 'title', status.id, supplier.id] };
     await this.s.put('ds', ds);
     return ds;
   }
@@ -190,6 +199,8 @@ export class Relay extends DurableObject {
       status,
       customer: clip(plain(pr[ds.title.name].title)),
       supplier: clip(plain(pr[ds.supplier.name] && pr[ds.supplier.name].rich_text)),
+      // never watched and never a change by itself: the phone reads it to tell a courier parcel from a supplier pickup
+      tracking: ds.tracking ? clip(plain(pr[ds.tracking.name] && pr[ds.tracking.name].rich_text), 60) : '',
       mine: ds.follow.map(norm).includes(norm(status)),
       edited: Date.parse(page.last_edited_time) || 0,
     };
@@ -204,7 +215,7 @@ export class Relay extends DurableObject {
     const key = 'row:' + pageId;
     const old = await this.s.get(key);
     const was = !!(old && old.mine), is = !!(cur && cur.mine);
-    const mk = (kind, r, extra) => changes.push(Object.assign({ kind, pageId, supplier: r.supplier, customer: r.customer, status: r.status, push: true }, extra));
+    const mk = (kind, r, extra) => changes.push(Object.assign({ kind, pageId, supplier: r.supplier, customer: r.customer, status: r.status, tracking: r.tracking || '', push: true }, extra));
     if (!was && is) mk('new', cur);
     else if (was && !is) mk('removed', old, { now: cur ? cur.status : 'deleted' });
     else if (was && is) {
@@ -255,7 +266,7 @@ export class Relay extends DurableObject {
           seen.add(page.id);
           if (pending[page.id]) continue;
           const old = await this.s.get('row:' + page.id);
-          if (old && old.status === cur.status && old.customer === cur.customer && old.supplier === cur.supplier) continue;
+          if (old && old.status === cur.status && old.customer === cur.customer && old.supplier === cur.supplier) { if ((old.tracking || '') !== cur.tracking) await this.s.put('row:' + page.id, cur); continue; }
           if (!st.baselined) { await this.s.put('row:' + page.id, cur); continue; }
           if (cur.edited + this.holdMs > now) { pending[page.id] = { due: cur.edited + this.holdMs, tries: 0 }; held = true; continue; }
           await this.apply(page.id, cur, changes);
@@ -272,6 +283,7 @@ export class Relay extends DurableObject {
       }
       if (held) { const p2 = Object.assign((await this.s.get('pending')) || {}, pending); await this.s.put('pending', p2); await this.arm(p2); }
       await this.stat({ baselined: true, lastSweep: now, sweepRows: seen.size, lastError: '', lastErrorAt: 0 });
+      if (!((await this.s.get('seq')) > 0)) await this.s.put('seq', 1);
       await this.record(changes);
       if (!changes.length) await this.flush();
       return { ok: true, rows: seen.size, changes: changes.length };
@@ -342,15 +354,20 @@ export class Relay extends DurableObject {
     return { ok: true };
   }
   async changesSince(since) {
-    const seq = (await this.s.get('seq')) || 0;
     const st = await this.stat();
-    if (!(since > 0) || since > seq) {
+    let seq = (await this.s.get('seq')) || 0;
+    if (st.baselined && !(seq > 0)) { seq = 1; await this.s.put('seq', 1); }
+    const log = (await this.s.get('log')) || [];
+    const stored = await this.s.list({ prefix: 'row:' });
+    const tracking = {};
+    for (const [k, r] of stored) if (r.tracking) tracking[k.slice(4)] = r.tracking;
+    const tooOld = since > 0 && since < seq && (log.length ? log[0].seq > since + 1 : true);
+    if (!(since > 0) || since > seq || tooOld) {
       const rows = [];
-      for (const [k, r] of await this.s.list({ prefix: 'row:' })) rows.push({ pageId: k.slice(4), supplier: r.supplier, customer: r.customer, status: r.status });
+      for (const [k, r] of stored) rows.push({ pageId: k.slice(4), supplier: r.supplier, customer: r.customer, status: r.status, tracking: r.tracking || '' });
       return { seq, first: true, ready: !!st.baselined, rows };
     }
-    const log = (await this.s.get('log')) || [];
-    return { seq, first: false, ready: !!st.baselined, changes: log.filter((c) => c.seq > since) };
+    return { seq, first: false, ready: !!st.baselined, changes: log.filter((c) => c.seq > since), tracking };
   }
 
   // ---------- Status page data ----------
@@ -397,15 +414,31 @@ var LABELS=[['relay','Relay'],['hookUrl','Webhook address'],['notionToken','Noti
 function draw(d){d.relay='running \\u00b7 build '+d.build;d.send=d.waiting+' \\u00b7 Sent today: '+d.sentToday;var box=$('rows');box.textContent='';LABELS.forEach(function(l){if(l[0]==='verificationToken'&&!d[l[0]])return;var r=el('div','row');r.appendChild(el('span','k',l[1]));r.appendChild(el('span','v',String(d[l[0]])));box.appendChild(r)});var c=$('chg');c.textContent='';if(!d.changes.length)c.appendChild(el('div','t','None yet'));d.changes.forEach(function(x){var r=el('div','chg');r.appendChild(el('div',null,x.line));r.appendChild(el('div','t',x.at));c.appendChild(r)})}
 function load(){if(!key)return;$('msg').textContent='';call('GET','/status').then(function(a){if(a.s===200){try{localStorage.setItem('relayKey',key)}catch(e){}$('keyCard').hidden=true;$('out').hidden=false;draw(a.j)}else{$('out').hidden=true;$('keyCard').hidden=false;$('msg').textContent=a.j.error||'Could not open'}}).catch(function(){$('msg').textContent="Can't reach the relay"})}
 $('open').onclick=function(){key=$('key').value.trim();if(!key){$('msg').textContent='Enter the relay key';return}load()};
-$('again').onclick=load;$('chkN').onclick=function(){call('POST','/check-notion').then(load)};$('chkG').onclick=function(){call('POST','/check-google').then(load)};
+function busy(b,p){var t=b.textContent;b.textContent='Checking…';b.disabled=true;var done=function(){b.textContent=t;b.disabled=false;load()};call('POST',p).then(done,done)}
+$('again').onclick=load;$('chkN').onclick=function(){busy(this,'/check-notion')};$('chkG').onclick=function(){busy(this,'/check-google')};
 $('forget').onclick=function(){key='';try{localStorage.removeItem('relayKey')}catch(e){}$('out').hidden=true;$('keyCard').hidden=false;$('key').value=''};
 load()})();
 </script></body></html>`;
 
+function corsOf(req) {
+  const o = req.headers.get('origin') || '';
+  if (!ORIGINS.includes(o)) return null;
+  return { 'access-control-allow-origin': o, 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '86400', vary: 'Origin' };
+}
+
 export default {
   async fetch(req, env) {
+    const cors = corsOf(req);
+    const res = await this.route(req, env, cors);
+    if (!cors) return res;
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+    return out;
+  },
+  async route(req, env, cors) {
     const url = new URL(req.url);
     const p = url.pathname, m = req.method;
+    if (m === 'OPTIONS') return cors && (p === '/status' || p.startsWith('/phone/')) ? new Response(null, { status: 204 }) : text('not allowed', 403);
     if (m === 'GET' && p === '/health') return text('ok ' + BUILD);
     if (m === 'GET' && p === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'" } });
     const relay = env.RELAY.get(env.RELAY.idFromName('relay'));

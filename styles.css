@@ -484,3 +484,28 @@ button.wa-big.sum-send { margin-top: 10px; }
 .proof-items .act[role="button"] { cursor: pointer; }
 .proof-items .act.crossed { text-decoration: line-through; color: var(--muted); }
 
+/* From Notion (relay slice 1): one card per change on the Plan tab */
+.from-notion h2 { margin-bottom: 6px; }
+.fn-card { border-left: 4px solid var(--deliver); padding: 8px 10px; }
+.fn-card.removed { border-left-color: var(--danger, #c62828); }
+.fn-card.changed { border-left-color: #e08a00; }
+.fn-card.declined { border-left-color: var(--muted, #8a8a8a); opacity: .6; }
+.fn-l1 { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+.fn-route { min-width: 0; overflow-wrap: anywhere; }
+.fn-tag { background: var(--deliver); }
+.fn-card.removed .fn-tag { background: var(--danger, #c62828); }
+.fn-card.changed .fn-tag { background: #e08a00; }
+.fn-card.declined .fn-tag { background: var(--muted, #8a8a8a); }
+.fn-l2 { margin-top: 2px; overflow-wrap: anywhere; }
+.fn-was { color: var(--muted, #6b6b6b); }
+.fn-same { margin-top: 4px; color: var(--deliver-ink); background: var(--deliver-tint); border-radius: 4px; padding: 2px 6px; overflow-wrap: anywhere; }
+.fn-raw { margin-top: 2px; font-size: 12px; font-style: italic; color: var(--muted, #6b6b6b); overflow-wrap: anywhere; }
+.fn-pick { margin-top: 6px; }
+.fn-pick-l { display: block; font-size: 12px; font-weight: 700; margin-bottom: 3px; }
+.fn-pick .seg { flex-wrap: wrap; }
+.fn-pick .seg button { flex: 1 1 40%; min-width: 0; overflow-wrap: anywhere; }
+.fn-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.fn-accept { background: var(--ok); color: var(--ok-text); border-color: transparent; }
+.fn-accept[disabled] { opacity: .45; }
+button.fn-same { display: block; width: 100%; text-align: left; border: 0; font: inherit; min-height: 0; }
+button.fn-same.off { text-decoration: line-through; opacity: .6; }

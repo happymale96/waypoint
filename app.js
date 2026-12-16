@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '541d9799'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '36d99036'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -45,6 +45,7 @@
   function defaultSettings() {
     return {
       googleKey: '', tomtomKey: '', defaultLang: 'ms',
+      relayAddress: '', relayKey: '', // Settings -> Notion (relay slice 1): on this device only, never exported
       templates: Object.assign({}, Messages.DEFAULT_TEMPLATES),
       etaPaddingMin: 10, dwellDefaults: Object.assign({}, DEFAULT_DWELL),
       nav: 'waze', seeded: false, driverName: 'Calvin',
@@ -84,6 +85,7 @@
     try { S.fuelLastSearch = (await WPStore.get('meta', 'fuelLastSearch')) || null; } catch (e) { S.fuelLastSearch = null; }
     try { const st = await WPStore.get('meta', 'scanTimes'); S.scanTimes = st && Array.isArray(st.list) ? st.list : []; } catch (e) { S.scanTimes = []; } // road note 85
     try { const pt = await WPStore.get('meta', 'proofTimes'); S.proofTimes = pt && Array.isArray(pt.list) ? pt.list : []; } catch (e) { S.proofTimes = []; } // block AG
+    try { S.notion = Notion.normaliseState(await WPStore.get('meta', 'notion')); } catch (e) { S.notion = Notion.emptyState(); } // From Notion
     (await WPStore.list('places')).forEach((p) => { S.places[p.id] = p; });
     if (!s.seeded && !Object.keys(S.places).length) {
       await savePlace(newPlace({ id: 'home', name: 'Home (Bloomsvale)', address: 'Bloomsvale', lat: 3.0757673, lng: 101.6609445, type: 'home' }));
@@ -899,7 +901,8 @@
     const done = S.jobs.filter((j) => j.status === 'done');
     const urgentList = urgentSorted();
 
-    v.append(h('div', { class: 'row spread' }, h('h2', null, 'Jobs (' + pending.length + ')'), h('button', { class: 'primary', onclick: () => openJobSheet() }, '+ Add job')));
+    { let fn = null; try { fn = fromNotion(); } catch (e) { fn = null; } if (fn) v.append(fn); } // a bad card never takes the Plan tab with it
+    v.append(h('div', { class: 'row spread', id: 'jobsHead' }, h('h2', null, 'Jobs (' + pending.length + ')'), h('button', { class: 'primary', onclick: () => openJobSheet() }, '+ Add job')));
     if (!pending.length) v.append(h('div', { class: 'empty card' }, 'No pending jobs. Tap “Add job”.'));
     // grouped by destination, in the order of the last plan's stops (JobEdit.planGroups); Just collect last
     const cp = curPlan();
@@ -915,6 +918,178 @@
         done.map((j) => h('div', { class: 'card muted' }, jobTitle(j), h('div', null, 'Done ' + (j.doneAt ? new Date(j.doneAt).toLocaleString() : '')))),
         h('button', { class: 'danger', onclick: async () => { if (!confirm('Delete all done jobs?')) return; for (const j of done) await WPStore.remove('jobs', j.id); S.jobs = S.jobs.filter((j) => j.status !== 'done'); render(); } }, 'Clear done')));
     }
+  }
+
+  // ---------- From Notion (relay slice 1; notion.js holds the rules) ----------
+  // The phone asks the relay for the office's Notion changes: at launch, each time the app comes back to the front and every
+  // 2 minutes while it is on screen. Each change is a card on the Plan tab; nothing joins, moves or leaves a job without Accept.
+  const saveNotion = () => WPStore.set('meta', 'notion', S.notion).catch(() => {});
+  const notionSet = () => !!(S.settings && S.settings.relayAddress && S.settings.relayKey);
+  const officeId = () => Notion.officeOf(S.places);
+  const looseOfJob = (j) => S.loose.find((x) => x.id === 'loose_' + j.id) || null;
+  const notionCtx = () => ({ places: S.places, aliases: S.notion.aliases, jobs: S.jobs, links: Notion.rebuildLinks(Notion.normaliseState(S.notion), S.jobs).links, now: Date.now(), uid,
+    // where the item of a done collection job is now (16 Dec 14:55): delivered to the office, dropped off at the office, still with
+    // him, or not known (dropped elsewhere, or no place saved): then neither is picked
+    itemAt: (j) => {
+      const o = officeId();
+      if (o && j.deliveryPlaceId === o) return 'office';
+      const lo = looseOfJob(j);
+      if (!lo) return null;
+      if (lo.status === 'with-me') return 'with';
+      return lo.status === 'dropped' && o && S.places[o] && lo.droppedPlace === S.places[o].name ? 'office' : null;
+    },
+    looseOf: (j) => { const lo = looseOfJob(j); return lo && lo.status === 'with-me' ? lo.id : null; } });
+  const typing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
+  // a poll repaints only the From Notion cards (Plan tab) or the status line (Settings), never under a sheet or while he types
+  function notionRepaint() {
+    if (S.tab === 'settings') { const l = document.getElementById('notionLine'); if (l) l.textContent = Notion.statusLine(S.settings, S.notion); return; }
+    if (S.tab !== 'plan' || document.querySelector('.backdrop') || typing()) return;
+    const old = document.getElementById('fromNotion'), nu = fromNotionSafe();
+    if (old && nu) old.replaceWith(nu);
+    else if (old) old.remove();
+    else if (nu) { const head = document.getElementById('jobsHead'); if (head) head.before(nu); }
+  }
+  function fromNotionSafe() { try { return fromNotion(); } catch (e) { return null; }
+  }
+  let notionBusy = false, notionAt = 0;
+  async function notionTick(force) {
+    if (!notionSet() || notionBusy || navigator.onLine === false) return;
+    if (Date.now() - notionAt < (force === 'front' ? 10000 : force ? 0 : Notion.POLL_MS - 5000)) return; // back in front (e.g. from the push): asked again unless asked in the last 10 s
+    notionBusy = true; notionAt = Date.now();
+    try {
+      const before = JSON.stringify([S.notion.cards, Notion.statusLine(S.settings, S.notion)]);
+      const today = DL.dateKey(Date.now());
+      const gone = (c) => c.state === 'declined' && DL.dateKey(c.declinedAt || 0) !== today; // greyed cards last the day
+      if (S.notion.cards.some(gone)) S.notion = Object.assign({}, S.notion, { cards: S.notion.cards.filter((c) => !gone(c)) });
+      const r = await Notion.fetchChanges(S.settings.relayAddress, S.settings.relayKey, S.notion.since);
+      if (r.ok) {
+        const m = Notion.merge(S.notion, r.answer, { now: Date.now(), jobs: S.jobs, places: S.places, aliases: S.notion.aliases });
+        for (const p of m.jobPatches) { // the row a job came from, kept up to date; a reused row lets go of a finished job
+          const j = S.jobs.find((x) => x.id === p.jobId);
+          if (!j) continue;
+          Object.keys(p.set).forEach((k) => { if (p.set[k] === null && k === 'notionPageId') delete j.notionPageId; else j[k] = p.set[k]; });
+          await saveJob(j);
+        }
+        S.notion = Object.assign(m.state, { lastOk: Date.now(), lastErr: '' });
+      } else S.notion = Object.assign({}, S.notion, { lastErr: r.why || 'net' });
+      await saveNotion();
+      if (before !== JSON.stringify([S.notion.cards, Notion.statusLine(S.settings, S.notion)])) notionRepaint();
+    } catch (e) { /* never in the way of the day */ } finally { notionBusy = false; }
+  }
+  function fromNotion() {
+    const cards = (S.notion && S.notion.cards) || [];
+    if (!cards.length) return null;
+    const ctx = notionCtx();
+    const box = h('div', { class: 'from-notion', id: 'fromNotion' }, h('h2', null, 'From Notion (' + Notion.openCount(S.notion) + ')'));
+    cards.filter((c) => c.state === 'open').concat(cards.filter((c) => c.state !== 'open')).forEach((c) => box.append(notionCard(c, ctx)));
+    return box;
+  }
+  const notionJobText = (j) => { const it = Notion.itemOfJob(j); return Notion.routeOfJob(j, placeNameOf) + (it ? ' · ' + it : ''); };
+  function notionCard(card, ctx) {
+    const out = Notion.outcome(card, ctx);
+    const L = Notion.lineOf(card, out, placeNameOf);
+    const declined = card.state === 'declined';
+    const cls = declined ? 'declined' : card.kind === 'removed' ? 'removed' : card.kind === 'changed' && !card.fromDone ? 'changed' : 'new';
+    const pick = card.pick || {};
+    const pickSet = async (which, value) => { S.notion = Notion.setPick(S.notion, card.id, which, value); await saveNotion(); render(); };
+    const eff = (which, pre) => (pick[which] != null ? pick[which] : pre);
+    // the places it fits, each a button, then "Other place" (the place search); a filled-in guess shows here preselected
+    const pickRow = (label, which, ask) => {
+      const on = eff(which, ask.pre), ids = ask.ids || [];
+      const other = on && ids.indexOf(on) < 0;
+      return h('div', { class: 'fn-pick', 'data-pick': which }, h('span', { class: 'fn-pick-l' }, label),
+        h('div', { class: 'seg' }, ids.map((id) => h('button', { class: on === id ? 'on' : '', onclick: () => pickSet(which, id) }, placeNameOf(id))),
+          h('button', { class: 'fn-other' + (other ? ' on' : ''), onclick: () => openPlacePicker((p) => pickSet(which, p.id), label.replace(/:$/, '')) }, other ? placeNameOf(on) : 'Other place')));
+    };
+    const rows = [];
+    if (!declined && !out.same) {
+      const a = out.asks || {};
+      if (a.at) {
+        const on = eff('at', a.at.pre);
+        rows.push(h('div', { class: 'fn-pick', 'data-pick': 'at' }, h('span', { class: 'fn-pick-l' }, 'Item is at:'), h('div', { class: 'seg' },
+          h('button', { class: on === 'office' ? 'on' : '', onclick: () => pickSet('at', 'office') }, 'Office'),
+          h('button', { class: on === 'with' ? 'on' : '', onclick: () => pickSet('at', 'with') }, 'With you'))));
+      }
+      if (a.from) rows.push(pickRow('Collect from:', 'from', a.from));
+      if (a.to) rows.push(pickRow('Deliver to:', 'to', a.to));
+    }
+    const g = !declined && (card.kind === 'new' || card.fromDone) ? Notion.guessOf(card.row, ctx) : null;
+    const sameJob = g && g.sameJobId ? S.jobs.find((j) => j.id === g.sameJobId) : null;
+    return h('div', { class: 'card fn-card ' + cls, 'data-card': card.id },
+      h('div', { class: 'fn-l1' }, h('span', { class: 'pill fn-tag' }, L.tag), h('span', { class: 'fn-route' }, L.route)),
+      L.line2 ? h('div', { class: 'fn-l2' }, L.line2) : null,
+      L.was ? h('div', { class: 'fn-l2 fn-was' }, L.was) : null,
+      // a tap on the line strikes it out: Accept then makes a new job instead of attaching the row to that one
+      sameJob ? h('button', { class: 'fn-same' + (pick.same === false ? ' off' : ''), 'data-act': 'same', onclick: () => pickSet('same', pick.same === false ? true : false) }, 'Same as your job: ' + notionJobText(sameJob)) : null,
+      h('div', { class: 'fn-raw' }, L.raw),
+      rows,
+      declined ? h('div', { class: 'fn-actions' }, h('button', { class: 'small', 'data-act': 'undo', onclick: () => notionUndo(card) }, 'Undo'))
+        : h('div', { class: 'fn-actions' }, h('button', { class: 'small', 'data-act': 'decline', onclick: () => notionDecline(card) }, 'Decline'),
+          h('button', { class: 'small fn-accept', 'data-act': 'accept', disabled: !!(out.missing && out.missing.length), onclick: () => notionAccept(card) }, 'Accept')));
+  }
+  // Decline changes nothing in Notion. On a REMOVED card it lets his job go of that row (the row now means another job); Undo hooks it back.
+  async function notionDecline(card) {
+    if (card.kind === 'removed' && card.jobId) { const j = S.jobs.find((x) => x.id === card.jobId); if (j && j.notionPageId === card.pageId) { delete j.notionPageId; await saveJob(j); } }
+    S.notion = Notion.record(Notion.decline(S.notion, card.id, Date.now()), Notion.recordOf(card, Notion.outcome(card, notionCtx()), 'decline', Date.now()));
+    await saveNotion(); render();
+  }
+  async function notionUndo(card) {
+    if (card.kind === 'removed' && card.jobId) { const j = S.jobs.find((x) => x.id === card.jobId); if (j && !j.notionPageId) { j.notionPageId = card.pageId; await saveJob(j); } }
+    S.notion = Notion.record(Notion.undoDecline(S.notion, card.id), Notion.recordOf(card, null, 'undo', Date.now()));
+    await saveNotion(); render();
+  }
+  // A job leaves the list exactly as the bin on its row removes it (a running day records it as cancelled and asks for PLAN).
+  async function removeJob(j) {
+    try {
+      const running = !!(S.plan && dayRunning()), day = running ? S.days[planDayKey()] : null;
+      const c = OnBoard.cancelOnDelete({ job: j, plan: curPlan(), day, running, nameOf: placeNameOf });
+      if (c) { DL.recordCancel(day, { nowIso: new Date().toISOString(), jobId: c.jobId, item: c.item, place: c.place, via: 'plan-delete' }); if (day.decisions[c.jobId]) delete day.decisions[c.jobId].reason; await saveDay(day); }
+    } catch (e) { /* never block the delete */ }
+    await WPStore.remove('jobs', j.id); S.jobs = S.jobs.filter((x) => x !== j);
+    if (S.plan && dayRunning()) { S.plan.jobsChanged = true; await savePlan(); } // the Route is NOT changed: the "tap PLAN" notice
+  }
+  async function notionAccept(card) {
+    const cur = S.notion.cards.find((c) => c.id === card.id);
+    if (!cur || cur.state !== 'open') return;
+    const a = Notion.outcome(cur, notionCtx());
+    if (a.missing && a.missing.length) return;
+    const links = Object.assign({}, S.notion.links);
+    let moved = false;
+    if (a.op === 'add') {
+      S.jobs.push(a.job); await saveJob(a.job); moved = true;
+      if (a.job.looseId) await setLoose(OnBoard.convert(S.loose, a.job.looseId, a.job.id, Date.now())); // the item with him now rides on this job
+    } else if (a.op === 'update') {
+      const i = S.jobs.findIndex((j) => j.id === a.jobId);
+      if (i >= 0) { S.jobs[i] = a.job; await saveJob(a.job); moved = true; try { const day = S.days[planDayKey()]; if (day && S.plan && dayRunning()) { DL.refreshSnap(day, a.job, S.places); await saveDay(day); } } catch (e) { /* the job is saved */ } }
+    } else if (a.op === 'link') {
+      const j = S.jobs.find((x) => x.id === a.jobId);
+      if (j) { j.notionPageId = cur.pageId; j.notionRow = Object.assign({}, cur.row); await saveJob(j); }
+    } else if (a.op === 'remove') {
+      const j = S.jobs.find((x) => x.id === a.jobId);
+      if (j) await removeJob(j);
+    } // 'none': a finished or deleted job is never touched; the card only goes
+    if (a.link) links[a.link.pageId] = a.link.jobId;
+    if (a.unlinkIf && links[cur.pageId] === a.unlinkIf) delete links[cur.pageId];
+    if (moved && S.plan && dayRunning()) { S.plan.jobsChanged = true; await savePlan(); } // nothing on the Route moves until he taps PLAN
+    S.notion = Notion.record(Object.assign(Notion.settle(S.notion, cur.id), { links, aliases: Notion.learn(S.notion.aliases, a.learn) }), Notion.recordOf(cur, a, 'accept', Date.now(), { jobId: a.jobId || null }));
+    await saveNotion(); render();
+  }
+  function notionSettingsCard(s, field) {
+    const inp = (key, type) => {
+      const e = h('input', { type, autocomplete: 'off', id: key, value: s[key] || '' });
+      e.addEventListener('change', async () => {
+        const raw = e.value.trim();
+        s[key] = key === 'relayAddress' ? Notion.cleanAddress(raw) || raw : raw; // https added, anything after the host cut
+        if (e.value !== s[key]) e.value = s[key];
+        await saveSettings();
+        S.notion = Object.assign({}, S.notion, { lastOk: 0, lastErr: '' }); await saveNotion();
+        notionRepaint(); notionTick(true);
+      });
+      return e;
+    };
+    return h('div', { class: 'card', id: 'notionCard' }, h('h2', { style: 'margin-top:0' }, 'Notion'),
+      field('Relay address', inp('relayAddress', 'url')), field('Relay key', inp('relayKey', 'password')),
+      h('div', { class: 'muted', id: 'notionLine' }, Notion.statusLine(s, S.notion)));
   }
 
   function svgIcon(d) {
@@ -978,13 +1153,7 @@
           h('button', { class: 'small danger', onclick: async () => {
             // deleted while the day runs and the job was in today's plan: the day log records it like Route -> Cancel job (status
             // "cancelled", no reason; never carried). No day running: simply deleted (OnBoard.cancelOnDelete says which).
-            try {
-              const running = !!(S.plan && dayRunning()), day = running ? S.days[planDayKey()] : null;
-              const c = OnBoard.cancelOnDelete({ job: j, plan: curPlan(), day, running, nameOf: placeNameOf });
-              if (c) { DL.recordCancel(day, { nowIso: new Date().toISOString(), jobId: c.jobId, item: c.item, place: c.place, via: 'plan-delete' }); if (day.decisions[c.jobId]) delete day.decisions[c.jobId].reason; await saveDay(day); }
-            } catch (e) { /* never block the delete */ }
-            await WPStore.remove('jobs', j.id); S.jobs = S.jobs.filter((x) => x !== j);
-            if (S.plan && dayRunning()) { S.plan.jobsChanged = true; await savePlan(); } // the Route is NOT changed: the "tap PLAN" notice
+            await removeJob(j);
             render();
           } }, 'Delete')));
         return;
@@ -4814,6 +4983,7 @@
         field('Google Places key (place search only)', bind(h('input', { type: 'password', autocomplete: 'off', value: s.googleKey }), 'googleKey')),
         field('TomTom key (all travel times: Routing API)', bind(h('input', { type: 'password', autocomplete: 'off', value: s.tomtomKey }), 'tomtomKey')),
         h('div', { class: 'muted' }, 'Keys stay on this device (never in the code, never exported).')),
+      notionSettingsCard(s, field),
       usageCard(s),
       travelCard(s, field),
       h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Driver'),
@@ -4990,7 +5160,7 @@
   }
 
   async function exportJson() {
-    const settings = Object.assign({}, S.settings); delete settings.googleKey; delete settings.tomtomKey;
+    const settings = Object.assign({}, S.settings); delete settings.googleKey; delete settings.tomtomKey; delete settings.relayKey; delete settings.relayAddress;
     let proofs = [];
     try { proofs = (await Proof.listProofs()).filter((p) => p.state !== 'draft'); } catch (e) { proofs = []; } // the records only: photos stay on the phone
     const data = Object.assign({ app: 'waypoint', version: APP_VERSION, exportedAt: new Date().toISOString(), dwellMigrated: true, pinMigrated: true, learnedCleared: true, places: Object.values(S.places), jobs: S.jobs, settings, fuelStations: S.fuelStations, travelTimes: S.mem },
@@ -4999,6 +5169,8 @@
       { proofs, fuelLastSearch: S.fuelLastSearch || null, // the last fuel search's stage counts (found, after filter, after merge, shortlisted, timed)
         scanTimes: S.scanTimes || [], // road note 85: the last 50 straightenings (ms per step, GPU or not)
         proofTimes: S.proofTimes || [] }); // block AG: the last 30 proof sheets' waits (camera, shutter, corners, preparation, Save, send)
+    data.notionRecords = (S.notion && S.notion.records) || []; // From Notion: each card, the guess, his picks and Accept / Decline (last 200)
+    data.notionWords = (S.notion && S.notion.aliases) || {}; // the words he picked a place for (a reinstall keeps them)
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = 'waypoint-' + new Date().toISOString().slice(0, 10) + '.json';
     if (Native.inShell) { nativeSave(blob, name, true); return; } // the native app: into the phone's Download folder
     const a = h('a', { href: URL.createObjectURL(blob), download: name });
@@ -5028,7 +5200,7 @@
         for (const d of dl.records) { S.days[d.date] = d; await WPStore.set('daylogs', d.date, d); }
       }
       if (data.settings) {
-        const keep = { googleKey: S.settings.googleKey, tomtomKey: S.settings.tomtomKey };
+        const keep = { googleKey: S.settings.googleKey, tomtomKey: S.settings.tomtomKey, relayAddress: S.settings.relayAddress, relayKey: S.settings.relayKey };
         if (!data.settings.usage) keep.usage = S.settings.usage; // older exports have no counters: the device's are kept
         S.settings = Object.assign(defaultSettings(), data.settings, keep);
         delete S.settings.tomtomUsage;
@@ -5045,6 +5217,13 @@
         fuelRun = null; S.fuelSearched = []; saveSearched(); // the imported memory decides; Google is asked again where needed
         await saveStations();
       }
+      if (data.notionWords && typeof data.notionWords === 'object') { // older exports have none: the device's words are kept
+        const words = {};
+        Object.keys(data.notionWords).forEach((k) => { const ids = (Array.isArray(data.notionWords[k]) ? data.notionWords[k] : []).filter((id) => S.places[id]); if (ids.length) words[k] = ids; });
+        S.notion = Object.assign(Notion.normaliseState(S.notion), { aliases: words });
+      }
+      if (Array.isArray(data.notionRecords)) S.notion = Object.assign(Notion.normaliseState(S.notion), { records: data.notionRecords.slice(-Notion.RECORDS_MAX) });
+      await saveNotion();
       const lo = OnBoard.importLoose(data); // older exports have no looseItems: the current ones are kept
       if (lo.present) {
         await WPStore.clear('loose'); S.loose = [];
@@ -5090,6 +5269,7 @@
     wake.sync({ retry: true }).then(paintWake); // the browser dropped the screen lock when the page was hidden: ask again (day running only)
     step2Check(); // step 1 of a two-step send went: step 2 of 2 is offered (a sheet; the share still needs his tap)
     nativeUpdateTick(); // native app: a newer build, when no day is running
+    notionTick('front'); // From Notion: back in front (a tap on the push included): ask the relay
     if (!S.plan) return;
     lunchTick();
     if (retimeNow()) { savePlan(); if (S.tab === 'route') render(); }
@@ -5146,6 +5326,7 @@
     render();
     if (S.tab === 'route' && S.plan) refreshFromLocation({ trigger: 'visible' }); // launch = the page becoming visible
     watchLocationPermission();
+    notionTick(true); setInterval(() => { if (document.visibilityState === 'visible') notionTick(); }, Notion.POLL_MS); // From Notion
     proofsLoaded = proofsOnLoad(); // SEND buttons, a draft proof's sheet, retention (once per load); never blocks
     if (Native.inShell) startNative(); else setupServiceWorker();
     proofsLoaded.then(() => { if (step2Hash) openStep2(step2Hash); }).catch(() => {}); // opened from the notification (#step2=<stopId>)
