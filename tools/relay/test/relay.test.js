@@ -156,7 +156,7 @@ try {
   await sleep(700);
   check('one push, after the hold', W.sends.length === 1 && Date.now() - t0 >= 400 + HOLD, W.sends.length);
   const m = W.sends[0] && W.sends[0].b.message;
-  check('push text', m && m.notification.title === 'Notion: 1 change' && m.notification.body === 'New: Hose Maker hose 3m → Delta' && m.token === 'fcm-device-token-0123456789abcdef' && m.android.notification.channel_id === 'from_notion' && m.android.notification.visibility === 'PRIVATE', m);
+  check('push text', m && !m.notification && m.data.kind === 'notion' && m.data.title === 'Notion: 1 change' && m.data.body === 'New: Hose Maker hose 3m → Delta' && m.token === 'fcm-device-token-0123456789abcdef' && m.android.priority === 'HIGH' && m.android.ttl === '3600s' && !m.android.notification && Object.values(m.data).every((v) => typeof v === 'string'), m);
   check('push went to the right project with the token', W.sends[0].path === '/v1/projects/proj-test/messages:send' && W.sends[0].auth === 'Bearer ya29.test' && W.jwtOk === true && W.tokenReqs === 1);
   let l = await log(); check('logged as New', l.seq === 2 && l.changes[0].kind === 'new' && l.changes[0].pageId === 'p4', l);
 
@@ -174,12 +174,12 @@ try {
   const edit = async (id, f, type = 'page.properties_updated') => { if (f) f(W.pages.get(id)); await hook(ev(type, id)); await sleep(HOLD + 500); const x = await log(); const k = kinds(x, seq); seq = x.seq; return { k, x }; };
   let e = await edit('p1', (p) => { p.properties.Customer.title = [{ plain_text: 'Alpha Niza' }]; });
   check('customer edit -> Changed', e.k.join() === 'changed' && e.x.changes.at(-1).was.customer === 'Alpha Yusrie', e.k);
-  check('second push reused the Google token', W.sends.length === 2 && W.tokenReqs === 1 && W.sends[1].b.message.notification.body === 'Changed: Bearing Co 6204 x2 → Alpha Niza');
+  check('second push reused the Google token', W.sends.length === 2 && W.tokenReqs === 1 && W.sends[1].b.message.data.body === 'Changed: Bearing Co 6204 x2 → Alpha Niza');
   e = await edit('p1', (p) => { p.properties.Customer.title = [{ plain_text: 'Omega' }]; p.properties.Supplier.rich_text = [{ plain_text: 'Motor House 1HP' }]; });
   check('customer + supplier -> Removed + New', e.k.join() === 'removed,new', e.k);
-  check('reused row: both logged, only the New line rings (1a-5)', W.sends.length === 3 && W.sends[2].b.message.notification.title === 'Notion: 1 change' && W.sends[2].b.message.notification.body === 'New: Motor House 1HP → Omega', W.sends[2] && W.sends[2].b.message.notification);
+  check('reused row: both logged, only the New line rings (1a-5)', W.sends.length === 3 && W.sends[2].b.message.data.title === 'Notion: 1 change' && W.sends[2].b.message.data.body === 'New: Motor House 1HP → Omega', W.sends[2] && W.sends[2].b.message.data);
   e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Mine To SEND'; });
-  check('status change inside his statuses -> Changed, pushed with the new status', e.k.join() === 'changed' && W.sends.length === 4 && W.sends[3].b.message.notification.body === 'Changed: Motor House 1HP → Omega · now: Mine To SEND', W.sends[3] && W.sends[3].b.message.notification);
+  check('status change inside his statuses -> Changed, pushed with the new status', e.k.join() === 'changed' && W.sends.length === 4 && W.sends[3].b.message.data.body === 'Changed: Motor House 1HP → Omega · now: Mine To SEND', W.sends[3] && W.sends[3].b.message.data);
   e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Sent'; });
   check('status leaves -> Removed, logged, not rung (1a-5)', e.k.join() === 'removed' && e.x.changes.at(-1).now === 'Sent' && W.sends.length === 4, e.k);
   e = await edit('p3', (p) => { p.properties['Description '].status.name = 'mine to collect '; });
@@ -230,7 +230,7 @@ try {
   check('no test push yet: the line is empty', st.test === '', st.test);
   r = await post('/test-push');
   const tp = W.sends.at(-1).b.message;
-  check('test push goes to the phone with the same Android settings as a real push', r.j.ok === true && tp.token === 'fcm-device-token-0123456789abcdef' && tp.notification.title === 'Relay test' && tp.notification.body === 'Test push from the relay' && tp.data.kind === 'test' && tp.android.priority === 'HIGH' && tp.android.notification.channel_id === 'from_notion' && tp.android.notification.visibility === 'PRIVATE' && tp.android.notification.tag === 'relay_test', tp);
+  check('test push goes to the phone with the same Android settings as a real push', r.j.ok === true && tp.token === 'fcm-device-token-0123456789abcdef' && !tp.notification && tp.data.title === 'Relay test' && tp.data.body === 'Test push from the relay' && tp.data.kind === 'test' && tp.android.priority === 'HIGH' && !tp.android.notification, tp);
   st = (await getj('/status')).j;
   check('status shows the test push as sent', /^sent \d{1,2} [A-Z][a-z]{2} \d{1,2}:\d\d (am|pm)$/.test(st.test), st.test);
   check('status move shows the new status', st.changes.some((c) => c.line === 'Changed: Motor House 1HP → Omega · now: Mine To SEND'), st.changes.map((c) => c.line));

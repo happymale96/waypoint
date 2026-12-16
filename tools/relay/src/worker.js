@@ -3,7 +3,7 @@
 // No secret, place name or Notion text lives in this file.
 import { DurableObject } from 'cloudflare:workers';
 
-const BUILD = '1a-5';
+const BUILD = '1a-6';
 // Pages allowed to call the keyed API from a browser: the app's web view and the app's site.
 const ORIGINS = ['https://localhost', 'https://happymale96.github.io'];
 const NOTION = 'https://api.notion.com/v1';
@@ -52,8 +52,17 @@ function configOf(env) {
   } catch (e) { return null; }
 }
 const lineOf = (c) => ({ new: 'New', changed: 'Changed', removed: 'Removed' })[c.kind] + ': ' + (c.supplier || '(no supplier text)') + ' → ' + (c.customer || '(no customer)') + (c.statusOnly ? ' · now: ' + c.status : '');
-// every push to the phone: rings on the app's own "From Notion" channel, contents hidden on the lock screen
-const ANDROID_PUSH = { priority: 'HIGH', notification: { channel_id: 'from_notion', visibility: 'PRIVATE', tag: 'from_notion' } };
+// every push to the phone is DATA-ONLY (1a-6): the APK draws it itself (WaypointMessagingService) on its "From Notion" channel with
+// category alarm, so it rings on vibrate; a push with a notification part would be drawn by Android without that category.
+// HIGH priority wakes a sleeping phone; kept by Google for an hour if the phone is off (older news waits for the app's own check).
+const ANDROID_PUSH = { priority: 'HIGH', ttl: '3600s' };
+// FCM takes about 4 KB of data in all: the body is cut to 3000 UTF-8 bytes, at a whole character
+function clipBody(t) {
+  if (enc.encode(t).length <= 3000) return t;
+  let out = '', n = 0;
+  for (const ch of t) { const b = enc.encode(ch).length; if (n + b > 2997) break; out += ch; n += b; }
+  return out + '…';
+}
 function pushText(lines) {
   const n = lines.length;
   const body = lines.slice(0, 5);
@@ -327,7 +336,7 @@ export class Relay extends DurableObject {
     if (!out.length || !phone) return;
     try {
       const t = pushText(out);
-      const r = await this.fcm({ token: phone.token, notification: { title: t.title, body: t.body }, data: { kind: 'notion', seq: String((await this.s.get('seq')) || 0) }, android: ANDROID_PUSH });
+      const r = await this.fcm({ token: phone.token, data: { kind: 'notion', seq: String((await this.s.get('seq')) || 0), title: t.title, body: clipBody(t.body) }, android: ANDROID_PUSH });
       if (r.status === 404 || r.status === 400) {
         const j = await r.json().catch(() => ({}));
         if (JSON.stringify(j).includes('UNREGISTERED') || r.status === 404) { await this.s.delete('phone'); await this.s.delete('outbox'); throw new Error('Phone no longer registered'); }
@@ -338,15 +347,15 @@ export class Relay extends DurableObject {
       await this.stat({ sentDay: day, sentCount: (st.sentDay === day ? st.sentCount || 0 : 0) + 1 });
     } catch (e) { await this.fail('Push', e); }
   }
-  // "Send test push" on the status page: the same Android settings as a real push, so it rings the same way (1a-5)
+  // "Send test push" on the status page: the same Android settings as a real push, so it rings the same way (1a-5; data-only 1a-6)
   async testPush() {
     const phone = await this.s.get('phone');
     let t;
     if (!phone) t = { ok: false, at: Date.now(), msg: 'no phone registered' };
     else {
       try {
-        const android = { priority: ANDROID_PUSH.priority, notification: Object.assign({}, ANDROID_PUSH.notification, { tag: 'relay_test' }) }; // its own tag: never replaces an unread real push
-        const r = await this.fcm({ token: phone.token, notification: { title: 'Relay test', body: 'Test push from the relay' }, data: { kind: 'test' }, android });
+        // kind 'test': the APK draws it under its own tag, so it never replaces an unread real push
+        const r = await this.fcm({ token: phone.token, data: { kind: 'test', title: 'Relay test', body: 'Test push from the relay' }, android: ANDROID_PUSH });
         const gone = r.status === 404 || (r.status === 400 && JSON.stringify(await r.clone().json().catch(() => ({}))).includes('UNREGISTERED'));
         if (gone) { await this.s.delete('phone'); await this.s.delete('outbox'); t = { ok: false, at: Date.now(), msg: 'no phone registered' }; }
         else t = r.ok ? { ok: true, at: Date.now() } : { ok: false, at: Date.now(), msg: 'Google answered ' + r.status };

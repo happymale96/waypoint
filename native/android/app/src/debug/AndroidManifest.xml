@@ -22,5 +22,9 @@
         <receiver
             android:name="my.com.ltech.waypoint.SoundProbeReceiver"
             android:exported="true" />
+        <!-- Relay 1B-2b: the emulator check of the From Notion push through the real push code (adb am broadcast). Never in a release. -->
+        <receiver
+            android:name="my.com.ltech.waypoint.PushProbeReceiver"
+            android:exported="true" />
     </application>
 </manifest>
