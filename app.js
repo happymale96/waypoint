@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '36d99036'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'ab21d8b3'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -971,10 +971,39 @@
           await saveJob(j);
         }
         S.notion = Object.assign(m.state, { lastOk: Date.now(), lastErr: '' });
+        pushTokenTick(); // the relay answers: it also learns where to push (when due)
       } else S.notion = Object.assign({}, S.notion, { lastErr: r.why || 'net' });
       await saveNotion();
       if (before !== JSON.stringify([S.notion.cards, Notion.statusLine(S.settings, S.notion)])) notionRepaint();
     } catch (e) { /* never in the way of the day */ } finally { notionBusy = false; }
+  }
+  // relay 1B-2: the From Notion push. Only the real Waypoint tells the relay where to push (the relay keeps ONE phone): the emulator's
+  // test copy (my.com.ltech.probe) never does, so it can never take the phone's place.
+  const PUSH_APP_ID = 'my.com.ltech.waypoint';
+  let pushSending = false;
+  async function pushTokenTick() {
+    if (pushSending || !Native.inShell || !Native.push) return;
+    pushSending = true;
+    try {
+      const t = Native.push.token();
+      if (!t || !notionSet()) return;
+      if (!Notion.tokenDue(Native.flag('pushSent'), t, S.settings.relayAddress, Date.now())) return;
+      if ((await Native.push.appId()) !== PUSH_APP_ID) return;
+      const r = await Notion.sendToken(S.settings.relayAddress, S.settings.relayKey, t);
+      if (r.ok) Native.setFlag('pushSent', { token: t, address: S.settings.relayAddress, at: Date.now() });
+    } catch (e) { /* tried again at the next poll */ } finally { pushSending = false; }
+  }
+  function toFromNotion() { // a tap on the push: the Plan tab at From Notion (15 Dec), also on a running day
+    try {
+      openTab('plan');
+      const go = () => { const el = document.getElementById('fromNotion'); if (el) el.scrollIntoView({ block: 'start' }); };
+      go();
+      Promise.resolve(notionTick(true)).then(go, go);
+    } catch (e) { /* ignore */ }
+  }
+  function startPush() {
+    if (!Native.inShell || !Native.push) return;
+    Promise.resolve(Native.push.start({ onToken: () => { pushTokenTick(); }, onMessage: () => { notionTick(true); }, onTap: toFromNotion })).catch(() => {});
   }
   function fromNotion() {
     const cards = (S.notion && S.notion.cards) || [];
@@ -5125,6 +5154,7 @@
       onPerm: () => { paintNativeLines(); syncWatch(); },
     }).then(() => {
       proofsLoaded.then(() => Notify.clearSent(Native.registration, (stopId) => !restPending(stopId))).catch(() => {});
+      startPush(); // relay 1B-2 (a no-op with an APK older than 1B-2)
       paintNativeLines();
       syncWatch(); // a running day reopened: the watcher starts again (the app is on screen)
       nativeIntro();

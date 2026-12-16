@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- relay 1B-2: the push's small-icon colour (the app's navy) -->
+    <color name="waypoint_navy">#00243C</color>
+</resources>

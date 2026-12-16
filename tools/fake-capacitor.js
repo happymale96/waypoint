@@ -10,6 +10,9 @@
  *  - Filesystem: writeFile -> {uri}; a path listed in state.fsFail rejects (a file another app owns);
  *  - CapacitorUpdater: download({url, version, manifest}) with no checksum -> a bundle; set({id}) records the swap (a real one reloads
  *    the page); notifyAppReady marks the current bundle good.
+ *  - PushNotifications and App (relay 1B-2) exist only when state.push is true (an APK from 1B-2 on): checkPermissions -> {receive};
+ *    register() answers 'registration' {value: state.pushToken}; a tap is kept until a listener for it is added (as the plugin does);
+ *    App.getInfo -> {id: state.appId}. isPluginAvailable(name) says whether the plugin is there.
  * makeCapacitor() must stay self-contained (the smoke injects its source text).
  */
 'use strict';
@@ -20,6 +23,7 @@ function makeCapacitor(init) {
     note: 'prompt', noteAnswer: 'granted',
     serviceUp: true, shareCancel: false, fsFail: [],
     bundle: { id: 'builtin', version: 'builtin' }, bundles: [], downloadFail: false,
+    push: false, pushPerm: 'granted', pushToken: 'fake-fcm-token-0123456789abcdef', appId: 'my.com.ltech.waypoint',
   }, init || {});
   const log = []; // every plugin call: {p, m, o}
   const rec = (p, m, o) => { log.push({ p, m, o: o === undefined ? null : JSON.parse(JSON.stringify(o, (k, v) => (k === 'data' && typeof v === 'string' && v.length > 60 ? v.slice(0, 60) + '…(' + v.length + ')' : v))) }); };
@@ -117,14 +121,32 @@ function makeCapacitor(init) {
     next() { throw new Error('next() must never be called'); },
     notifyAppReady() { rec('CapacitorUpdater', 'notifyAppReady'); state.ready = (state.ready || 0) + 1; return Promise.resolve({ bundle: Object.assign({}, state.bundle) }); },
   };
+  const pushL = {}; let pushTapKept = 0;
+  const PushNotifications = {
+    checkPermissions() { rec('PushNotifications', 'checkPermissions'); return Promise.resolve({ receive: state.pushPerm }); },
+    register() { rec('PushNotifications', 'register'); later(() => (pushL.registration || []).forEach((fn) => fn({ value: state.pushToken }))); return Promise.resolve(); },
+    addListener(ev, fn) {
+      rec('PushNotifications', 'addListener', { ev });
+      (pushL[ev] = pushL[ev] || []).push(fn);
+      if (ev === 'pushNotificationActionPerformed' && pushTapKept) { const n = pushTapKept; pushTapKept = 0; for (let i = 0; i < n; i++) later(() => fn({ actionId: 'tap', notification: { data: { kind: 'notion' } } })); }
+      return Promise.resolve({ remove() {} });
+    },
+  };
+  const App = { getInfo() { rec('App', 'getInfo'); return Promise.resolve({ id: state.appId, name: 'Waypoint', build: '1', version: '1.0' }); } };
+  const plugins = { BackgroundGeolocation, LocalNotifications, Share, Filesystem, CapacitorUpdater };
+  if (state.push) { plugins.PushNotifications = PushNotifications; plugins.App = App; }
   return {
     getPlatform: () => state.platform,
+    isPluginAvailable: (name) => !!plugins[name],
     isNativePlatform: () => state.platform !== 'web',
-    Plugins: { BackgroundGeolocation, LocalNotifications, Share, Filesystem, CapacitorUpdater },
+    Plugins: plugins,
     // ---- test controls (not part of the real bridge) ----
     __: {
       state, log, delivered, channels, files, watchers,
       calls: (p, m) => log.filter((x) => x.p === p && (!m || x.m === m)),
+      // relay 1B-2: a push while the app is open; a tap on a push (kept until the app listens, as after a cold start)
+      pushMsg() { (pushL.pushNotificationReceived || []).forEach((fn) => fn({ title: 'Notion: 1 change', body: 'New: x', data: { kind: 'notion' } })); return (pushL.pushNotificationReceived || []).length; },
+      pushTap() { const l = pushL.pushNotificationActionPerformed || []; if (!l.length) { pushTapKept++; return 0; } l.forEach((fn) => fn({ actionId: 'tap', notification: { data: { kind: 'notion' } } })); return l.length; },
       // a location from the plugin to every watcher (as the service sends it, in the foreground or the background)
       fix(lat, lng, o) { Object.keys(watchers).forEach((id) => watchers[id](Object.assign({ latitude: lat, longitude: lng, accuracy: 10, altitude: null, altitudeAccuracy: null, simulated: false, bearing: null, speed: 0, time: Date.now() }, o || {}))); return Object.keys(watchers).length; },
       // a tap on a delivered notification: Android removes it (autoCancel) and the plugin delivers the action, with its extra

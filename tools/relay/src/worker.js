@@ -3,7 +3,7 @@
 // No secret, place name or Notion text lives in this file.
 import { DurableObject } from 'cloudflare:workers';
 
-const BUILD = '1a-4';
+const BUILD = '1a-5';
 // Pages allowed to call the keyed API from a browser: the app's web view and the app's site.
 const ORIGINS = ['https://localhost', 'https://happymale96.github.io'];
 const NOTION = 'https://api.notion.com/v1';
@@ -52,6 +52,8 @@ function configOf(env) {
   } catch (e) { return null; }
 }
 const lineOf = (c) => ({ new: 'New', changed: 'Changed', removed: 'Removed' })[c.kind] + ': ' + (c.supplier || '(no supplier text)') + ' → ' + (c.customer || '(no customer)') + (c.statusOnly ? ' · now: ' + c.status : '');
+// every push to the phone: rings on the app's own "From Notion" channel, contents hidden on the lock screen
+const ANDROID_PUSH = { priority: 'HIGH', notification: { channel_id: 'from_notion', visibility: 'PRIVATE', tag: 'from_notion' } };
 function pushText(lines) {
   const n = lines.length;
   const body = lines.slice(0, 5);
@@ -236,7 +238,7 @@ export class Relay extends DurableObject {
     log = log.filter((c) => now - c.at < LOG_DAYS * 86400e3).slice(-LOG_MAX);
     await this.s.put('seq', seq);
     await this.s.put('log', log);
-    const lines = changes.filter((c) => c.push).map(lineOf);
+    const lines = changes.filter((c) => c.push && c.kind !== 'removed').map(lineOf); // a removal is shown as a card, never rung (1a-5)
     if (!lines.length) return;
     const phone = await this.s.get('phone');
     if (!phone) return;
@@ -325,7 +327,7 @@ export class Relay extends DurableObject {
     if (!out.length || !phone) return;
     try {
       const t = pushText(out);
-      const r = await this.fcm({ token: phone.token, notification: { title: t.title, body: t.body }, data: { kind: 'notion', seq: String((await this.s.get('seq')) || 0) }, android: { priority: 'HIGH', notification: { channel_id: 'from_notion', visibility: 'PRIVATE', tag: 'from_notion' } } });
+      const r = await this.fcm({ token: phone.token, notification: { title: t.title, body: t.body }, data: { kind: 'notion', seq: String((await this.s.get('seq')) || 0) }, android: ANDROID_PUSH });
       if (r.status === 404 || r.status === 400) {
         const j = await r.json().catch(() => ({}));
         if (JSON.stringify(j).includes('UNREGISTERED') || r.status === 404) { await this.s.delete('phone'); await this.s.delete('outbox'); throw new Error('Phone no longer registered'); }
@@ -335,6 +337,23 @@ export class Relay extends DurableObject {
       const st = await this.stat(), day = dayOf(Date.now());
       await this.stat({ sentDay: day, sentCount: (st.sentDay === day ? st.sentCount || 0 : 0) + 1 });
     } catch (e) { await this.fail('Push', e); }
+  }
+  // "Send test push" on the status page: the same Android settings as a real push, so it rings the same way (1a-5)
+  async testPush() {
+    const phone = await this.s.get('phone');
+    let t;
+    if (!phone) t = { ok: false, at: Date.now(), msg: 'no phone registered' };
+    else {
+      try {
+        const android = { priority: ANDROID_PUSH.priority, notification: Object.assign({}, ANDROID_PUSH.notification, { tag: 'relay_test' }) }; // its own tag: never replaces an unread real push
+        const r = await this.fcm({ token: phone.token, notification: { title: 'Relay test', body: 'Test push from the relay' }, data: { kind: 'test' }, android });
+        const gone = r.status === 404 || (r.status === 400 && JSON.stringify(await r.clone().json().catch(() => ({}))).includes('UNREGISTERED'));
+        if (gone) { await this.s.delete('phone'); await this.s.delete('outbox'); t = { ok: false, at: Date.now(), msg: 'no phone registered' }; }
+        else t = r.ok ? { ok: true, at: Date.now() } : { ok: false, at: Date.now(), msg: 'Google answered ' + r.status };
+      } catch (e) { t = { ok: false, at: Date.now(), msg: clip((e && e.message) || e, 120) }; }
+    }
+    await this.stat({ test: t });
+    return t;
   }
   async checkGoogle() {
     let g;
@@ -393,6 +412,7 @@ export class Relay extends DurableObject {
       lastSweep: st.lastSweep ? when(st.lastSweep) + ' · rows in your statuses: ' + (st.sweepRows || 0) : 'none yet',
       google: !this.env.FCM_KEY ? 'missing' : !st.google ? 'set, not checked yet' : st.google.ok ? 'set, accepted by Google ' + when(st.google.at) : 'refused: ' + st.google.msg,
       phone: phone ? 'registered ' + when(phone.at) : 'not registered yet',
+      test: !st.test ? '' : st.test.ok ? 'sent ' + when(st.test.at) : st.test.msg === 'no phone registered' ? 'no phone registered' : 'failed: ' + st.test.msg,
       waiting: Object.keys(pending).length,
       sentToday: st.sentDay === day ? st.sentCount || 0 : 0,
       lastError: st.lastError ? st.lastError + ' (' + when(st.lastErrorAt) + ')' : 'none',
@@ -405,17 +425,17 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#00243C;color:#e8eef2}main{max-width:560px;margin:0 auto;padding:16px}h1{font-size:20px;margin:8px 0 14px}.card{background:#0c3552;border-radius:10px;padding:12px 14px;margin:0 0 12px}.row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #1d4663}.row:last-child{border:0}.k{color:#9fb6c6;flex:none}.v{text-align:right;overflow-wrap:anywhere}input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #2c5a7a;background:#062b44;color:#fff;font-size:15px}button{margin:8px 8px 0 0;padding:9px 14px;border-radius:8px;border:0;background:#1d9e75;color:#fff;font-size:15px}button.q{background:#2c5a7a}.msg{color:#ffb4a8;min-height:1.4em}.chg{padding:5px 0;border-bottom:1px solid #1d4663;overflow-wrap:anywhere}.chg:last-child{border:0}.t{color:#9fb6c6;font-size:13px}h2{font-size:15px;margin:0 0 6px}</style></head><body><main>
 <h1>Waypoint relay</h1>
 <div class="card" id="keyCard"><label for="key" class="k">Relay key</label><input id="key" type="password" autocomplete="off"><button id="open">Open</button><div class="msg" id="msg"></div></div>
-<div id="out" hidden><div class="card" id="rows"></div><div class="card"><button id="chkN">Check Notion now</button><button id="chkG">Check Google key</button><button id="again" class="q">Refresh</button><button id="forget" class="q">Forget key on this device</button></div><div class="card"><h2>Latest changes</h2><div id="chg"></div></div></div>
+<div id="out" hidden><div class="card" id="rows"></div><div class="card"><button id="chkN">Check Notion now</button><button id="chkG">Check Google key</button><button id="chkT">Send test push</button><button id="again" class="q">Refresh</button><button id="forget" class="q">Forget key on this device</button></div><div class="card"><h2>Latest changes</h2><div id="chg"></div></div></div>
 </main><script>
 (function(){var $=function(i){return document.getElementById(i)};var key='';try{key=localStorage.getItem('relayKey')||''}catch(e){}
 function el(t,c,x){var n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n}
 function call(m,p){return fetch(p,{method:m,headers:{authorization:'Bearer '+key}}).then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})}
-var LABELS=[['relay','Relay'],['hookUrl','Webhook address'],['notionToken','Notion token'],['webhook','Notion webhook'],['verificationToken','Notion verification token (paste into Notion)'],['statuses','Statuses followed'],['lastEvent','Last Notion event'],['lastSweep','Last sweep'],['google','Google push key'],['phone','Phone'],['send','Waiting to send'],['lastError','Last error']];
-function draw(d){d.relay='running \\u00b7 build '+d.build;d.send=d.waiting+' \\u00b7 Sent today: '+d.sentToday;var box=$('rows');box.textContent='';LABELS.forEach(function(l){if(l[0]==='verificationToken'&&!d[l[0]])return;var r=el('div','row');r.appendChild(el('span','k',l[1]));r.appendChild(el('span','v',String(d[l[0]])));box.appendChild(r)});var c=$('chg');c.textContent='';if(!d.changes.length)c.appendChild(el('div','t','None yet'));d.changes.forEach(function(x){var r=el('div','chg');r.appendChild(el('div',null,x.line));r.appendChild(el('div','t',x.at));c.appendChild(r)})}
+var LABELS=[['relay','Relay'],['hookUrl','Webhook address'],['notionToken','Notion token'],['webhook','Notion webhook'],['verificationToken','Notion verification token (paste into Notion)'],['statuses','Statuses followed'],['lastEvent','Last Notion event'],['lastSweep','Last sweep'],['google','Google push key'],['phone','Phone'],['test','Test push'],['send','Waiting to send'],['lastError','Last error']];
+function draw(d){d.relay='running \\u00b7 build '+d.build;d.send=d.waiting+' \\u00b7 Sent today: '+d.sentToday;var box=$('rows');box.textContent='';LABELS.forEach(function(l){if((l[0]==='verificationToken'||l[0]==='test')&&!d[l[0]])return;var r=el('div','row');r.appendChild(el('span','k',l[1]));r.appendChild(el('span','v',String(d[l[0]])));box.appendChild(r)});var c=$('chg');c.textContent='';if(!d.changes.length)c.appendChild(el('div','t','None yet'));d.changes.forEach(function(x){var r=el('div','chg');r.appendChild(el('div',null,x.line));r.appendChild(el('div','t',x.at));c.appendChild(r)})}
 function load(){if(!key)return;$('msg').textContent='';call('GET','/status').then(function(a){if(a.s===200){try{localStorage.setItem('relayKey',key)}catch(e){}$('keyCard').hidden=true;$('out').hidden=false;draw(a.j)}else{$('out').hidden=true;$('keyCard').hidden=false;$('msg').textContent=a.j.error||'Could not open'}}).catch(function(){$('msg').textContent="Can't reach the relay"})}
 $('open').onclick=function(){key=$('key').value.trim();if(!key){$('msg').textContent='Enter the relay key';return}load()};
 function busy(b,p){var t=b.textContent;b.textContent='Checking…';b.disabled=true;var done=function(){b.textContent=t;b.disabled=false;load()};call('POST',p).then(done,done)}
-$('again').onclick=load;$('chkN').onclick=function(){busy(this,'/check-notion')};$('chkG').onclick=function(){busy(this,'/check-google')};
+$('again').onclick=load;$('chkN').onclick=function(){busy(this,'/check-notion')};$('chkG').onclick=function(){busy(this,'/check-google')};$('chkT').onclick=function(){busy(this,'/test-push')};
 $('forget').onclick=function(){key='';try{localStorage.removeItem('relayKey')}catch(e){}$('out').hidden=true;$('keyCard').hidden=false;$('key').value=''};
 load()})();
 </script></body></html>`;
@@ -455,6 +475,7 @@ export default {
     if (m === 'GET' && p === '/status') return json(await relay.status(url.origin));
     if (m === 'POST' && p === '/check-notion') return json(await relay.sweep());
     if (m === 'POST' && p === '/check-google') return json(await relay.checkGoogle());
+    if (m === 'POST' && p === '/test-push') return json(await relay.testPush());
     if (m === 'POST' && p === '/phone/token') { let b = {}; try { b = await req.json(); } catch (e) {} return json(await relay.setPhone(b.token)); }
     if (m === 'GET' && p === '/phone/changes') return json(await relay.changesSince(Number(url.searchParams.get('since')) || 0));
     return json({ error: 'Not found' }, 404);

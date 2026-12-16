@@ -61,8 +61,8 @@ captures/
 .externalNativeBuild
 .cxx/
 
-# Google Services (e.g. APIs or Firebase)
-# google-services.json
+# Google Services (e.g. APIs or Firebase): holds the Firebase project's key; copied in at build time, never committed (rule 6)
+google-services.json
 
 # Freeline
 freeline.py

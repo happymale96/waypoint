@@ -532,10 +532,22 @@
     if (!res.ok) return { ok: false, why: 'http', status: res.status };
     try { return { ok: true, answer: await res.json() }; } catch (e) { return { ok: false, why: 'http', status: res.status }; }
   }
+  // relay 1B-2: tell the relay where to push. Sent again when the token or the relay address changes, or once a day.
+  const TOKEN_EVERY_MS = 86400e3;
+  const tokenDue = (sent, token, address, now) => !!token && (!sent || sent.token !== token || sent.address !== address || !(now - sent.at < TOKEN_EVERY_MS));
+  async function sendToken(address, key, token) {
+    const base = String(address || '').trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[^\s/]+$/i.test(base) || !key || !token) return { ok: false, why: 'setup' };
+    let res;
+    try { res = await fetch(base + '/phone/token', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify({ token: String(token) }), cache: 'no-store' }); }
+    catch (e) { return { ok: false, why: 'net' }; }
+    if (!res.ok) return { ok: false, why: res.status === 401 || res.status === 503 ? 'key' : 'http', status: res.status };
+    try { const j = await res.json(); return j && j.ok ? { ok: true } : { ok: false, why: 'refused' }; } catch (e) { return { ok: false, why: 'http' }; }
+  }
   const statusLine = (settings, state) => (!settings || !settings.relayAddress || !settings.relayKey || (state && state.lastErr === 'setup') ? 'Notion: not set up'
     : state && state.lastErr ? "Notion: can't reach the relay" : state && state.lastOk ? 'Notion: connected' : 'Notion: not set up');
 
   return { RECORDS_MAX, CARDS_MAX, POLL_MS, emptyState, normaliseState, strip, norm, prefixOf, keysOfPlace, match, kindOf, officeOf, guessOf, sameRow,
     changeOf, outcome, learn, rebuildLinks, merge, decline, undoDecline, settle, setPick, openCount, record, recordOf, lineOf, routeOfJob, itemOfJob,
-    cleanAddress, fetchChanges, statusLine };
+    cleanAddress, fetchChanges, statusLine, TOKEN_EVERY_MS, tokenDue, sendToken };
 });

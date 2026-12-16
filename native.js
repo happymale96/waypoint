@@ -74,7 +74,8 @@
         loc: { state: () => 'prompt', request: () => Promise.resolve('prompt') },
         bg: { on: () => false, setOn() {}, running: () => false, start: no, stop: none },
         reached: { post: no, keep: none },
-        update: { applyPending: no, check: () => Promise.resolve('browser') }, lastShare: () => null };
+        update: { applyPending: no, check: () => Promise.resolve('browser') }, lastShare: () => null,
+        push: { available: () => false, token: () => null, appId: () => Promise.resolve(null), start: () => Promise.resolve('none') } };
     }
 
     const P = (name) => cap.Plugins[name];
@@ -349,6 +350,41 @@
       try { return Promise.resolve(CU().notifyAppReady()).catch(() => {}); } catch (e) { return Promise.resolve(); }
     }
 
+    // ---- push (relay 1B-2): the "From Notion" push from the relay. The plugin is only inside an APK from 1B-2 on: with an older APK
+    // these files reach the phone first and every call here is a quiet no-op. The channel "From Notion" (sound as an alarm, so it rings
+    // on vibrate) is made by the APK itself when the app starts (WaypointApp.java), never here.
+    const PN = () => P('PushNotifications');
+    const pushHooks = { onToken: null, onMessage: null, onTap: null };
+    let pushTaps = 0, pushToken = null, pushListening = false;
+    const push = {
+      available() {
+        try { return typeof cap.isPluginAvailable === 'function' ? !!cap.isPluginAvailable('PushNotifications') : !!P('PushNotifications'); } catch (e) { return false; }
+      },
+      token: () => pushToken,
+      async appId() { try { const i = await P('App').getInfo(); return (i && i.id) || null; } catch (e) { return null; } },
+      // h = {onToken(token), onMessage(), onTap()}. Listeners first (a tap that opened the app waits for them), then register() only when
+      // notifications are already allowed: no new prompt. -> 'none' | 'registered' | 'prompt' | 'denied' | 'failed'
+      async start(h) {
+        if (h) Object.assign(pushHooks, h);
+        if (!push.available()) return 'none';
+        if (!pushListening) {
+          pushListening = true;
+          try {
+            await PN().addListener('registration', (t) => { pushToken = t && t.value ? String(t.value) : null; if (pushToken && pushHooks.onToken) { try { pushHooks.onToken(pushToken); } catch (e) { /* ignore */ } } });
+            await PN().addListener('pushNotificationReceived', () => { if (pushHooks.onMessage) { try { pushHooks.onMessage(); } catch (e) { /* ignore */ } } });
+            await PN().addListener('pushNotificationActionPerformed', () => { if (pushHooks.onTap) { try { pushHooks.onTap(); } catch (e) { /* ignore */ } } else pushTaps++; });
+          } catch (e) { return 'failed'; }
+        }
+        if (pushHooks.onTap && pushTaps) { pushTaps = 0; try { pushHooks.onTap(); } catch (e) { /* ignore */ } }
+        try {
+          const p = await PN().checkPermissions();
+          if (!p || p.receive !== 'granted') return p && p.receive === 'denied' ? 'denied' : 'prompt';
+          await PN().register();
+          return 'registered';
+        } catch (e) { return 'failed'; }
+      },
+    };
+
     // ---- start ----
     installStandIns();
     let listening = false;
@@ -368,7 +404,7 @@
       return refresh().then(() => {}, () => {});
     }
 
-    return { inShell: true, UPDATE_URL, arrivalText, init, ready, refresh, registration, saveFile, flag, setFlag, loc, bg, reached, update, lastShare: () => lastShare };
+    return { inShell: true, UPDATE_URL, arrivalText, init, ready, refresh, registration, saveFile, flag, setFlag, loc, bg, reached, update, lastShare: () => lastShare, push };
   }
 
   return { create, arrivalText, idOf, stamped };

@@ -177,11 +177,11 @@ try {
   check('second push reused the Google token', W.sends.length === 2 && W.tokenReqs === 1 && W.sends[1].b.message.notification.body === 'Changed: Bearing Co 6204 x2 → Alpha Niza');
   e = await edit('p1', (p) => { p.properties.Customer.title = [{ plain_text: 'Omega' }]; p.properties.Supplier.rich_text = [{ plain_text: 'Motor House 1HP' }]; });
   check('customer + supplier -> Removed + New', e.k.join() === 'removed,new', e.k);
-  check('reused row push has two lines', W.sends.length === 3 && W.sends[2].b.message.notification.title === 'Notion: 2 changes' && W.sends[2].b.message.notification.body === 'Removed: Bearing Co 6204 x2 → Alpha Niza\nNew: Motor House 1HP → Omega', W.sends[2] && W.sends[2].b.message.notification);
+  check('reused row: both logged, only the New line rings (1a-5)', W.sends.length === 3 && W.sends[2].b.message.notification.title === 'Notion: 1 change' && W.sends[2].b.message.notification.body === 'New: Motor House 1HP → Omega', W.sends[2] && W.sends[2].b.message.notification);
   e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Mine To SEND'; });
   check('status change inside his statuses -> Changed, pushed with the new status', e.k.join() === 'changed' && W.sends.length === 4 && W.sends[3].b.message.notification.body === 'Changed: Motor House 1HP → Omega · now: Mine To SEND', W.sends[3] && W.sends[3].b.message.notification);
   e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Sent'; });
-  check('status leaves -> Removed', e.k.join() === 'removed' && e.x.changes.at(-1).now === 'Sent' && W.sends.length === 5, e.k);
+  check('status leaves -> Removed, logged, not rung (1a-5)', e.k.join() === 'removed' && e.x.changes.at(-1).now === 'Sent' && W.sends.length === 4, e.k);
   e = await edit('p3', (p) => { p.properties['Description '].status.name = 'mine to collect '; });
   check('status enters, case and spaces forgiven -> New', e.k.join() === 'new', e.k);
   e = await edit('p3', (p) => { p.properties['Description '].status.name = 'Mine To Collect'; });
@@ -227,6 +227,12 @@ try {
   check('Google check is a dry run to a topic', r.j.ok === true && v.validate_only === true && v.message.topic === 'relaycheck' && !v.message.token && W.tokenReqs === 2, v);
   st = (await getj('/status')).j;
   check('status after a working day', /^set, accepted by Google /.test(st.google) && /^registered /.test(st.phone) && st.lastError === 'none' && st.sentToday === W.sends.filter((s) => !s.b.validate_only).length && st.changes.length === seq - 1 && st.changes[0].line === 'Removed: Old edit → Epsilon' && /^\d{1,2} [A-Z][a-z]{2} \d{1,2}:\d\d (am|pm)$/.test(st.changes[0].at), st);
+  check('no test push yet: the line is empty', st.test === '', st.test);
+  r = await post('/test-push');
+  const tp = W.sends.at(-1).b.message;
+  check('test push goes to the phone with the same Android settings as a real push', r.j.ok === true && tp.token === 'fcm-device-token-0123456789abcdef' && tp.notification.title === 'Relay test' && tp.notification.body === 'Test push from the relay' && tp.data.kind === 'test' && tp.android.priority === 'HIGH' && tp.android.notification.channel_id === 'from_notion' && tp.android.notification.visibility === 'PRIVATE' && tp.android.notification.tag === 'relay_test', tp);
+  st = (await getj('/status')).j;
+  check('status shows the test push as sent', /^sent \d{1,2} [A-Z][a-z]{2} \d{1,2}:\d\d (am|pm)$/.test(st.test), st.test);
   check('status move shows the new status', st.changes.some((c) => c.line === 'Changed: Motor House 1HP → Omega · now: Mine To SEND'), st.changes.map((c) => c.line));
 
   // 9. Failures
@@ -238,6 +244,12 @@ try {
   const n = W.sends.length;
   e = await edit('p4', (p) => { p.properties.Customer.title = [{ plain_text: 'Delta 3' }]; });
   check('no phone, no push, change logged', e.k.join() === 'changed' && W.sends.length === n);
+  r = await post('/test-push');
+  st = (await getj('/status')).j;
+  check('test push with no phone: said so, nothing sent', r.j.ok === false && st.test === 'no phone registered' && W.sends.length === n, st.test);
+  const pg = await mf.dispatchFetch('http://relay.test/');
+  const html = await pg.text();
+  check('status page has the Send test push button', html.includes('<button id="chkT">Send test push</button>') && html.includes("['test','Test push']") && html.includes("'/test-push'"));
   W.searchCount = 2;
   await mf.dispose();
   W.searchCount = 1;

@@ -15,6 +15,9 @@
     "LocalNotifications": {
       "smallIcon": "ic_stat_waypoint",
       "iconColor": "#00243C"
+    },
+    "PushNotifications": {
+      "presentationOptions": ["alert"]
     }
   }
 }

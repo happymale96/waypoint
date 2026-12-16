@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <application
+        android:name=".WaypointApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -24,6 +25,18 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Relay 1B-2: a push from the relay lands on the app's own "From Notion" channel (made in WaypointApp), with the app's own
+             small icon; never on Firebase's "Miscellaneous" channel. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="from_notion" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_waypoint" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/waypoint_navy" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
