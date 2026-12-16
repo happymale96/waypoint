@@ -8,6 +8,8 @@
  * more than one back camera); close() stops every track. No lens is remembered (item 68): every open starts on its kind's lens
  * (DO / invoice: "camera2 0", the main 1x lens; item: the first other back camera, the wide lens on a Samsung; item 70);
  * Switch lens lasts until the camera view closes.
+ * Block AJ (road note 92): when no lens could be picked (no labels before the first stream), the lens is checked once the stream runs and,
+ * if it is not the kind's, moved to before the preview shows (lensFix); the move goes into the lens record (swap).
  * The stream chain, first that works: the kind's lens; facingMode {exact: "environment"}; {ideal: "environment"}; a videoinput
  * labelled back / rear / environment by deviceId; any video device. The front camera is never asked for.
  */
@@ -83,6 +85,18 @@
     if (main) return kind === 'do' ? main : back.find((d) => d !== main) || main;
     return kind === 'do' ? back[0] : back[1] || back[0];
   }
+  // lensFix(devices, kind, curId, curLabel) -> the device to move to once the stream is running, or null (block AJ, road note 92).
+  // On the first camera open after the app starts the list has no labels until a stream has run, so lensFor found nothing and the
+  // facing-mode chain opened the phone's default back camera (the 0.6x wide lens on his S23 Ultra). Once the labels are known: the
+  // kind's lens when the running camera is not it (matched by id, else by label); null when it already is, or nothing is known.
+  function lensFix(devices, kind, curId, curLabel) {
+    const l = lensFor(devices, kind);
+    if (!l || !l.deviceId || !l.label) return null;
+    if (curId && l.deviceId === curId) return null;
+    if (curLabel && String(curLabel) === String(l.label)) return null;
+    if (!curId && !curLabel) return null;
+    return l;
+  }
   // nextBackDevice(devices, currentId) -> the next back lens after currentId (cycling; the first when currentId is not a back lens),
   // null when no back lens is known
   function nextBackDevice(devices, currentId) {
@@ -140,7 +154,7 @@
   // the facing-mode chain) and the lens that opened (got, the track's label). Into proofTimes (Export JSON); nothing on screen.
   const devList = (devices) => videoInputs(devices).map((d, i) => ({ i, label: String(d.label || '') }));
   const lensInfo = (st) => ({ devs0: st.devs0 || [], devs1: st.devs1 || [], want: st.wantLabel != null ? st.wantLabel : null,
-    got: st.track && st.track.label != null ? String(st.track.label) : null });
+    got: st.track && st.track.label != null ? String(st.track.label) : null, swap: st.swap || null }); // block AJ: swap {from, to, step, ms} or null
   function forgetLens() { try { root.localStorage.removeItem(LENS_KEY); } catch (e) { /* ignore */ } } // item 68: the old remembered lens goes
   const stopStream = (s) => { if (s) s.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* ignore */ } }); };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -236,9 +250,29 @@
         let want = preferId || null;
         if (!want) { try { const d0 = md && md.enumerateDevices ? await md.enumerateDevices() : []; if (!st.opened) st.devs0 = devList(d0); const l = lensFor(d0, kind); want = l ? l.deviceId : null; st.wantLabel = l ? String(l.label || '') : null; } catch (e) { want = null; } }
         if (st.closed || cur !== st) return;
-        const r = await acquire(md, want);
+        let r = await acquire(md, want);
         if (st.closed || cur !== st) { stopStream(r.stream); return; }
         if (!r.stream) { fail(r.error); return; }
+        // block AJ (road note 92): no lens was picked because the list had no labels yet - read it again now the stream runs and,
+        // when the camera that opened is not this kind's lens, move to it once, before the preview shows and before the shutter is
+        // live. If the move fails the chain opens whatever back camera it can (as before); the move is noted in the lens record.
+        if (!preferId && !want && !st.opened && !st.swap) {
+          let dA = [];
+          try { dA = md.enumerateDevices ? await md.enumerateDevices() : []; } catch (e) { dA = []; }
+          if (st.closed || cur !== st) { stopStream(r.stream); return; } // closed while the list was read: no stream left running
+          const t1 = r.stream.getVideoTracks()[0] || null;
+          const s1 = t1 && t1.getSettings ? t1.getSettings() : {};
+          const fix = lensFix(dA, kind, s1.deviceId || null, t1 ? t1.label : null);
+          if (fix && !st.closed && cur === st) {
+            const ta = tnow();
+            st.swap = { from: t1 ? String(t1.label || '') : null, to: String(fix.label || '') };
+            stopStream(r.stream);
+            r = await acquire(md, fix.deviceId);
+            if (st.closed || cur !== st) { stopStream(r.stream); return; }
+            st.swap.step = r.step; st.swap.ms = Math.round(tnow() - ta);
+            if (!r.stream) { fail(r.error); return; }
+          }
+        }
         st.stream = r.stream; st.step = r.step;
         st.track = r.stream.getVideoTracks()[0] || null;
         const set = st.track && st.track.getSettings ? st.track.getSettings() : {};
@@ -317,5 +351,5 @@
   const refresh = () => { if (cur && cur.paint) cur.paint(); }; // the counter again (photos added from the gallery)
   const lastStill = () => (cur && cur.last ? Object.assign({}, cur.last) : null);
 
-  return { devList, LENS_KEY, STILL_MAX, STILL_MIN, STILL_DO, STILL_ITEM, stillMaxFor, lensFor, isMainLabel, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
+  return { devList, LENS_KEY, STILL_MAX, STILL_MIN, STILL_DO, STILL_ITEM, stillMaxFor, lensFor, lensFix, isMainLabel, isBackLabel, isFrontLabel, backDevices, pickBackDevice, nextBackDevice, acquire, photoSize, useFrame, open, close, isOpen, view, refresh, lastStill };
 });
