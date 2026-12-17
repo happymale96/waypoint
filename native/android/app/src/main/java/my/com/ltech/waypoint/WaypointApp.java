@@ -24,10 +24,19 @@ import android.os.Build;
 //   from_notion       "From Notion (old)"    the 1B-2b channel, renamed, never deleted, nothing posts on it any more
 // The two sound files are NOT in the public repo (Pixabay licence): the build copies them in from ~/android-toolchain/relay-private.
 // Which of the two is used: Settings "Push sound: Main / Spare", kept in SharedPreferences by WaypointSoundPlugin. Never deleted.
+// Block 3 (road note 105, 17 Dec): on his Samsung a channel's own sound is muted on VIBRATE unless it is Android's default sound
+// (seen three times: default rang, a hand-picked sound and both built-in sounds only vibrated; in Sound mode push_main played).
+// So a fourth channel with NO sound:
+//   from_notion_vibrate "From Notion (vibrate)"  silent, vibrates
+// and WaypointMessagingService chooses per push: ringer NORMAL and Do Not Disturb off -> main / spare channel (Android plays it);
+// ringer VIBRATE and Do Not Disturb off -> the silent channel + the app plays the picked sound itself on the ALARM stream
+// (an alarm-clock style ring, alarm volume); SILENT or Do Not Disturb on -> the silent channel, no sound (his choice 22:02).
+// A silent channel (not "play on top of the sound channel") so a phone that already rings on vibrate never rings twice.
 public class WaypointApp extends Application {
     public static final String CH_OLD = "from_notion";
     public static final String CH_MAIN = "from_notion_main";
     public static final String CH_SPARE = "from_notion_spare";
+    public static final String CH_VIBRATE = "from_notion_vibrate";
     static final String PREFS = "waypoint_push";
     static final String KEY_SOUND = "sound";
 
@@ -45,6 +54,11 @@ public class WaypointApp extends Application {
         } catch (Throwable t) {
             return CH_MAIN;
         }
+    }
+
+    // the picked sound as a raw resource id (for the app's own ring on vibrate)
+    static int soundNow(Context c) {
+        return CH_SPARE.equals(channelNow(c)) ? R.raw.push_spare : R.raw.push_main;
     }
 
     // also called right before a push is drawn; never in the way of anything
@@ -69,6 +83,13 @@ public class WaypointApp extends Application {
             }
             make(c, nm, CH_MAIN, "From Notion", R.raw.push_main, alarm);
             make(c, nm, CH_SPARE, "From Notion (spare)", R.raw.push_spare, alarm);
+            if (nm.getNotificationChannel(CH_VIBRATE) == null) {
+                NotificationChannel v = new NotificationChannel(CH_VIBRATE, "From Notion (vibrate)", NotificationManager.IMPORTANCE_HIGH);
+                v.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+                v.enableVibration(true);
+                v.setSound(null, null);
+                nm.createNotificationChannel(v);
+            }
         } catch (Throwable t) {
             // never in the way of the app starting
         }
