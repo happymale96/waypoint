@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'f24905ee'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'ea6ab661'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -1193,7 +1193,18 @@
     };
     return h('div', { class: 'card', id: 'notionCard' }, h('h2', { style: 'margin-top:0' }, 'Notion'),
       field('Relay address', inp('relayAddress', 'url')), field('Relay key', inp('relayKey', 'password')),
-      h('div', { class: 'muted', id: 'notionLine' }, Notion.statusLine(s, S.notion)));
+      h('div', { class: 'muted', id: 'notionLine' }, Notion.statusLine(s, S.notion)), pushSoundRow());
+  }
+  // push sound build (road note 98, 17 Dec, his A): which sound the From Notion push plays, "Push sound: Main / Spare". Drawn only in
+  // an APK that has the sounds (Native.push.sound); the picked button is read back from the APK, so the screen shows what is stored.
+  function pushSoundRow() {
+    const snd = Native.inShell && Native.push && Native.push.sound;
+    if (!snd || !snd.available()) return null;
+    const btn = (k, t) => h('button', { 'data-sound': k, onclick: async () => { const got = await snd.set(k); mark(got); } }, t);
+    const seg = h('div', { class: 'seg push-sound', id: 'pushSound' }, btn('main', 'Main'), btn('spare', 'Spare'));
+    const mark = (k) => seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.getAttribute('data-sound') === k));
+    Promise.resolve(snd.get()).then(mark, () => {});
+    return h('div', { class: 'row', style: 'align-items:center;gap:8px;margin-top:8px' }, h('span', null, 'Push sound'), seg);
   }
 
   function svgIcon(d) {

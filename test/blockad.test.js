@@ -21,14 +21,15 @@ ok(Fuel.sideOf({ lat: 3, lng: 101 }, null) === null && Fuel.sideOf({ lat: 3, lng
 // reversed road: the same west point is now on the right
 i = Fuel.sideOf({ lat: 3.01, lng: 101.599 }, [road[1], road[0]]);
 ok(i.side === 'right', 'the same pin is on the right when driving the other way');
-// onSide: left, <= 0.2 km, <= +4 min, priced
+// onSide: left, <= 0.2 km, not behind; since road notes 103 / 104 (17 Dec, option A) the minutes do not count
 const L = (off, along) => ({ side: 'left', offKm: off, alongKm: along, behind: false });
 ok(Fuel.onSide({ detourMin: 1.9 }, L(0.04, 1)) === true, 'Taman Segar-like: +1.9, 40 m');
 ok(Fuel.onSide({ detourMin: 4 }, L(0.2, 1)) === true, 'exactly +4 and 200 m counts');
-ok(Fuel.onSide({ detourMin: 10 }, L(0.05, 1)) === false, '50 m but +10 (the unnamed Caltex): not on-side');
+ok(Fuel.onSide({ detourMin: 10 }, L(0.05, 1)) === true, 'road note 103: 50 m at +10 is on-side now');
+ok(Fuel.onSide({ detourMin: 8.3 }, L(0.04, 1)) === true && Fuel.onSide({ detourMin: 11.8 }, L(0.05, 1)) === true, 'road notes 103 / 104: the 17 Dec Sungai Besi (+8.3, 40 m) and Jalan Besar (+11.8, 50 m) rows are on-side');
 ok(Fuel.onSide({ detourMin: 2 }, L(0.21, 1)) === false, '210 m: not on-side');
 ok(Fuel.onSide({ detourMin: 2 }, { side: 'right', offKm: 0.03, alongKm: 1, behind: false }) === false, 'right side: no');
-ok(Fuel.onSide({ detourMin: null }, L(0.03, 1)) === false, 'no figure: no');
+ok(Fuel.onSide({ detourMin: null }, L(0.03, 1)) === true, 'no figure but left and close: on-side (the row reads time not available)');
 ok(Fuel.onSide({ detourMin: 1 }, null) === false, 'a leg with no road: no');
 ok(Fuel.onSide({ detourMin: 1 }, Object.assign(L(0.03, 0), { behind: true })) === false, 'behind: no');
 // groupRows: driving order for on-side, minutes for the rest
@@ -40,8 +41,8 @@ const rows = [
 ];
 const infos = { far0: L(0.05, 7.5), near0: L(0.03, 1.2), leg2: L(0.1, 0.4), right: { side: 'right', offKm: 0.02, alongKm: 2, behind: false }, slow: L(0.05, 3), nofig: L(0.05, 3), mid: null };
 const g = Fuel.groupRows(rows, (r) => infos[r.id]);
-ok(g.on.map((r) => r.id).join() === 'near0,far0,leg2', 'on-side: leg 0 nearest first, then later legs: ' + g.on.map((r) => r.id).join());
-ok(g.other.map((r) => r.id).join() === 'right,mid,slow,nofig', 'other: by minutes, no figure last: ' + g.other.map((r) => r.id).join());
+ok(g.on.map((r) => r.id).join() === 'near0,nofig,far0,slow,leg2', 'on-side (option A: slow +9 and nofig join): leg 0 nearest first, then later legs: ' + g.on.map((r) => r.id).join());
+ok(g.other.map((r) => r.id).join() === 'right,mid', 'other: right side and no road: ' + g.other.map((r) => r.id).join());
 ok(g.on[0].info.alongKm === 1.2, 'rows carry info');
 ok(Fuel.groupRows([], null).on.length === 0, 'empty');
 // sideRankKey: likely on-side first in driving order, then the rest by distance off the road

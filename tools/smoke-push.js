@@ -224,6 +224,31 @@ async function main() {
     tp = await tokenPosts();
     check(tp.length === 1 && tp[0].auth === 'Bearer ' + KEY, 'once the relay is set, the token is sent', await calls());
 
+    console.log('6. Push sound (road note 98): Settings "Push sound: Main / Spare", only with an APK that has the sounds');
+    const segNow = () => ev('(() => { const s = document.getElementById("pushSound"); if (!s) return null; return { label: s.previousElementSibling ? s.previousElementSibling.textContent : "", btns: [...s.querySelectorAll("button")].map((b) => (b.classList.contains("on") ? "*" : "") + b.textContent).join("|") }; })()');
+    await world({ push: true });
+    await click('#tabs button[data-tab="settings"]'); await sleep(400);
+    check(await segNow() === null, 'an APK without the sounds (1B-2b): no Push sound row', await segNow());
+    await world({ push: true, sound: 'main' });
+    await click('#tabs button[data-tab="settings"]'); await sleep(400);
+    let sg = await segNow();
+    check(sg && sg.label === 'Push sound' && sg.btns === '*Main|Spare', 'the row "Push sound" with Main picked (as the APK says)', sg);
+    check(await ev('!!document.querySelector("#notionCard #pushSound")'), 'it sits in the Notion card');
+    await click('#pushSound button[data-sound="spare"]'); await sleep(300);
+    sg = await segNow();
+    check(sg && sg.btns === 'Main|*Spare' && await ev('Capacitor.__.state.sound') === 'spare', 'a tap on Spare stores it in the APK and shows it picked', sg);
+    // the fake shell starts fresh on a reload, so the read-back is shown this way: the APK's stored value changes, Settings is drawn again
+    await click('#tabs button[data-tab="plan"]'); await sleep(200);
+    await ev('Capacitor.__.state.sound = "main", true');
+    await click('#tabs button[data-tab="settings"]'); await sleep(400);
+    sg = await segNow();
+    check(sg && sg.btns === '*Main|Spare' && await ev('Capacitor.__.calls("WaypointSound", "get").length') >= 2, 'each time Settings is drawn the row reads what the APK holds', sg);
+    await click('#pushSound button[data-sound="spare"]'); await sleep(300);
+    await click('#pushSound button[data-sound="main"]'); await sleep(300);
+    check(await ev('Capacitor.__.state.sound') === 'main' && (await segNow()).btns === '*Main|Spare', 'back to Main');
+    check(await ev('(() => { const r = document.getElementById("pushSound").parentElement; return r.scrollWidth <= r.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth; })()'), 'the row fits at this width, no sideways scroll');
+    if (process.env.SHOT) { const b = await ev('(() => { const r = document.getElementById("notionCard").getBoundingClientRect(); return { x: r.x, y: r.y + window.scrollY, w: r.width, h: r.height }; })()'); await ev('document.getElementById("notionCard").scrollIntoView(), true'); await sleep(200); const r2 = await ev('(() => { const r = document.getElementById("notionCard").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()'); const shot = await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: Math.max(0, r2.y + (await ev("window.scrollY")) - 8), width: 384, height: r2.h + 16, scale: 2 } }); fs.writeFileSync(process.env.SHOT, Buffer.from(shot.data, 'base64')); }
+
     if (page.logs.length) console.log('page errors: ' + page.logs.join(' | '));
     check(!page.logs.some((l) => /EXCEPTION/.test(l)), 'no uncaught page exceptions', page.logs);
   } catch (e) {

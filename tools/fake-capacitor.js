@@ -13,6 +13,8 @@
  *  - PushNotifications and App (relay 1B-2) exist only when state.push is true (an APK from 1B-2 on): checkPermissions -> {receive};
  *    register() answers 'registration' {value: state.pushToken}; a tap is kept until a listener for it is added (as the plugin does);
  *    App.getInfo -> {id: state.appId}. isPluginAvailable(name) says whether the plugin is there.
+ *  - WaypointSound (push sound build, 17 Dec) exists only when state.sound is set ('main' | 'spare', the stored choice): get -> {sound},
+ *    set({sound}) stores it (anything but 'spare' is 'main').
  * makeCapacitor() must stay self-contained (the smoke injects its source text).
  */
 'use strict';
@@ -23,7 +25,7 @@ function makeCapacitor(init) {
     note: 'prompt', noteAnswer: 'granted',
     serviceUp: true, shareCancel: false, fsFail: [],
     bundle: { id: 'builtin', version: 'builtin' }, bundles: [], downloadFail: false,
-    push: false, pushPerm: 'granted', pushToken: 'fake-fcm-token-0123456789abcdef', appId: 'my.com.ltech.waypoint',
+    push: false, sound: null, pushPerm: 'granted', pushToken: 'fake-fcm-token-0123456789abcdef', appId: 'my.com.ltech.waypoint',
   }, init || {});
   const log = []; // every plugin call: {p, m, o}
   const rec = (p, m, o) => { log.push({ p, m, o: o === undefined ? null : JSON.parse(JSON.stringify(o, (k, v) => (k === 'data' && typeof v === 'string' && v.length > 60 ? v.slice(0, 60) + '…(' + v.length + ')' : v))) }); };
@@ -135,6 +137,11 @@ function makeCapacitor(init) {
   const App = { getInfo() { rec('App', 'getInfo'); return Promise.resolve({ id: state.appId, name: 'Waypoint', build: '1', version: '1.0' }); } };
   const plugins = { BackgroundGeolocation, LocalNotifications, Share, Filesystem, CapacitorUpdater };
   if (state.push) { plugins.PushNotifications = PushNotifications; plugins.App = App; }
+  const WaypointSound = {
+    get() { rec('WaypointSound', 'get'); return Promise.resolve({ sound: state.sound === 'spare' ? 'spare' : 'main' }); },
+    set(o) { rec('WaypointSound', 'set', o); state.sound = o && o.sound === 'spare' ? 'spare' : 'main'; return Promise.resolve({ sound: state.sound }); },
+  };
+  if (state.sound) plugins.WaypointSound = WaypointSound;
   return {
     getPlatform: () => state.platform,
     isPluginAvailable: (name) => !!plugins[name],

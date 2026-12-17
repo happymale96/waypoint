@@ -30,7 +30,7 @@
              small icon; never on Firebase's "Miscellaneous" channel. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="from_notion" />
+            android:value="from_notion_main" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_stat_waypoint" />

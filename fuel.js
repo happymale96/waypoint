@@ -157,8 +157,9 @@
 
   // ---------- road note 79 (block AD): which side of the road, how far ahead, and what Google was already asked ----------
   const ON_SIDE_KM = 0.2;   // "On your side": the pin is at most this far from the leg's road,
-  const ON_SIDE_MIN = 4;    // the station adds at most this many minutes,
-  // and it stands LEFT of the direction of travel (Malaysia drives on the left: in and back out with no U-turn).
+  const ON_SIDE_MIN = 4;    // kept for older records only: since road notes 103 / 104 (17 Dec, his option A) the minutes no longer decide
+  // "On your side" - a highway-side pin costs TomTom 8-12 extra minutes through the interchanges though he simply turns in. The
+  // row still shows TomTom's "+N min". On-side = it stands LEFT of the direction of travel (Malaysia drives on the left: in and back out with no U-turn).
   // Where a point stands against a road shape: {offKm, alongKm (distance along the road to the nearest point), side 'left' |
   // 'right', behind (before the road's first point)}. null without a usable shape (2+ points).
   function sideOf(p, shape) {
@@ -178,7 +179,7 @@
   }
   // Is a priced row "on your side"? info = sideOf(station, its leg's road); a leg with no road is never on-side.
   function onSide(row, info) {
-    return !!(info && !info.behind && info.side === 'left' && info.offKm <= ON_SIDE_KM + 1e-9 && row && row.detourMin != null && row.detourMin <= ON_SIDE_MIN + 1e-9);
+    return !!(info && !info.behind && info.side === 'left' && info.offKm <= ON_SIDE_KM + 1e-9 && row); // road notes 103 / 104: whatever the minutes
   }
   // The sheet's two lists from the priced rows. infoOf(row) -> sideOf(...) or null.
   // on: on-side rows in DRIVING order (leg, then distance along that leg's road). other: the rest by added minutes (rows with

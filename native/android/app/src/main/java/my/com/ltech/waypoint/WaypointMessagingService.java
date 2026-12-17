@@ -81,7 +81,7 @@ public class WaypointMessagingService extends FirebaseMessagingService {
 
         int nl = body.indexOf('\n');
         String first = nl >= 0 ? body.substring(0, nl) : body;
-        NotificationCompat.Builder b = new NotificationCompat.Builder(c, WaypointApp.CH_FROM_NOTION)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(c, WaypointApp.channelNow(c)) // main or spare sound (Settings "Push sound")
             .setSmallIcon(R.drawable.ic_stat_waypoint)
             .setColor(ContextCompat.getColor(c, R.color.waypoint_navy))
             .setContentTitle(title)

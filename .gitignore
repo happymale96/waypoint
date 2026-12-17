@@ -6,3 +6,6 @@ whatsapp-brand/
 native/node_modules/
 native/www/
 native/out/
+
+# push sounds (Pixabay licence): copied in at build time from ~/android-toolchain/relay-private, never committed
+native/android/app/src/main/res/raw/push_*.ogg

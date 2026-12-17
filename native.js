@@ -75,7 +75,8 @@
         bg: { on: () => false, setOn() {}, running: () => false, start: no, stop: none },
         reached: { post: no, keep: none },
         update: { applyPending: no, check: () => Promise.resolve('browser') }, lastShare: () => null,
-        push: { available: () => false, token: () => null, appId: () => Promise.resolve(null), start: () => Promise.resolve('none') } };
+        push: { available: () => false, token: () => null, appId: () => Promise.resolve(null), start: () => Promise.resolve('none'),
+          sound: { available: () => false, get: () => Promise.resolve(null), set: () => Promise.resolve(null) } } };
     }
 
     const P = (name) => cap.Plugins[name];
@@ -361,6 +362,16 @@
         try { return typeof cap.isPluginAvailable === 'function' ? !!cap.isPluginAvailable('PushNotifications') : !!P('PushNotifications'); } catch (e) { return false; }
       },
       token: () => pushToken,
+      // push sound build (road note 98, 17 Dec): Settings "Push sound: Main / Spare". The choice lives in the APK (WaypointSoundPlugin,
+      // SharedPreferences), because the push is drawn by native code also with Waypoint swiped away. Only in an APK from that build on:
+      // with an older APK available() is false and the Settings row is not drawn. get() / set() -> 'main' | 'spare' | null.
+      sound: {
+        available() {
+          try { return typeof cap.isPluginAvailable === 'function' ? !!cap.isPluginAvailable('WaypointSound') : !!P('WaypointSound'); } catch (e) { return false; }
+        },
+        async get() { try { const r = await P('WaypointSound').get(); return r && r.sound === 'spare' ? 'spare' : 'main'; } catch (e) { return null; } },
+        async set(s) { try { const r = await P('WaypointSound').set({ sound: s === 'spare' ? 'spare' : 'main' }); return r && r.sound === 'spare' ? 'spare' : 'main'; } catch (e) { return null; } },
+      },
       async appId() { try { const i = await P('App').getInfo(); return (i && i.id) || null; } catch (e) { return null; } },
       // h = {onToken(token), onMessage(), onTap()}. Listeners first (a tap that opened the app waits for them), then register() only when
       // notifications are already allowed: no new prompt. -> 'none' | 'registered' | 'prompt' | 'denied' | 'failed'
