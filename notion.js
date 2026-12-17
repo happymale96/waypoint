@@ -208,6 +208,68 @@
     if (k >= 2 && k < w.length) return w.slice(k).join(' ');
     return t;
   }
+  // Road note 106 (18 Dec, his yes): the item as short as possible wherever he sees it or it is sent from the phone (Plan rows,
+  // Route cards, With you, the proof sheet, the photo stamp, captions, the customer message, arrival notifications, toasts, the
+  // day summary). The stored text, Notion, the edit sheet, the From Notion cards (they show what Accept stores) and the CSV keep it
+  // whole; the relay's push shows the office's own text. Steps: an "Inv" number goes ("Inv 12345", "(INV-12345)"); a company or
+  // contact before the one quantity goes (qtyCut, note 100); a part code (4+ characters mixing letters and digits, "X123ABC",
+  // "ABC-50-40-Z") and a bracketed order number of 4+ digits go - only when two or more plain words stay, so "Brand Q123XYZ" keeps
+  // its code (counted after the one quantity when there is one). Sizes, units, ranges, materials and standards stay ("5M", "ID63mm", "26”", "24VDC", "0-10bar", "2.5mm2", "SS304",
+  // "RS232", "PT100", "CAT6", "PT1/4", "8AM"). A word before the quantity is never cut by this rule (cold review 18 Dec: it can be
+  // a brand or the item). Blank in, blank out; a cut that leaves no plain word gives the text back. shortItems(list): the same per
+  // item, but two items that would read the same while they differ keep their full text (cold review 18 Dec: bearings by size).
+  const SI_INV = /(^|[\s,;])\(?inv\.?(?:\s*no\.?)?[\s.#:-]*\d{4,6}(?:[-/][0-9a-z]{1,3})?(?:\s*[,&/]\s*\d{4,6})*\)?(?=[\s,;.]|$)/gi;
+  const SI_NUM = '\\d+(?:[.,/]\\d+)?';
+  const SI_U = '(?:mm2|mm\\u00b2|mm|sqmm|cm|m|km|kg|g|mg|v|vdc|vac|mv|a|ka|ma|w|kw|kva|va|hp|hz|khz|rpm|bar|mbar|psi|kpa|mpa|l|ml|lpm|micron|um|c|f|ft|in|inch|"|\\u201d|\'|-?wire|p|core)';
+  const SI_UNIT = new RegExp('^(?:id|od|dn|pn|m|g|r|rc|pt|npt|bsp|bspt|dc|ac)?' + SI_NUM + SI_U + '?(?:(?:-|~|x|\\u00d7)' + SI_NUM + SI_U + '?)*(?:pcs?|units?)?$', 'i');
+  const SI_SPEC = /^(?:ss|sus)\d{3}l?$|^cat\d[a-z]?$|^rs\d{3}$|^pt\d{2,4}$|^wd-?40$|^m\d{1,2}(?:x[\d.]+)?$|^ip\d{2}k?$|^vg\d{2,3}$|^rg\d{1,3}$|^\d{1,2}w-?\d{2}$|^\d(?:no|nc)\d?(?:no|nc)?$|^\d+a\d+v(?:ac|dc)?$|^\d+(?:-\d+)?(?:zz|rs|2rs|ddu|llu|nr)$/i;
+  const SI_TIME = /^\d{1,2}(?::\d{2})?(?:am|pm)$/i;
+  const SI_SKIP = /^(?:after|before|urgent|asap|pcs?|units?|sets?|box(?:es)?|nos?|x|to|and|or|for|with|of|c\/w|w\/)$/i;
+  const SI_JOIN = /^(?:for|to|with|c\/w|w\/|of|and|or)$/i;
+  const siBare = (t) => t.replace(/^[(\[]+|[)\],.;:]+$/g, '');
+  function siCode(t) {
+    if (/^\(\d{4,}\)[,.;]?$/.test(t)) return true;
+    const w = siBare(t);
+    if (/^\d{5,}[a-z]{1,2}$/i.test(w)) return true; // "12345A": too long for a size, a part number
+    if (!w || SI_UNIT.test(w) || SI_SPEC.test(w) || SI_TIME.test(w)) return false;
+    return /[a-z]/i.test(w) && /\d/.test(w) && w.replace(/[^a-z0-9]/gi, '').length >= 4;
+  }
+  const siPlain = (toks) => toks.filter((t) => { const w = siBare(t); return w.length >= 2 && /^[a-z][a-z&'\u2019-]*$/i.test(w) && !SI_SKIP.test(w); }).length;
+  // Signed DO and invoice lines carry a company name, never an item: left as they are
+  const siLine = (t) => /^(?:signed do\s*-|invoice:)/i.test(t);
+  function shortItem(text) {
+    const orig = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!orig || siLine(orig)) return orig;
+    let t = orig.replace(SI_INV, '$1').replace(/\s+/g, ' ').trim();
+    if (siPlain(t.split(' ')) === 0) t = orig;
+    t = qtyCut(t) || t;
+    const toks = t.split(' ');
+    // a code right after "for" / "with" / "to" says which item it is for: kept (cold review 18 Dec, "seal kit for X123")
+    const cut = toks.map((x, i) => siCode(x) && !(i > 0 && SI_JOIN.test(siBare(toks[i - 1]))));
+    const kept = [];
+    toks.forEach((x, i) => {
+      if (!cut[i]) { kept.push(x); return; }
+      const mark = /[,;]$/.test(x) ? x.slice(-1) : ''; // a cut code's comma stays with the word before it
+      if (mark && kept.length && !/[,;]$/.test(kept[kept.length - 1])) kept[kept.length - 1] += mark;
+    });
+    // the two plain words are counted after the one quantity when something follows it (a handler or company word before it is
+    // not the item); a quantity at the end: the words before it
+    const q = [...t.matchAll(QTY_RE)];
+    let count = kept;
+    if (q.length === 1) {
+      const qa = q[0].index + q[0][1].length, qe = qa + q[0][2].length;
+      const after = t.slice(qe).trim(), side = after ? after : t.slice(0, qa).trim();
+      count = side.split(' ').filter((x) => x && !siCode(x));
+    }
+    if (cut.some(Boolean) && siPlain(count) >= 2) t = kept.join(' ');
+    t = t.replace(/\s+([,;])/g, '$1').replace(/\s+(?:p\/n|part no\.?)[,;]?$/i, '').replace(/[\s,;&\-\u2013]+$/, '').replace(/^[\s,;&\-\u2013]+/, '').trim();
+    return t || orig;
+  }
+  function shortItems(list) {
+    const full = (list || []).map((x) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim());
+    const sh = full.map(shortItem);
+    return sh.map((v, i) => (sh.some((w, k) => k !== i && w === v && full[k] !== full[i]) ? full[i] : v));
+  }
   // the CHANGED / REMOVED comparisons read a row without its IN OFFICE prefix only where the guess ignores it (a put-office row)
   const rowKey = (r) => { const k = kindOf(r.status).kind, px = prefixOf(r.supplier); return [norm(r.customer), norm(k === 'toOffice' ? px.text : r.supplier), norm(r.status)].join('|'); };
   const sameRow = (a, b) => !!a && !!b && rowKey(a) === rowKey(b);
@@ -867,7 +929,7 @@
     : state && state.lastErr ? "Notion: can't reach the relay" : state && state.lastOk ? 'Notion: connected' : 'Notion: not set up');
 
   return { RECORDS_MAX, CARDS_MAX, POLL_MS, emptyState, normaliseState, strip, norm, prefixOf, keysOfPlace, match, kindOf, officeOf, guessOf, sameRow,
-    itemOnly, qtyCut, changeOf, outcome, learn, rebuildLinks, merge, decline, undoDecline, settle, setPick, openCount, record, recordOf, lineOf, routeOfJob, itemOfJob,
+    itemOnly, qtyCut, shortItem, shortItems, changeOf, outcome, learn, rebuildLinks, merge, decline, undoDecline, settle, setPick, openCount, record, recordOf, lineOf, routeOfJob, itemOfJob,
     cleanAddress, fetchChanges, statusLine, TOKEN_EVERY_MS, tokenDue, sendToken,
     WRITE_HOLD_MS, WRITE_LOG_MAX, emptyWrites, normaliseWrites, endOf, desiredOf, baseline, plan, applyWrite, ownRow, followBase, writeNote, endDayNotes, writeRow };
 });

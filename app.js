@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'ea6ab661'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'ab21ad87'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -625,8 +625,8 @@
   const dName = (n) => { const s = String(n == null ? '' : n); const t = s.replace(SUFFIX_RE, '').trim(); return t || s; };
   function jobTitle(j) {
     if (j.errandPlaceId) return h('span', null, 'Errand @ ', pName(j.errandPlaceId), ' (', j.dwellMin != null ? j.dwellMin : S.places[j.errandPlaceId] ? S.places[j.errandPlaceId].dwellMin : 10, ' min)');
-    const pk = (j.pickups || []).map((p) => (p.done ? '✓ ' : '') + pName(p.placeId) + (p.item ? ' (' + p.item + ')' : ''));
-    const left = pk.length ? pk.join(' + ') : 'In hand' + (j.inHandItem ? ' (' + j.inHandItem + ')' : '');
+    const pk = (j.pickups || []).map((p) => (p.done ? '✓ ' : '') + pName(p.placeId) + (p.item ? ' (' + si(p.item) + ')' : ''));
+    const left = pk.length ? pk.join(' + ') : 'In hand' + (j.inHandItem ? ' (' + si(j.inHandItem) + ')' : '');
     return h('span', null, left, ' → ', j.deliveryPlaceId ? pName(j.deliveryPlaceId) : 'collect only');
   }
   const pendingJobs = () => S.jobs.filter((j) => !j.status || j.status === 'pending');
@@ -710,7 +710,7 @@
     const places = [];
     cands.forEach((c) => { let g = places.find((x) => x.place === c.place); if (!g) { g = { place: c.place, list: [] }; places.push(g); } g.list.push(c); });
     sh.body.append(...[].concat(...places.map((g) => [h('div', { class: 'ob-group' }, g.place)].concat(g.list.map((c) =>
-      h('button', { class: 'pick-row takeback-row', type: 'button', 'data-id': c.id, onclick: () => { sh.close(); applyTakeBack(c); } }, (c.item || '(item)') + ' — ' + c.place + ' ' + Clock.hm(Date.parse(c.at))))))),
+      h('button', { class: 'pick-row takeback-row', type: 'button', 'data-id': c.id, onclick: () => { sh.close(); applyTakeBack(c); } }, (si(c.item) || '(item)') + ' — ' + c.place + ' ' + Clock.hm(Date.parse(c.at))))))),
     h('button', { type: 'button', onclick: sh.close }, 'Back'));
   }
   async function applyTakeBack(c) {
@@ -719,7 +719,7 @@
     await setLoose(OnBoard.takeBack(S.loose, c, now));
     try { const d = todayRec(); if (d) { DL.recordTakeBack(d, { nowIso: iso(now), jobId: c.jobId, item: c.item, place: c.place, looseId: c.id }); bgSaveDay(d); } } catch (e) { /* the item is with him either way */ }
     render();
-    toastUndo('Took back: ' + (c.item || '(item)'), () => undoTakeBackTap(c.id));
+    toastUndo('Took back: ' + (si(c.item) || '(item)'), () => undoTakeBackTap(c.id));
   }
   // item 48: a DONE with items crossed out on the proof sheet: each one taken back as applyTakeBack does it (one setLoose, one day
   // save, no toast). No candidate for a job (no day record): built from the job in takeBackCandidates' shape, so it is never lost.
@@ -777,7 +777,7 @@
       : it.from ? 'from ' + dName(it.from) + (when ? ' · ' + when : '') : (it.kind === 'inhand' ? 'in hand' : '');
     const sub = [src, it.to ? '→ ' + dName(it.to) : ''].filter(Boolean).join(' ');
     return h('div', { class: 'ob-row', 'data-kind': it.kind },
-      h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, it.item || '(item)'), sub ? h('div', { class: 'muted ob-sub' }, sub) : null),
+      h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, si(it.item) || '(item)'), sub ? h('div', { class: 'muted ob-sub' }, sub) : null),
       boardBtns(it));
   }
   // Handed in (an invoice line): ONLY from his tap; it leaves With you, Undo puts it back
@@ -818,7 +818,7 @@
     const at = Date.now();
     await setLoose(OnBoard.dropOff(S.loose, id, at, ''));
     const logged = logDropoff('drop', it, at, OnBoard.NO_PLACE);
-    toastUndo('Dropped off: ' + (it.item || '(item)'), () => looseUndoDrop(id, at));
+    toastUndo('Dropped off: ' + (si(it.item) || '(item)'), () => looseUndoDrop(id, at));
     render();
     try { // where it was left: a fresh fix within 150 m of a saved place (never prompts, never blocks the tap)
       const f = await quickFix(false, true);
@@ -1243,8 +1243,9 @@
     const line1 = j.errandPlaceId ? 'ERRAND' : pk.length ? pk.map((p) => (p.done ? '✓ ' : '') + dName(pName(p.placeId))).join(' + ') : 'IN HAND';
     const dw = j.errandPlaceId ? (j.dwellMin != null ? j.dwellMin : (S.places[j.errandPlaceId] || {}).dwellMin) : null;
     // road note 100 (17 Dec): a job from Notion shows the item only (also a job accepted before the rule; the stored text is kept)
-    const io = (t) => (j.notionPageId ? Notion.itemOnly(t, j.deliveryPlaceId && S.places[j.deliveryPlaceId] ? S.places[j.deliveryPlaceId].name : '') : t);
-    const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? pk.map((p) => io(String(p.item || '').trim())).filter(Boolean).join(', ') : io(String(j.inHandItem || '').trim());
+    const io0 = (t) => (j.notionPageId ? Notion.itemOnly(t, j.deliveryPlaceId && S.places[j.deliveryPlaceId] ? S.places[j.deliveryPlaceId].name : '') : t);
+    const io = (t) => si(io0(t));
+    const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? siList(pk.map((p) => io0(String(p.item || '').trim()))).filter(Boolean).join(', ') : io(String(j.inHandItem || '').trim());
     const win = JobEdit.winLine(j, Clock.hmText); // "after 2:00 pm · before 4:00 pm"; a Collect window: "collect after 2:00 pm" (road note 83)
     const aft = JobEdit.afterLine(j, (id) => dName(pName(id))); // "collect after Camozzi, Autolub"
     const carried = j.carriedFrom ? 'Carried from ' + DayLog.fmtDate(j.carriedFrom) + (j.carryReason ? ' · ' + j.carryReason : '') : '';
@@ -2093,10 +2094,10 @@
     const block = (id, title, rows, empty) => h('div', { class: 'card sum-sec recap-sec', id }, h('div', { class: 'eyebrow' }, title + ' (' + rows.length + ')'),
       rows.length ? rows : h('div', { class: 'muted' }, empty));
     const row = (text, t) => h('div', { class: 'sum-line' }, h('div', { class: 'sl-main' }, text), t != null ? h('div', { class: 'sl-time' }, hm(t)) : null);
-    const withRows = s.stillWithYou.map((r) => row((r.item || '(item)') + (r.to ? ' → ' + r.to : '')));
+    const withRows = s.stillWithYou.map((r) => row((si(r.item) || '(item)') + (r.to ? ' → ' + r.to : '')));
     return [
-      block('recapDelivered', 'Delivered', s.delivered.map((d) => row((d.item || '(item)') + ' - ' + d.place, d.t)), 'No deliveries'),
-      block('recapCollected', 'Collected', s.collected.map((c) => row((c.item || '(item)') + ' - ' + c.place, c.t)), 'Nothing collected'),
+      block('recapDelivered', 'Delivered', s.delivered.map((d) => row((si(d.item) || '(item)') + ' - ' + d.place, d.t)), 'No deliveries'),
+      block('recapCollected', 'Collected', s.collected.map((c) => row((si(c.item) || '(item)') + ' - ' + c.place, c.t)), 'Nothing collected'),
       block('recapErrands', 'Errands', s.errands.map((e) => row((e.item || 'Errand') + ' - ' + e.place, e.t)), 'No errands'),
       h('div', { class: 'card sum-sec inhand recap-sec', id: 'recapWithYou' }, h('div', { class: 'eyebrow' }, 'Still with you'),
         withRows.length ? withRows : h('div', { class: 'muted', id: 'recapNothing' }, 'Nothing is with you.'))];
@@ -2480,7 +2481,7 @@
       });
       function openLineActions(r) {
         const lo = S.loose.find((x) => x.id === r.looseId);
-        const ls = openSheet(r.invoice ? OnBoard.invoiceText(lo || r) : r.signedDo ? OnBoard.signedDoText(lo || r) : (r.item || '(item)'));
+        const ls = openSheet(r.invoice ? OnBoard.invoiceText(lo || r) : r.signedDo ? OnBoard.signedDoText(lo || r) : (si(r.item) || '(item)'));
         ls.sheet.id = 'sumLineSheet';
         ls.body.append(boardBtns(r, () => { ls.close(); draw(); }), h('button', { type: 'button', onclick: ls.close }, 'Back'));
       }
@@ -2489,13 +2490,13 @@
           h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), 'SEND TO GROUP'));
       const errands = sec('Errands done', 'errand', s.errands.map((e) => line(h('span', null, e.item, ' - ', e.place), hm(e.t))), 'No errands');
       const fuelLine = s.fuel ? h('div', { class: 'card sum-sec fuel', id: 'sumFuel' }, line('Fuel: ' + s.fuel.place + ' ' + hm(s.fuel.t))) : null;
-      const droppedRows = (s.droppedOff || []).map((d) => h('div', { class: 'muted sum-dropped' }, 'Dropped off: ' + (d.item || '(item)') + ' ' + hm(d.t) + (d.place ? ' (' + dName(d.place) + ')' : '')));
+      const droppedRows = (s.droppedOff || []).map((d) => h('div', { class: 'muted sum-dropped' }, 'Dropped off: ' + (si(d.item) || '(item)') + ' ' + hm(d.t) + (d.place ? ' (' + dName(d.place) + ')' : '')));
       const droppedCard = droppedRows.length ? h('div', { class: 'card sum-sec inhand', id: 'sumDropped' }, droppedRows) : null;
       // slice 2: rows still being written ("Not yet in Notion: N") and the jobs whose row was left as the office had it
       const dayRows = (s.rows || []).concat(s.cancelledRows || []);
       const nn = Notion.endDayNotes(S.nw, dayRows.map((r) => S.jobs.find((j) => j.id === r.jobId)).filter(Boolean), nRange());
       const shortP = Summary.shortener(dayRows.map((r) => r.to || r.from));
-      const nLine = (l) => { const r = dayRows.find((x) => x.jobId === l.jobId) || {}; return h('div', { class: 'nl' }, '• ' + shortP(r.to || r.from) + ': ' + (String(r.item || '').trim() || '(item)') + ' – ' + l.reason); };
+      const nLine = (l) => { const r = dayRows.find((x) => x.jobId === l.jobId) || {}; return h('div', { class: 'nl' }, '• ' + shortP(r.to || r.from) + ': ' + (si(r.item) || '(item)') + ' – ' + l.reason); };
       const notionCard = nn.waiting || nn.lines.length ? h('div', { class: 'card sum-sec notion', id: 'sumNotion' },
         nn.waiting ? h('div', { class: 'retry' }, 'Not yet in Notion: ' + nn.waiting) : null,
         nn.lines.length ? [h('div', { class: 'eyebrow' }, 'Not written to Notion'), nn.lines.map(nLine)] : null) : null;
@@ -2509,7 +2510,7 @@
           } }, rs)));
         const carry = h('label', { class: 'toggle carry' }, h('input', { type: 'checkbox', checked: r.carry, disabled: ro(), onchange: (ev) => { dec().carry = ev.target.checked; bgSaveDay(day); } }), 'Carry to tomorrow');
         return h('div', { class: 'nd-job' },
-          h('div', { class: 'sl-main' }, h('b', null, (r.item || (r.type === 'errand' ? 'Errand' : '(item)')) + (r.to ? ' → ' + r.to : '')), r.urgent ? h('span', { class: 'chip urgent' }, 'URGENT') : null,
+          h('div', { class: 'sl-main' }, h('b', null, ((r.type === 'errand' ? r.item : si(r.item)) || (r.type === 'errand' ? 'Errand' : '(item)')) + (r.to ? ' → ' + r.to : '')), r.urgent ? h('span', { class: 'chip urgent' }, 'URGENT') : null,
             r.withYou ? h('span', { class: 'chip inhand' }, 'WITH YOU') : null),
           h('div', { class: 'muted' }, r.from && r.from !== 'in hand' ? 'from ' + r.from : r.type === 'in-hand' ? 'in hand' : ''), chips, carry);
       }), 'Every job is done 🎉');
@@ -2599,14 +2600,18 @@
     toast(ok ? 'Copied — paste into WhatsApp' : 'Could not copy. Add a WhatsApp number to the place.');
   }
   // The solver only knows pickup items; an in-hand job carries its own item on the job (inHandItem).
-  function deliverItem(a) {
+  // road note 106 (18 Dec): every item he sees or sends is the short form (Notion.shortItem); the stored text stays whole.
+  function deliverRaw(a) {
     if (a.item) return a.item;
     const j = ((S.plan && S.plan.ctx.jobs) || []).find((x) => x.id === a.jobId) || S.jobs.find((x) => x.id === a.jobId);
     return (j && j.inHandItem) || '';
   }
+  function deliverItem(a) { return si(deliverRaw(a)); }
+  function si(t) { return Notion.shortItem(t); }
+  const siList = (arr) => Notion.shortItems(arr);
   function stopMessage(stop, shiftMs) {
     const place = S.plan.ctx.places[stop.placeId] || S.places[stop.placeId];
-    const items = stop.actions.filter((a) => a.kind === 'deliver').map(deliverItem).filter(Boolean).join(', ');
+    const items = siList(stop.actions.filter((a) => a.kind === 'deliver').map(deliverRaw)).filter(Boolean).join(', ');
     const live = S.places[baseId(stop.placeId)] || place; // latest edits to number/salutation win (a second visit: its saved place)
     const text = Messages.buildMessage({ place: live, settings: S.settings, arriveAt: new Date(stop.arriveAt + (shiftMs || 0)), items });
     return { place: live, text };
@@ -2792,9 +2797,10 @@
     const customerOf = (a) => { const j = jobOf(a.jobId), pid = j && j.deliveryPlaceId; return pid ? ((pv.places[pid] || S.places[pid] || {}).name || '(unknown)') : '(no delivery)'; };
     const ofKind = (k) => (stop.actions || []).filter((a) => a.kind === k);
     const line = (cls, t) => h('div', { class: 'act ' + cls }, t);
+    const pkT = siList(ofKind('pickup').map((a) => a.item)), dlT = siList(ofKind('deliver').map((a) => a.item || ((jobOf(a.jobId) || {}).inHandItem)));
     const lines = [].concat(
-      ofKind('pickup').map((a) => line('collect', (a.item || 'items') + ' → ' + dName(customerOf(a)))),
-      ofKind('deliver').map((a) => line('deliver', a.item || ((jobOf(a.jobId) || {}).inHandItem) || '—')),
+      ofKind('pickup').map((a, k) => line('collect', (pkT[k] || 'items') + ' → ' + dName(customerOf(a)))),
+      ofKind('deliver').map((a, k) => line('deliver', dlT[k] || '—')),
       ofKind('errand').map((a) => line('errand', a.item || 'Errand')));
     const contactName = String(((S.places[baseId(stop.placeId)] || place || {}).contactName) || '').trim();
     if (contactName && lines.length) { const l0 = lines[0]; lines[0] = h('div', { class: l0.className + ' has-contact' }, h('span', { class: 'act-t' }, l0.textContent), h('span', { class: 'muted contact-tail' }, ' · ' + contactName)); }
@@ -2949,9 +2955,11 @@
     // one line per action; colour rule + arrow carry the meaning (amber pickup, teal delivery, green errand)
     const ofKind = (k) => stop.actions.filter((a) => a.kind === k);
     const line = (cls, t) => h('div', { class: 'act ' + cls }, t);
+    // road note 106: one stop's items are shortened together, so two that differ only by a code keep their full text
+    const pkT = siList(ofKind('pickup').map((a) => a.item)), dlT = siList(ofKind('deliver').map((a) => deliverRaw(a)));
     const lines = [].concat(
-      ofKind('pickup').map((a) => line('collect', (a.item || 'items') + ' → ' + dName(customerOf(a)))),
-      ofKind('deliver').map((a) => line('deliver', deliverItem(a) || '—')),
+      ofKind('pickup').map((a, k) => line('collect', (pkT[k] || 'items') + ' → ' + dName(customerOf(a)))),
+      ofKind('deliver').map((a, k) => line('deliver', dlT[k] || '—')),
       ofKind('errand').map((a) => line('errand', a.item || 'Errand')));
     // the place's contact name: small muted text at the end of the card's second line (the first job line), " · " before it,
     // cut with an ellipsis rather than wrapping (no new line)
@@ -3024,7 +3032,7 @@
       onclick: (e) => { e.stopPropagation(); moveTap(stop, i, dir); }, onkeydown: stopKey }, glyph);
     return h('span', { class: 'move-btns' }, b(-1, '▲', 'Move up', i === pos[0]), b(1, '▼', 'Move down', i === pos[pos.length - 1]));
   }
-  const moveRefusedText = (r) => "Can't move: " + r.item + ' is collected at ' + dName(pName(r.pickupId)) + ', so ' + dName(pName(r.deliverId)) + ' must come after it';
+  const moveRefusedText = (r) => "Can't move: " + si(r.item) + ' is collected at ' + dName(pName(r.pickupId)) + ', so ' + dName(pName(r.deliverId)) + ' must come after it';
   const MANUAL_ORDER_TEXT = 'Manual order — tap PLAN to let the app reorder';
   const manualOrderNote = () => (S.plan && S.plan.manualOrder ? h('div', { class: 'muted manual-order', id: 'manualOrderNote', role: 'status' }, MANUAL_ORDER_TEXT) : null);
   // a second ▲ / ▼ tap within 350 ms of the previous one is ignored (block G item 30: on the phone one press once moved a stop
@@ -3257,7 +3265,7 @@
   function arrivalNote(stop) {
     if (!Native.inShell || !stop) return;
     try {
-      const acts = (stop.actions || []).map((a) => ({ kind: a.kind === 'pickup' || a.kind === 'deliver' ? a.kind : 'errand', item: a.kind === 'deliver' ? deliverItem(a) : a.item }));
+      const acts = (stop.actions || []).map((a) => ({ kind: a.kind === 'pickup' || a.kind === 'deliver' ? a.kind : 'errand', item: a.kind === 'deliver' ? deliverItem(a) : si(a.item) }));
       Native.reached.post(stop.placeId, Native.arrivalText(dName((placeOfStop(stop) || {}).name || ''), acts, isProofStopNow(stop) && !keptProof(stop)));
     } catch (e) { /* Reached is recorded either way */ }
   }
@@ -3498,7 +3506,7 @@
   const PF = { meta: new Map(), files: new Map(), extra: new Map(), sheet: null, sendSheet: null }; // extra: proofId -> [File] (Add photos after the send) // meta: proofId -> record (no blobs); files: proofId -> [File] (today's unsent); sendSheet: {sh, id}
   const WA_GLYPH = 'whatsapp-glyph.svg'; // copied byte-for-byte from the brand pack (README); never drawn by the app
   const proofDayKey = () => DL.dateKey(Date.now());
-  const stopItems = (split, coll) => (coll ? Proof.proofPickups(split).map((a) => a.item || 'Item') : Proof.proofDeliveries(split).map((a) => deliverItem(a) || 'Item'));
+  const stopItems = (split, coll) => siList(coll ? Proof.proofPickups(split).map((a) => a.item) : Proof.proofDeliveries(split).map((a) => deliverRaw(a))).map((t) => t || 'Item');
   const stopJobIds = (split, coll) => (coll ? Proof.proofPickups(split) : Proof.proofDeliveries(split)).map((a) => a.jobId);
   function voidProof(id) {
     const m = PF.meta.get(id);
@@ -4298,7 +4306,7 @@
   function cardJobLabel(stop, r) {
     const j = S.jobs.find((x) => x.id === r.jobId) || ((S.plan && S.plan.ctx.jobs) || []).find((x) => x.id === r.jobId);
     const a = (stop.actions || []).find((x) => x.jobId === r.jobId) || {};
-    if (a.kind === 'pickup') return 'Collect ' + (a.item || 'items') + (j && j.deliveryPlaceId ? ' → ' + dName(pName(j.deliveryPlaceId)) : '');
+    if (a.kind === 'pickup') return 'Collect ' + (si(a.item) || 'items') + (j && j.deliveryPlaceId ? ' → ' + dName(pName(j.deliveryPlaceId)) : '');
     if (a.kind === 'deliver') return 'Deliver ' + (deliverItem(a) || 'item');
     return 'Errand: ' + (a.item || 'Errand');
   }
@@ -4345,7 +4353,7 @@
     retimeNow(); // the same path SKIP uses: re-time, then the after-stop re-check
     await savePlan();
     render();
-    toastUndo('Cancelled: ' + r.cancelled.map((c) => (c.item || 'job') + (c.place ? ' (' + dName(c.place) + ')' : '')).join(', '), () => undoCancelTap(r));
+    toastUndo('Cancelled: ' + r.cancelled.map((c) => (si(c.item) || 'job') + (c.place ? ' (' + dName(c.place) + ')' : '')).join(', '), () => undoCancelTap(r));
     afterStop('skip');
   }
   async function undoCancelTap(r) {

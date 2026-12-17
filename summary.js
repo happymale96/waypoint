@@ -38,7 +38,10 @@
   const GROUPS = ['Delivered', 'Collected only', 'Still with me', 'Not accepted', 'Cancelled'];
   const pad2 = (n) => (n < 10 ? '0' : '') + n;
   const ms = (v) => { if (v == null || v === '') return null; const t = typeof v === 'number' ? v : Date.parse(v); return isFinite(t) ? t : null; };
-  const itemText = (x) => (String(x == null ? '' : x).trim() ? String(x).trim() : '(item)');
+  // road note 106 (18 Dec): items in the summary (screen and group text) are the short form; notion.js is read when it is called
+  // (it loads after this file in the page; in node it is required). The CSV (daylog.js) keeps the stored text.
+  const itemShort = (x) => { const N = typeof module === 'object' && module.exports ? require('./notion.js') : (typeof self !== 'undefined' ? self : this).Notion; return N && N.shortItem ? N.shortItem(x) : String(x).trim(); };
+  const itemText = (x) => (String(x == null ? '' : x).trim() ? itemShort(x) : '(item)');
   const baseOf = (id) => String(id == null ? '' : id).split('#')[0];
   const SIGNED_PREFIX = /^Signed DO\s*-\s*/;
   const INVOICE_PREFIX = /^Invoice:\s*/;
@@ -93,7 +96,7 @@
     // item 74: short place names; a clash is judged against every place he has (and the day's own list)
     const vals = (m) => Object.keys(m || {}).map((k) => m[k] && m[k].name);
     const shortOf = shortener(vals(places).concat(vals(day.places)));
-    const nmd = (item, from) => (String(item == null ? '' : item).trim() ? String(item).trim() : from ? 'item from ' + shortOf(from) : 'item');
+    const nmd = (item, from) => (String(item == null ? '' : item).trim() ? itemShort(item) : from ? 'item from ' + shortOf(from) : 'item');
     // one line per place, the place first: "• <place>: a, b" (tail after the place, e.g. " (tomorrow)"); no place: "• a, b"
     const joinTo = (list, itemOf, toOf, tail) => joinBy(list, (x) => shortOf(toOf(x) || ''), itemOf).map((g) => '• ' + (g.key ? g.key + (tail || '') + ': ' : '') + g.items.join(', '));
     const snapOf = (id) => (day.jobsSnap || {})[id] || (jobMap[id] ? { id, pickups: (jobMap[id].pickups || []).map((p) => ({ placeId: p.placeId, item: p.item || '' })), deliveryPlaceId: jobMap[id].deliveryPlaceId || null, errandPlaceId: jobMap[id].errandPlaceId || null, inHandItem: jobMap[id].inHandItem || '' } : null);
