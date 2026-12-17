@@ -19,7 +19,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLen
 const SA = { project_id: 'proj-test', client_email: 'relay@proj-test.iam.gserviceaccount.com', token_uri: 'https://oauth2.googleapis.com/token', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
 const STATUSES = ['Mine - Collect & Send', 'Mine To Collect', 'Mine To SEND', 'Not In This Database'];
 
-const W = { pages: new Map(), req: [], tokenReqs: 0, jwtOk: null, sends: [], fcmStatus: 200, searchCount: 1 };
+const W = { pages: new Map(), req: [], tokenReqs: 0, jwtOk: null, sends: [], fcmStatus: 200, searchCount: 1, patches: [], patchStatus: 0 };
 const page = (id, customer, status, supplier, editedAgoMs = 3600e3) => ({
   object: 'page', id, archived: false, in_trash: false, last_edited_time: new Date(Date.now() - editedAgoMs).toISOString(),
   parent: { type: 'data_source_id', data_source_id: DS },
@@ -35,19 +35,29 @@ const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers
 
 async function outside(request) {
   const u = new URL(request.url);
-  const body = request.method === 'POST' ? await request.text() : '';
+  const body = request.method === 'POST' || request.method === 'PATCH' ? await request.text() : '';
   if (u.host === 'api.notion.com') {
     W.req.push(request.method + ' ' + u.pathname);
     if (request.headers.get('authorization') !== 'Bearer ntn_test' || request.headers.get('notion-version') !== '2025-09-03') return J({}, 401);
     if (u.pathname === '/v1/search') return J({ results: Array.from({ length: W.searchCount }, () => ({ object: 'data_source', id: DS })) });
     if (u.pathname === '/v1/data_sources/' + DS) return J({ object: 'data_source', id: DS, properties: {
       Customer: { id: 'title', type: 'title' }, Supplier: { id: 'sup1', type: 'rich_text' }, 'Tracking ': { id: 'trk1', type: 'rich_text' },
-      'Description ': { id: 'st%3A1', type: 'status', status: { options: ['Mine - Collect & Send', 'Mine To Collect', 'Mine To SEND', 'Ordered', 'Sent'].map((name) => ({ name })) } } } });
+      'Description ': { id: 'st%3A1', type: 'status', status: { options: ['Mine - Collect & Send', 'Mine To Collect', 'Mine To SEND', 'Ordered', 'Handed Over', 'Got It', 'At Base'].map((name) => ({ name })) } } } });
     if (u.pathname === '/v1/data_sources/' + DS + '/query') {
       const want = JSON.parse(body).filter.or.map((f) => f.status.equals);
       return J({ results: [...W.pages.values()].filter((p) => !p.in_trash && want.includes(p.properties['Description '].status.name)), has_more: false });
     }
     const m = u.pathname.match(/^\/v1\/pages\/(.+)$/);
+    if (m && request.method === 'PATCH') { // slice 2: the relay writes the status (an unknown option is refused, as Notion does)
+      const pg = W.pages.get(m[1]);
+      if (!pg) return J({ object: 'error' }, 404);
+      if (W.patchStatus) return J({ object: 'error' }, W.patchStatus);
+      const want = JSON.parse(body).properties['Description '].status.name;
+      if (!['Mine - Collect & Send', 'Mine To Collect', 'Mine To SEND', 'Ordered', 'Handed Over', 'Got It', 'At Base'].includes(want)) return J({ object: 'error' }, 400);
+      pg.properties['Description '].status.name = want; pg.last_edited_time = new Date().toISOString();
+      W.patches.push(m[1] + '=' + want);
+      return J(pg);
+    }
     if (m) return W.pages.has(m[1]) ? J(W.pages.get(m[1])) : J({ object: 'error' }, 404);
     return J({}, 400);
   }
@@ -92,7 +102,7 @@ const kinds = (l, from) => l.changes.filter((c) => c.seq > from).map((c) => c.ki
 
 try {
   // 1. Doors
-  let r = await get('/health', null); check('health is public', r.s === 200 && /^ok 1a-/.test(r.t), r);
+  let r = await get('/health', null); check('health is public', r.s === 200 && /^ok 2a-/.test(r.t), r);
   r = await get('/', null); check('page served, holds no data', r.s === 200 && r.t.includes('Waypoint relay') && !r.t.includes('ntn_') && !r.t.includes(KEY));
   check('status needs a key', (await get('/status', null)).s === 401);
   check('status refuses a wrong key', (await get('/status', 'wrong-key-wrong-key-wrong')).s === 401);
@@ -180,8 +190,8 @@ try {
   check('reused row: both logged, only the New line rings (1a-5)', W.sends.length === 3 && W.sends[2].b.message.data.title === 'Notion: 1 change' && W.sends[2].b.message.data.body === 'New: Motor House 1HP → Omega', W.sends[2] && W.sends[2].b.message.data);
   e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Mine To SEND'; });
   check('status change inside his statuses -> Changed, pushed with the new status', e.k.join() === 'changed' && W.sends.length === 4 && W.sends[3].b.message.data.body === 'Changed: Motor House 1HP → Omega · now: Mine To SEND', W.sends[3] && W.sends[3].b.message.data);
-  e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Sent'; });
-  check('status leaves -> Removed, logged, not rung (1a-5)', e.k.join() === 'removed' && e.x.changes.at(-1).now === 'Sent' && W.sends.length === 4, e.k);
+  e = await edit('p1', (p) => { p.properties['Description '].status.name = 'Handed Over'; });
+  check('status leaves -> Removed, logged, not rung (1a-5)', e.k.join() === 'removed' && e.x.changes.at(-1).now === 'Handed Over' && W.sends.length === 4, e.k);
   e = await edit('p3', (p) => { p.properties['Description '].status.name = 'mine to collect '; });
   check('status enters, case and spaces forgiven -> New', e.k.join() === 'new', e.k);
   e = await edit('p3', (p) => { p.properties['Description '].status.name = 'Mine To Collect'; });
@@ -208,7 +218,7 @@ try {
   await sleep(HOLD + 600);
   x = await log(); k = kinds(x, seq); seq = x.seq;
   check('held row sent after its hold', k.join() === 'new' && x.changes.at(-1).pageId === 'p6' && W.sends.length === sends0 + 2, k);
-  W.pages.get('p5').properties['Description '].status.name = 'Sent';
+  W.pages.get('p5').properties['Description '].status.name = 'Handed Over';
   W.pages.get('p5').last_edited_time = new Date(Date.now() - 3600e3).toISOString();
   const w = await mf.getWorker(); await w.scheduled({ cron: '*/15 * * * *' }); await sleep(600);
   x = await log(); k = kinds(x, seq); seq = x.seq;
@@ -275,6 +285,93 @@ try {
       await mf.dispose();
     }
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // 10. Slice 2: the phone's DONE writes the row's status (2a-1). Status names are invented, as everywhere in this file.
+  {
+    const GOT = 'Got It', OVER = 'Handed Over', BASE = 'At Base';
+    const FULLW = Object.assign({}, FULL, { CONFIG: JSON.stringify({ statuses: STATUSES, supplier: 'supplier', write: { collected: GOT, sent: OVER, office: BASE } }) });
+    mf = make(FULL);
+    let w = await post('/phone/write', { op: 'write', pageId: 'p6', kind: 'sent', expect: 'Mine To Collect' });
+    check('write with no write statuses set: refused, nothing written', w.s === 400 && /Write status not set/.test(w.j.error) && !W.patches.length, w);
+    await mf.dispose();
+    mf = make(FULLW);
+    check('write needs the key', (await post('/phone/write', { op: 'write', pageId: 'p6', kind: 'sent', expect: 'x' }, null)).s === 401);
+    check('a bad row id is refused', (await post('/phone/write', { op: 'write', pageId: '../x', kind: 'sent', expect: 'x' })).s === 400);
+    check('an unknown kind is refused', (await post('/phone/write', { op: 'write', pageId: 'p6', kind: 'done', expect: 'x' })).s === 400);
+    w = await post('/phone/write', { op: 'write', pageId: 'p6', kind: 'sent' });
+    check('no expected status: refused, nothing written (fix 12)', w.s === 400 && /Expected status missing/.test(w.j.error) && !W.patches.length, w);
+    put('w1', 'Wcust', 'Mine - Collect & Send', 'Wsup bearing', 3600e3);
+    put('w2', 'Wcust2', 'Mine To SEND', 'Wsup2 relay', 3600e3);
+    put('w3', 'Wcust3', 'Mine To Collect', 'Wsup3 hose', 3600e3);
+    put('w4', 'Wcust4', 'Mine To SEND', 'Wsup4 cable', 3600e3);
+    await post('/check-notion'); // baseline
+    await post('/check-notion');
+    check('the rows are known to the relay first', (await getj('/phone/changes?since=0')).j.rows.some((y) => y.pageId === 'w1'));
+    W.sends.length = 0;
+    let s0 = (await log()).seq;
+    w = await post('/phone/write', { op: 'write', pageId: 'w1', kind: 'collected', expect: 'Mine - Collect & Send' });
+    check('unchanged row: written', w.s === 200 && w.j.result === 'written' && w.j.now === GOT && w.j.prev === 'Mine - Collect & Send' && W.patches.at(-1) === 'w1=' + GOT, w.j);
+    w = await post('/phone/write', { op: 'write', pageId: 'w1', kind: 'collected', expect: 'Mine - Collect & Send' });
+    check('the same write again (its answer was lost): "written", not "already" (fix 5)', w.j.result === 'written' && w.j.prev === 'Mine - Collect & Send' && W.patches.filter((p) => p.startsWith('w1=')).length === 1, w.j);
+    await post('/check-notion'); await sleep(HOLD + 500); await post('/check-notion');
+    await post('/check-notion');
+    let x = await log();
+    check('its own write is never a change for the phone (no card, no push)', W.req.filter((q) => q === 'GET /v1/pages/w1').length >= 2 && x.seq === s0 && !x.changes.some((c) => c.pageId === 'w1' && c.seq > s0) && W.sends.length === 0, x.changes.filter((c) => c.seq > s0));
+    w = await post('/phone/write', { op: 'write', pageId: 'w1', kind: 'sent', expect: GOT });
+    check('next write expects its own earlier write: written', w.j.result === 'written' && w.j.now === OVER && w.j.prev === GOT, w.j);
+    w = await post('/phone/write', { op: 'revert', pageId: 'w1', expect: OVER, back: GOT });
+    check('undo while the row still shows its write: put back', w.j.result === 'written' && w.j.now === GOT && W.patches.at(-1) === 'w1=' + GOT, w.j);
+    w = await post('/phone/write', { op: 'revert', pageId: 'w1', expect: GOT, back: 'Mine - Collect & Send' });
+    check('undo back into his statuses: written', w.j.result === 'written' && w.j.now === 'Mine - Collect & Send', w.j);
+    await post('/check-notion'); await sleep(HOLD + 500); await post('/check-notion');
+    await post('/check-notion');
+    x = await log();
+    check('the row back in his statuses by its own write: still no card', !x.changes.some((c) => c.pageId === 'w1' && c.seq > s0) && W.sends.length === 0, x.changes.filter((c) => c.seq > s0));
+    W.pages.get('w2').properties['Description '].status.name = 'Mine To Collect';
+    w = await post('/phone/write', { op: 'write', pageId: 'w2', kind: 'sent', expect: 'Mine To SEND' });
+    check('office changed the row: not written, says what it is now', w.j.result === 'changed' && w.j.now === 'Mine To Collect' && !W.patches.some((p) => p.startsWith('w2=')), w.j);
+    W.pages.get('w2').properties['Description '].status.name = OVER;
+    w = await post('/phone/write', { op: 'write', pageId: 'w2', kind: 'sent', expect: 'Mine To SEND' });
+    check('row already at the target: not written, says so', w.j.result === 'already' && w.j.now === OVER && !W.patches.some((p) => p.startsWith('w2=')), w.j);
+    w = await post('/phone/write', { op: 'write', pageId: 'gone', kind: 'sent', expect: 'Mine To SEND' });
+    check('deleted row: not written, says so', w.j.result === 'deleted', w.j);
+    W.pages.get('w3').in_trash = true;
+    w = await post('/phone/write', { op: 'write', pageId: 'w3', kind: 'collected', expect: 'Mine To Collect' });
+    check('row in the trash counts as deleted', w.j.result === 'deleted', w.j);
+    W.pages.get('w3').in_trash = false;
+    W.patchStatus = 403;
+    w = await post('/phone/write', { op: 'write', pageId: 'w3', kind: 'collected', expect: 'Mine To Collect' });
+    let st2 = (await getj('/status')).j;
+    check('Notion refuses (no Update content yet): error to the phone, nothing kept, on the status page', w.s === 502 && /403/.test(w.j.error) && /^Notion write: Notion answered 403/.test(st2.lastError), { w, e: st2.lastError });
+    W.patchStatus = 0;
+    w = await post('/phone/write', { op: 'write', pageId: 'w3', kind: 'collected', expect: 'Mine To Collect' });
+    check('after a refusal the next try writes', w.j.result === 'written', w.j);
+    await post('/check-notion'); await sleep(HOLD + 500); // the sweep sees that write
+    st2 = (await getj('/status')).j;
+    check('status page: Last Notion write', new RegExp('· written \\(' + GOT + '\\)$').test(st2.lastWrite), st2.lastWrite);
+    s0 = (await log()).seq;
+    W.pages.get('w3').properties['Description '].status.name = 'Mine To Collect'; // the office puts it back by hand
+    await post('/check-notion'); await sleep(HOLD + 500);
+    x = await log();
+    check('the office changing it later is a change again (New card)', x.changes.some((c) => c.pageId === 'w3' && c.seq > s0 && c.kind === 'new'), x.changes.filter((c) => c.seq > s0));
+    // fix 8: an office edit of Customer / Supplier right after the relay's own write is still a change
+    w = await post('/phone/write', { op: 'revert', pageId: 'w4', expect: 'Mine To SEND', back: 'Mine To Collect' });
+    check('a revert into another of his statuses: written', w.j.result === 'written', w.j);
+    s0 = (await log()).seq;
+    W.pages.get('w4').properties.Customer.title = [{ plain_text: 'Wcust4 New' }];
+    await post('/check-notion'); await sleep(HOLD + 500); await post('/check-notion');
+    x = await log();
+    check('Customer edited after the relay\'s own write: a CHANGED card, not swallowed (fix 8)', x.changes.some((c) => c.pageId === 'w4' && c.seq > s0 && c.kind === 'changed'), x.changes.filter((c) => c.seq > s0));
+    w = await post('/phone/write', { op: 'write', pageId: 'w3', kind: 'nonsense-revert', expect: 'x' });
+    check('nonsense kind refused', w.s === 400);
+    W.pages.get('w2').properties['Description '].status.name = 'Mine To SEND';
+    w = await post('/phone/write', { op: 'revert', pageId: 'w2', expect: 'Mine To SEND', back: 'Not A Status' });
+    check('undo to an unknown status: Notion refuses, phone told', w.s === 502, w);
+    w = await post('/phone/write', { op: 'revert', pageId: 'w2', expect: 'Mine To SEND', back: '' });
+    check('undo to an empty status: refused (fix 12)', w.s === 400, w);
+    const pg2 = await (await mf.dispatchFetch('http://relay.test/')).text();
+    check('status page lists Last Notion write', pg2.includes("['lastWrite','Last Notion write']"));
+    await mf.dispose();
   }
   W.searchCount = 2;
 

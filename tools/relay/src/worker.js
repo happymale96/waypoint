@@ -1,9 +1,9 @@
-// Waypoint relay, slice 1 (Notion -> phone). Standard web code; the Cloudflare-only
+// Waypoint relay, slices 1 and 2 (Notion -> phone; DONE on the phone -> the row's status). Standard web code; the Cloudflare-only
 // parts are the Durable Object class, its alarm and the scheduled handler.
 // No secret, place name or Notion text lives in this file.
 import { DurableObject } from 'cloudflare:workers';
 
-const BUILD = '1a-6';
+const BUILD = '2a-1';
 // Pages allowed to call the keyed API from a browser: the app's web view and the app's site.
 const ORIGINS = ['https://localhost', 'https://happymale96.github.io'];
 const NOTION = 'https://api.notion.com/v1';
@@ -14,6 +14,9 @@ const DUE_PER_ALARM = 15;
 const GONE_PER_SWEEP = 10;
 const MAX_TRIES = 5;
 const DS_TTL = 24 * 3600e3;
+// slice 2: a status the relay itself wrote is never a change for the phone (8 Dec: Waypoint's own writes never ping him back)
+const OWN_MS = 6 * 3600e3;
+const WRITE_KINDS = ['collected', 'sent', 'office'];
 
 const enc = new TextEncoder();
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -48,7 +51,11 @@ function configOf(env) {
     const c = JSON.parse(env.CONFIG || '');
     const statuses = (c.statuses || []).map(norm).filter(Boolean);
     if (!statuses.length) return null;
-    return { statuses, supplier: c.supplier || 'Supplier', tracking: c.tracking || 'Tracking' };
+    // write: the status names slice 2 writes ({collected, sent, office}); kept in CONFIG like the followed statuses, never in the repo
+    const w = c.write && typeof c.write === 'object' ? c.write : {};
+    const write = {};
+    for (const k of WRITE_KINDS) if (typeof w[k] === 'string' && w[k].trim()) write[k] = w[k];
+    return { statuses, supplier: c.supplier || 'Supplier', tracking: c.tracking || 'Tracking', write };
   } catch (e) { return null; }
 }
 const lineOf = (c) => ({ new: 'New', changed: 'Changed', removed: 'Removed' })[c.kind] + ': ' + (c.supplier || '(no supplier text)') + ' → ' + (c.customer || '(no customer)') + (c.statusOnly ? ' · now: ' + c.status : '');
@@ -225,15 +232,31 @@ export class Relay extends DurableObject {
   async apply(pageId, cur, changes) {
     const key = 'row:' + pageId;
     const old = await this.s.get(key);
-    const was = !!(old && old.mine), is = !!(cur && cur.mine);
+    const own = await this.s.get('own:' + pageId);
+    let base = old;
+    if (own) {
+      const ours = cur && norm(cur.status) === norm(own.status) && Date.now() - own.at < OWN_MS;
+      // the relay's own write (same status, same Customer and Supplier, within OWN_MS): kept quietly, never a change
+      if (ours && cur.customer === own.customer && cur.supplier === own.supplier) {
+        if (cur.mine) await this.s.put(key, cur); else if (old) await this.s.delete(key);
+        return;
+      }
+      if (ours) { // the status is still the relay's own; the office edited Customer / Supplier too
+        await this.s.put('own:' + pageId, Object.assign({}, own, { customer: cur.customer, supplier: cur.supplier }));
+        if (!cur.mine) { if (old) await this.s.delete(key); return; } // a row out of his statuses (moved there by Waypoint): not followed
+        base = old ? Object.assign({}, old, { status: cur.status }) : null; // only the Customer / Supplier edit is a change
+      } else await this.s.delete('own:' + pageId); // anything else: the office moved on; this and later changes count as usual
+    }
+    const old2 = base;
+    const was = !!(old2 && old2.mine), is = !!(cur && cur.mine);
     const mk = (kind, r, extra) => changes.push(Object.assign({ kind, pageId, supplier: r.supplier, customer: r.customer, status: r.status, tracking: r.tracking || '', push: true }, extra));
     if (!was && is) mk('new', cur);
-    else if (was && !is) mk('removed', old, { now: cur ? cur.status : 'deleted' });
+    else if (was && !is) mk('removed', old2, { now: cur ? cur.status : 'deleted' });
     else if (was && is) {
-      const c = old.customer !== cur.customer, s = old.supplier !== cur.supplier, t = norm(old.status) !== norm(cur.status);
-      if (c && s) { mk('removed', old, { now: 'reused' }); mk('new', cur); }
-      else if (c || s) mk('changed', cur, { was: { supplier: old.supplier, customer: old.customer, status: old.status } });
-      else if (t) mk('changed', cur, { was: { supplier: old.supplier, customer: old.customer, status: old.status }, statusOnly: true });
+      const c = old2.customer !== cur.customer, s = old2.supplier !== cur.supplier, t = norm(old2.status) !== norm(cur.status);
+      if (c && s) { mk('removed', old2, { now: 'reused' }); mk('new', cur); }
+      else if (c || s) mk('changed', cur, { was: { supplier: old2.supplier, customer: old2.customer, status: old2.status } });
+      else if (t) mk('changed', cur, { was: { supplier: old2.supplier, customer: old2.customer, status: old2.status }, statusOnly: true });
     }
     if (is) await this.s.put(key, cur); else if (old) await this.s.delete(key);
   }
@@ -398,6 +421,45 @@ export class Relay extends DurableObject {
     return { seq, first: false, ready: !!st.baselined, changes: log.filter((c) => c.seq > since), tracking };
   }
 
+  // ---------- Slice 2: the phone's DONE -> the row's status ----------
+  // b = {op: 'write', pageId, kind: collected|sent|office, expect} or {op: 'revert', pageId, expect, back}. The row is written only
+  // when its status is still what the phone expects (the status at Accept, or the relay's own earlier write); otherwise the
+  // office's value stays and the phone is told why. Answers {ok, result: written|already|changed|deleted, now, prev}.
+  async write(b) {
+    b = b || {};
+    const pageId = String(b.pageId || '');
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(pageId)) return { status: 400, body: { error: 'Bad row' } };
+    const cfg = configOf(this.env);
+    if (!cfg) return { status: 503, body: { error: 'Statuses to follow are not set' } };
+    const revert = b.op === 'revert';
+    if (typeof b.expect !== 'string' || !b.expect.trim()) return { status: 400, body: { error: 'Expected status missing' } };
+    const to = revert ? String(b.back || '') : (WRITE_KINDS.includes(b.kind) ? String(cfg.write[b.kind] || '') : '');
+    if (!to.trim()) return { status: 400, body: { error: revert ? 'Bad status' : 'Write status not set' } };
+    try {
+      const ds = await this.source();
+      const page = await this.napi('GET', '/pages/' + pageId);
+      if (!page || page.object !== 'page' || page.archived || page.in_trash) return this.wrote(pageId, b, { ok: true, result: 'deleted' });
+      const pr = page.properties || {};
+      const cur = (pr[ds.status.name] && pr[ds.status.name].status && pr[ds.status.name].status.name) || '';
+      // a retry of a write whose answer was lost: the row shows what this relay wrote, from what the phone expected -> written
+      const own = await this.s.get('own:' + pageId);
+      if (own && norm(own.status) === norm(to) && norm(cur) === norm(to) && norm(own.prev) === norm(b.expect)) return this.wrote(pageId, b, { ok: true, result: 'written', now: cur, prev: own.prev });
+      if (norm(cur) === norm(to)) return this.wrote(pageId, b, { ok: true, result: 'already', now: cur });
+      if (norm(cur) !== norm(b.expect)) return this.wrote(pageId, b, { ok: true, result: 'changed', now: cur });
+      const row = this.rowOf(page, ds) || {};
+      await this.s.put('own:' + pageId, { status: to, prev: cur, customer: row.customer || '', supplier: row.supplier || '', at: Date.now() });
+      let done;
+      try { done = await this.napi('PATCH', '/pages/' + pageId, { properties: { [ds.status.name]: { status: { name: to } } } }); }
+      catch (e) { await this.s.delete('own:' + pageId); throw e; }
+      if (!done) { await this.s.delete('own:' + pageId); return this.wrote(pageId, b, { ok: true, result: 'deleted' }); } // gone between the read and the write
+      return this.wrote(pageId, b, { ok: true, result: 'written', now: to, prev: cur });
+    } catch (e) { await this.fail('Notion write', e); return { status: 502, body: { error: clip((e && e.message) || e, 120) } }; }
+  }
+  async wrote(pageId, b, res) {
+    await this.stat({ lastWrite: { at: Date.now(), result: res.result, now: res.now || '' } });
+    return res;
+  }
+
   // ---------- Status page data ----------
   async status(origin) {
     const st = await this.stat();
@@ -424,6 +486,7 @@ export class Relay extends DurableObject {
       test: !st.test ? '' : st.test.ok ? 'sent ' + when(st.test.at) : st.test.msg === 'no phone registered' ? 'no phone registered' : 'failed: ' + st.test.msg,
       waiting: Object.keys(pending).length,
       sentToday: st.sentDay === day ? st.sentCount || 0 : 0,
+      lastWrite: st.lastWrite ? when(st.lastWrite.at) + ' · ' + ({ written: 'written', already: 'already set', changed: 'not written, row changed', deleted: 'not written, row deleted' })[st.lastWrite.result] + (st.lastWrite.now ? ' (' + st.lastWrite.now + ')' : '') : 'none yet',
       lastError: st.lastError ? st.lastError + ' (' + when(st.lastErrorAt) + ')' : 'none',
       changes: log.slice(-20).reverse().map((c) => ({ at: when(c.at), line: lineOf(c) })),
     };
@@ -439,7 +502,7 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 (function(){var $=function(i){return document.getElementById(i)};var key='';try{key=localStorage.getItem('relayKey')||''}catch(e){}
 function el(t,c,x){var n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n}
 function call(m,p){return fetch(p,{method:m,headers:{authorization:'Bearer '+key}}).then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})})}
-var LABELS=[['relay','Relay'],['hookUrl','Webhook address'],['notionToken','Notion token'],['webhook','Notion webhook'],['verificationToken','Notion verification token (paste into Notion)'],['statuses','Statuses followed'],['lastEvent','Last Notion event'],['lastSweep','Last sweep'],['google','Google push key'],['phone','Phone'],['test','Test push'],['send','Waiting to send'],['lastError','Last error']];
+var LABELS=[['relay','Relay'],['hookUrl','Webhook address'],['notionToken','Notion token'],['webhook','Notion webhook'],['verificationToken','Notion verification token (paste into Notion)'],['statuses','Statuses followed'],['lastEvent','Last Notion event'],['lastSweep','Last sweep'],['google','Google push key'],['phone','Phone'],['test','Test push'],['send','Waiting to send'],['lastWrite','Last Notion write'],['lastError','Last error']];
 function draw(d){d.relay='running \\u00b7 build '+d.build;d.send=d.waiting+' \\u00b7 Sent today: '+d.sentToday;var box=$('rows');box.textContent='';LABELS.forEach(function(l){if((l[0]==='verificationToken'||l[0]==='test')&&!d[l[0]])return;var r=el('div','row');r.appendChild(el('span','k',l[1]));r.appendChild(el('span','v',String(d[l[0]])));box.appendChild(r)});var c=$('chg');c.textContent='';if(!d.changes.length)c.appendChild(el('div','t','None yet'));d.changes.forEach(function(x){var r=el('div','chg');r.appendChild(el('div',null,x.line));r.appendChild(el('div','t',x.at));c.appendChild(r)})}
 function load(){if(!key)return;$('msg').textContent='';call('GET','/status').then(function(a){if(a.s===200){try{localStorage.setItem('relayKey',key)}catch(e){}$('keyCard').hidden=true;$('out').hidden=false;draw(a.j)}else{$('out').hidden=true;$('keyCard').hidden=false;$('msg').textContent=a.j.error||'Could not open'}}).catch(function(){$('msg').textContent="Can't reach the relay"})}
 $('open').onclick=function(){key=$('key').value.trim();if(!key){$('msg').textContent='Enter the relay key';return}load()};
@@ -486,6 +549,7 @@ export default {
     if (m === 'POST' && p === '/check-google') return json(await relay.checkGoogle());
     if (m === 'POST' && p === '/test-push') return json(await relay.testPush());
     if (m === 'POST' && p === '/phone/token') { let b = {}; try { b = await req.json(); } catch (e) {} return json(await relay.setPhone(b.token)); }
+    if (m === 'POST' && p === '/phone/write') { let b = {}; try { b = await req.json(); } catch (e) {} const r = await relay.write(b); return r.status ? json(r.body, r.status) : json(r); }
     if (m === 'GET' && p === '/phone/changes') return json(await relay.changesSince(Number(url.searchParams.get('since')) || 0));
     return json({ error: 'Not found' }, 404);
   },

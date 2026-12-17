@@ -4,7 +4,8 @@
  *   node native/tools/run-native.js --phase=2   U1..U3 (the update list against the live site)
  *   node native/tools/run-native.js --phase=3   F1..F8 (block R: the OLD app installed fresh takes the live update by itself; then the
  *                                               fixes in the real shell). --apk=<old debug APK> --old=<its build stamp>; defaults:
- *                                               ~/android-toolchain/out/waypoint-debug-49ed61a0.apk and 49ed61a0. Results: *-q-3.*
+ *                                               ~/android-toolchain/out/waypoint-debug-1b2b.apk and ab21d8b3 (the phone's APK since
+ *                                               17 Dec, relay 1B-2b; before it waypoint-debug-49ed61a0.apk / 49ed61a0). Results: *-q-3.*
  * The driver talks to the app's page over the web view's DevTools socket (a debug build's web view is debuggable) and drives
  * Android's own screens with uiautomator dump + input tap. Writes native/out/results-q[-2].json and RESULTS-Q[-2].md, keeps
  * native/out/logcat-q.txt and the screenshots, and copies native/out to ~/android-toolchain/probe/out/q/.
@@ -939,11 +940,11 @@ async function waitNetwork() {
 // restart, runs the new build. Then block R's three fixes are looked at in the real shell. No Android dialog is driven here: the two
 // first-open sheets are answered "Not now" inside the page.
 async function phase3() {
-  const OLD_BUILD = (args.find((a) => a.startsWith('--old=')) || '').slice(6) || '49ed61a0';
-  const OLD_APK = (args.find((a) => a.startsWith('--apk=')) || '').slice(6) || path.join(T, 'out', 'waypoint-debug-' + OLD_BUILD + '.apk');
+  const OLD_BUILD = (args.find((a) => a.startsWith('--old=')) || '').slice(6) || 'ab21d8b3'; // relay 1B-2b: the app files inside the phone's APK
+  const OLD_APK = (args.find((a) => a.startsWith('--apk=')) || '').slice(6) || path.join(T, 'out', OLD_BUILD === 'ab21d8b3' ? 'waypoint-debug-1b2b.apk' : 'waypoint-debug-' + OLD_BUILD + '.apk');
   if (!fs.existsSync(OLD_APK)) throw new Error('the old debug APK is not there: ' + OLD_APK);
   if (SW_STAMP === OLD_BUILD) throw new Error('the repo is still on the old build ' + OLD_BUILD + ': nothing to update to');
-  const WANT = ['Day in progress', 'Other', 'Reached a stop', 'Send reminders']; // block S: the plugin's own channel stays, renamed "Other"; nothing may be deleted
+  const WANT = ['Day in progress', 'From Notion', 'Other', 'Reached a stop', 'Send reminders']; // block S: the plugin's own channel stays, renamed "Other"; relay 1B-2b adds "From Notion" (made by the APK at start); nothing may be deleted
   const liveNames = (list) => list.filter((c) => !c.deleted).map((c) => c.name).sort();
   const chanText = (list) => list.map((c) => c.id + ' -> ' + c.name + (c.deleted ? ' (deleted)' : '')).join('; ') || 'none';
   const same = (a, b) => J(a) === J(b);

@@ -77,5 +77,25 @@ console.log('Part 4. An errand place counts as a group too');
   eq(JobEdit.planGroups(jobs, null).map(head), ['→ BANK (2)'], 'a collection at the bank joins the bank errand\'s group');
 }
 
+console.log('Part 5. Road note 102 (17 Dec): Parked by park time, one group per destination');
+{
+  // his example: park a job for customer F first, then A, B and C, then a second job for F; the second was CREATED first
+  const pt = (n) => '2026-12-17T0' + n + ':00:00.000Z';
+  const jobs = [
+    { id: 'f2', pickups: [{ placeId: 'S1' }], deliveryPlaceId: 'F', createdAt: c(1), parkedAt: pt(5) },
+    { id: 'f1', pickups: [{ placeId: 'S2' }], deliveryPlaceId: 'F', createdAt: c(5), parkedAt: pt(1) },
+    { id: 'a', pickups: [{ placeId: 'S3' }], deliveryPlaceId: 'A', createdAt: c(2), parkedAt: pt(2) },
+    { id: 'b', pickups: [{ placeId: 'S4' }], deliveryPlaceId: 'B', createdAt: c(3), parkedAt: pt(3) },
+    { id: 'k', pickups: [{ placeId: 'S5' }], createdAt: c(4), parkedAt: pt(4) },
+  ];
+  const at = (j) => String(j.parkedAt || j.createdAt || '');
+  const gs = JobEdit.planGroups(jobs, [], { atOf: at });
+  eq(gs.map(head), ['→ F (2)', '→ A (1)', '→ B (1)', 'Just collect — stays with you (1)'], 'F first (parked first), its second job under the same heading; Just collect last');
+  eq(ids(gs)[0], ['f1', 'f2'], 'inside the group: the job parked first comes first');
+  eq(JobEdit.planGroups(jobs, []).map(head)[0], '→ F (2)', 'without atOf the created time still decides (f2 created first)');
+  const old = [{ id: 'o', pickups: [{ placeId: 'S1' }], deliveryPlaceId: 'B', createdAt: '2026-12-10T00:00:00.000Z' }].concat(jobs);
+  eq(JobEdit.planGroups(old, [], { atOf: at }).map(head)[0], '→ B (2)', 'a job parked before the park time existed uses its created time (older: B first)');
+}
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

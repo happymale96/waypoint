@@ -5,6 +5,7 @@
 // Run as its own node script: node test/block31.test.js. The clock is never read: every time is given (local 30 Nov 2026).
 const OB = require('../onboard.js');
 const DL = require('../daylog.js');
+const csv14 = (s) => DL.toCSV(s).split('\r\n').map((l) => l.replace(/,notion$/, '').replace(/,$/, '')).join('\r\n'); // the CSV before slice 2's last column (notion): these checks read the proof cell as the last one
 
 let failures = 0, passes = 0;
 function ok(cond, name, extra) {
@@ -150,7 +151,7 @@ console.log('Part 9: CSV proof wording and unnamed items');
   DL.recordDone(d, { nowIso: isoAt(11, 0), stopId: 'pE', actions: [{ jobId: 'JE', kind: 'errand', item: 'Pay bill' }], places });
   DL.recordDone(d, { nowIso: isoAt(12, 0), stopId: 'pC', actions: [{ jobId: 'JD', kind: 'deliver', item: '' }], places, proof: { id: 'p1', photos: 3, itemPhotos: 1, doPhotos: 2, receiver: 'Ali' } });
   DL.recordDone(d, { nowIso: isoAt(12, 30), stopId: 'pD', actions: [{ jobId: 'JI', kind: 'deliver', item: '' }], places, proof: { id: 'p2', photos: 2, itemPhotos: 1, doPhotos: 1, receiver: '' } });
-  const lines = DL.toCSV(DL.summarise(d, [JD, JI, JC, JE], places)).trim().split('\r\n');
+  const lines = csv14(DL.summarise(d, [JD, JI, JC, JE], places)).trim().split('\r\n');
   const byType = (t) => lines.find((l) => l.split(',')[2] === t);
   ok(byType('delivery').split(',')[3] === '(item)' && byType('in-hand').split(',')[3] === '(item)' && byType('collect').split(',')[3] === '(item)', 'a blank item exports "(item)" on delivery, in-hand and collect rows', lines);
   ok(byType('errand').split(',')[3] === 'Pay bill', 'errands unchanged');

@@ -107,7 +107,7 @@ a = O(c); ok(a.missing.join() === 'from,to' && a.asks.from && a.asks.to.ids.join
 c.pick = { from: 'gs', to: 'bi' }; a = O(c);
 ok(a.op === 'add' && !a.missing.length && a.learn.map((l) => l.key + '>' + l.id).join() === 'mystery co>gs,borealis yusuf>bi', 'both picked: the two words to learn (first two words of the pickup text, the whole customer text)', a.learn);
 c = card('new', row('Asterion Steel', 'Mystery pump', COLT)); c.pick = { from: 'gs' }; a = O(c);
-ok(a.op === 'add' && a.job.status === 'parked' && a.job.deliveryPlaceId === null && a.job.notes === 'Asterion Steel' && a.job.pickups[0].placeId === 'gs' && a.job.pickups[0].item === 'Mystery pump' && !a.asks.to, 'collect tomorrow: a parked just-collect job, the customer in its notes, no "Deliver to"', a);
+ok(a.op === 'add' && a.job.status === 'parked' && a.job.parkedAt === a.job.createdAt && a.job.deliveryPlaceId === null && a.job.notes === 'Asterion Steel' && a.job.pickups[0].placeId === 'gs' && a.job.pickups[0].item === 'Mystery pump' && !a.asks.to, 'collect tomorrow: a parked just-collect job, the customer in its notes, no "Deliver to"', a);
 c = card('new', row('Kobalt', 'gasket', CS)); c.pick = { from: 'ko' }; a = O(c);
 ok(a.missing.join() === 'same', 'the same place both sides: Accept greyed');
 c = card('new', row('Asterion Steel', 'Sinora Lighting cable'));
@@ -170,11 +170,11 @@ ok(ch.job.pickups[0].placeId === 'office' && ch.job.pickups[0].item === 'belt', 
 ch = N.changeOf(one, row('Asterion Steel', 'Kestrel Press belt', SEND), C2, { at: 'with' });
 ok(ch.job.pickups.length === 0 && ch.job.inHandItem === 'belt', '... With you: in hand');
 ch = N.changeOf(one, row('Asterion Steel', 'Kestrel Press belt', SENDT), C2, { at: 'with' });
-ok(ch.job.status === 'parked', 'moved into a tomorrow status: parked');
+ok(ch.job.status === 'parked' && typeof ch.job.parkedAt === 'string', 'moved into a tomorrow status: parked, with its park time (road note 102)');
 // 16 Dec 14:34: tomorrow -> today on a parked job is a card, and Accept unparks it
 const parkedC = Object.assign({}, one, { status: 'parked', notionRow: row('Asterion Steel', 'Kestrel Press belt', COLT) });
 ch = N.changeOf(parkedC, row('Asterion Steel', 'Kestrel Press belt', CS), C2, {});
-ok(ch.job.status === 'pending' && !ch.noEffect, '14:34: out of tomorrow: Accept brings the parked job into today', ch.job);
+ok(ch.job.status === 'pending' && !ch.noEffect && !('parkedAt' in ch.job), '14:34: out of tomorrow: Accept brings the parked job into today (park time dropped)', ch.job);
 const parkedS = job('jS', { inHandItem: 'motor', deliveryPlaceId: 'as', status: 'parked', notionPageId: 'pg', notionRow: row('Asterion Steel', 'motor', SENDT) });
 ch = N.changeOf(parkedS, row('Asterion Steel', 'motor', SEND), C2, {});
 ok(ch.job.status === 'pending' && !ch.noEffect && !ch.asks.at && ch.job.inHandItem === 'motor', '14:34: send tomorrow -> send today: unparked, nothing else asked or moved', ch);
@@ -413,6 +413,34 @@ ok(N.statusLine({}, null) === 'Notion: not set up' && N.statusLine({ relayAddres
   ok(f.ok && f.answer.seq === 3 && seen.u === 'https://relay.test/phone/changes?since=2' && seen.o.headers.authorization === 'Bearer key-1', 'asks the relay with the key', seen);
   global.fetch = async () => ({ status: 401, ok: false }); ok((await N.fetchChanges('https://relay.test', 'k', 0)).why === 'key', 'wrong key');
   global.fetch = async () => { throw new TypeError('x'); }; ok((await N.fetchChanges('https://relay.test', 'k', 0)).why === 'net', 'offline');
+  // road note 100 (17 Dec): the item only (names here are made up)
+  const IO = N.itemOnly;
+  ok(IO('Kappa Gears Malaysia 1 unit Motor', '') === '1 unit Motor', 'item only: from the quantity (unit)');
+  ok(IO('Delta Hardware Ms Ann 1 pc Stand Fan 26\u201d', '') === '1 pc Stand Fan 26\u201d', 'item only: supplier and contact dropped');
+  ok(IO('Omega Electrical & Hardware 6 pcs Fan', '') === '6 pcs Fan', 'item only: pcs');
+  ok(IO('Number 7 Rubber suctions, sheet blade', 'Number 7 Works') === 'Rubber suctions, sheet blade', 'item only: the delivery name at the start (two words)');
+  ok(IO('Zeta compressor', 'Zeta Industries') === 'Zeta compressor', 'item only: one word of the delivery name stays');
+  ok(IO('PVC Hose Grey 5M ID63mm', '') === 'PVC Hose Grey 5M ID63mm', 'item only: a length is not a quantity');
+  ok(IO('Valve Body 2 pcs', '') === 'Valve Body 2 pcs', 'item only: a quantity with nothing after it keeps the text');
+  ok(IO('AFTER 8AM Filter Inv100', '') === 'AFTER 8AM Filter Inv100', 'item only: no quantity, no delivery name: as it was');
+  ok(N.guessOf(row('Some Customer', 'Unknown Trading 2 sets Bearing'), ctx()).item === '2 sets Bearing', 'item only: guessOf uses it');
+  // cold reviews 17 Dec: the item before the quantity is kept; timing words kept; an older job still takes the office's edit
+  ok(IO('Valve Body DNC-50 1 pc Inv100', '') === 'Valve Body DNC-50 1 pc Inv100', 'item only: item then quantity then invoice: kept');
+  ok(IO('Motor 1 unit urgent', '') === 'Motor 1 unit urgent', 'item only: no company word before the quantity: kept');
+  ok(IO('Gasket 2pcs + Seal 1pc', '') === 'Gasket 2pcs + Seal 1pc', 'item only: two quantities (a list): kept');
+  ok(IO('AFTER 8AM Sigma Filtration Sdn Bhd 2 pcs Filter', '') === 'AFTER 8AM 2 pcs Filter', 'item only: the timing words stay');
+  ok(IO('URGENT Delta Trading 1 pc Relay', '') === 'URGENT 1 pc Relay', 'item only: URGENT stays');
+  ok(IO('Delta Hardware 1 pc, Stand Fan', '') === '1 pc, Stand Fan', 'item only: a comma after the unit');
+  // cold review 17 Dec: a brand with a company word, then the item, then the quantity: kept
+  ok(IO('Kappa Electric servo motor 1 unit urgent', '') === 'Kappa Electric servo motor 1 unit urgent', 'item only: brand + item before the quantity: kept');
+  ok(IO('Zeta Malaysia relay 1 pc spare', '') === 'Zeta Malaysia relay 1 pc spare', 'item only: "Malaysia" not right before the quantity: kept');
+  ok(IO('Delta Hardware Sdn Bhd 1 pc Stand Fan', '') === '1 pc Stand Fan', 'item only: company words right before the quantity: cut');
+  {
+    const r0 = row('Some Customer', 'Delta Hardware Sdn Bhd 1 pc Stan Fan 26', CS), r1 = row('Some Customer', 'Delta Hardware Sdn Bhd 1 pc Stand Fan 26', CS);
+    const old = job('jOld', { pickups: [{ placeId: null, item: 'Delta Hardware Sdn Bhd 1 pc Stan Fan 26', done: false }], notionPageId: 'pg', notionRow: r0 });
+    const ch = N.changeOf(old, r1, ctx(), {});
+    ok(!ch.noEffect && ch.job.pickups[0].item === '1 pc Stand Fan 26', 'changeOf: a job accepted before the rule still takes the office\'s item edit', ch.job.pickups[0]);
+  }
   global.fetch = saved;
   console.log('notion.test: ' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

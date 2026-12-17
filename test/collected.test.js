@@ -5,6 +5,7 @@
 const Solver = require('../solver.js');
 const OnBoard = require('../onboard.js');
 const DL = require('../daylog.js');
+const csv14 = (s) => DL.toCSV(s).split('\r\n').map((l) => l.replace(/,notion$/, '').replace(/,$/, '')).join('\r\n'); // the CSV before slice 2's last column (notion): these checks read the proof cell as the last one
 
 let failures = 0, passes = 0;
 function ok(cond, name, extra) {
@@ -158,7 +159,7 @@ console.log('Part B: the collected time');
   ok(rowOf(s, 'D').collectedMs === T0 + 40 * 60000, 'delivery: collected 08:40');
   ok(rowOf(s, 'JC').collectedMs === T0 + 100 * 60000, 'just-collect: collected 09:40');
   ok(rowOf(s, 'H').collectedMs == null && rowOf(s, 'E').collectedMs == null && rowOf(s, 'OLD').collectedMs == null, 'blank: in hand, errand, an old record');
-  const lines = DL.toCSV(s).trim().split('\r\n');
+  const lines = csv14(s).trim().split('\r\n');
   ok(lines[0] === 'date,driver,type,item,from,to,collected time,done time,status,reason,urgent,late,receiver,proof', 'B2: header with "collected time" before "done time" (receiver, proof last)', lines[0]);
   const line = (id) => lines[1 + s.rows.findIndex((r) => r.jobId === id)];
   ok(line('D') === '25 Nov 2026,Calvin,delivery,Whole sample set with mech seal,Pacific Klang Oil Seals,Office (L-Tech),08:40,09:20,done,,no,no,,', 'B2: the delivery row', line('D'));
@@ -233,7 +234,7 @@ function day25() {
   const otherBefore = clone(w.other);
   const r = DL.repair25Nov(w.days, w.jobs, places, '2026-11-26T00:00:00.000Z');
   ok(r.changed && r.jobIds.join() === 'D,C', 'found: both records', r);
-  const s = DL.summarise(w.d, w.jobs, places), lines = DL.toCSV(s).trim().split('\r\n');
+  const s = DL.summarise(w.d, w.jobs, places), lines = csv14(s).trim().split('\r\n');
   const lD = lines.find((l) => l.indexOf('Whole sample set with mech seal') >= 0), lC = lines.find((l) => l.indexOf('Whole sample set,') >= 0);
   ok(lD === '25 Nov 2026,Calvin,delivery,Whole sample set with mech seal,Pacific Klang Oil Seals,Office (L-Tech),,,cancelled,No longer needed,no,no,,', 'D: cancelled, done time cleared, "No longer needed"', lD);
   ok(lC === '25 Nov 2026,Calvin,collect,Whole sample set,Pacific Klang Oil Seals,,,,cancelled,No longer needed,no,no,,', 'C: cancelled, "No longer needed"', lC);
@@ -279,7 +280,7 @@ function day25() {
   const res = await DL.runRepairOnce(store, w.jobs, places, '2026-11-26T00:00:00.000Z');
   ok(res && res.nov25.changed && mem['backup:daylogs-repair-3'] && mem['meta:daylogRepair'].version === 3, 'runRepairOnce: the 25 Nov step ran once, after a backup', res);
   ok(!!mem['daylogs:2026-11-20'], 'a device at version 2 does not re-run the general repair');
-  const lC = DL.toCSV(DL.summarise(mem['daylogs:2026-11-25'], w.jobs, places)).split('\r\n').find((l) => l.indexOf('Whole sample set,') >= 0);
+  const lC = csv14(DL.summarise(mem['daylogs:2026-11-25'], w.jobs, places)).split('\r\n').find((l) => l.indexOf('Whole sample set,') >= 0);
   ok(/,cancelled,No longer needed,/.test(lC), 'stored: the collect is cancelled', lC);
   ok((await DL.runRepairOnce(store, w.jobs, places, '2026-11-27T00:00:00.000Z')) === null, 'runs once (marker 3)');
 

@@ -14,6 +14,7 @@
  *   rebuildLinks(state, jobs)                 links from the jobs' own notionPageId (a live job wins)
  *   learn(aliases, list)                      the picked words remembered
  *   decline / undoDecline / settle / setPick / record / recordOf / lineOf / routeOfJob / cleanAddress / fetchChanges / statusLine
+ *   slice 2: desiredOf / plan / applyWrite / writeNote / endDayNotes / writeRow / ownRow   DONE writes the row status back (relay /phone/write)
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -165,7 +166,47 @@
       same = jobs.find((j) => free(j) && j.deliveryPlaceId === g.to.v && (j.pickups || []).some((p) => p.placeId === g.from.v)) || null;
     }
     if (same) g.sameJobId = same.id;
+    // road note 100 (17 Dec): the item only. rawItem = the text as earlier builds made it (jobs accepted before keep it; changeOf
+    // compares with both). A quantity in the office's own text is cut from that text, so its commas and brackets stay.
+    g.rawItem = g.item;
+    g.item = qtyCut(sup) || itemOnly(g.item, g.to.v && places[g.to.v] ? places[g.to.v].name : '');
     return g;
+  }
+  // Road note 100 (17 Dec, his yes): the item text is the item only. qtyCut: from the first quantity ("1 pc", "6 pcs", "1 unit" …)
+  // on, keeping a leading "URGENT" / "AFTER 8AM" / "BEFORE 10am"; null (no cut) when there is no quantity, when there are two or more
+  // (a list of items), when nothing but an invoice number or a bracket follows it, or when the words before it do not look like a
+  // company or a contact (cold reviews 17 Dec: "Festo Cylinder 1 pc Inv…", "Motor 1 unit urgent" must keep their item) - only a
+  // company word (Sdn Bhd, Hardware, Electrical, Trading, Malaysia …) or a contact title (Ms, Mr, Encik …) before it allows the cut.
+  // itemOnly: qtyCut, else a leading run of two or more words of the delivery place's name dropped; else the text as it was.
+  const QTY_RE = /(^|\s)(\d+(?:\.\d+)?\s?(?:pcs?|units?|sets?|nos?|rolls?|box(?:es)?|pairs?|lots?|ea|ctns?|packs?|bags?|bottles?|btls?|tubes?|reels?)\.?)(?=[\s,;)]|$)/gi;
+  const NAME_RE = /(^|[^a-z])(sdn|bhd|s\/b|enterprises?|trading|hardware|electrical|electric|engineering|malaysia|industr(?:y|ies|ial)|suppl(?:y|ies)|services|corp(?:oration)?|technolog(?:y|ies)|automation|machinery|resources|ms|mr|mrs|encik|puan|cik)([^a-z]|$)/i;
+  const LEAD_RE = /^(?:(?:urgent|asap)\s+|(?:after|before)\s+\S+\s+)+/i;
+  function qtyCut(text) {
+    const t = String(text || '').trim();
+    const all = [...t.matchAll(QTY_RE)];
+    if (all.length !== 1) return null;
+    const m = all[0], from = m.index + m[1].length;
+    if (from === 0) return null; // nothing before the quantity: nothing to cut
+    const after = t.slice(from + m[2].length);
+    if (!after.split(/[\s,;()]+/).some((w) => /[a-z]{3,}/i.test(w) && !/^inv\d/i.test(w))) return null;
+    const lead = (t.match(LEAD_RE) || [''])[0];
+    // the company word or contact must sit right before the quantity (cold review 17 Dec: "Omron Malaysia relay 1 pc",
+    // "Mitsubishi Electric servo motor 1 unit" keep their item): the last word is a company word, or the two last words are
+    // a contact title and a name ("Ms Ann")
+    const before = t.slice(lead.length, from).trim().split(/\s+/).filter(Boolean);
+    const last = before[before.length - 1] || '', prev = before[before.length - 2] || '';
+    if (!NAME_RE.test(last) && !/^(ms|mr|mrs|encik|puan|cik)\.?$/i.test(prev)) return null;
+    return (lead + t.slice(from)).trim();
+  }
+  function itemOnly(text, destName) {
+    const t = String(text || '').trim();
+    const q = qtyCut(t);
+    if (q) return q;
+    const w = t.split(/\s+/), nw = w.map((x) => wordsOf(x).map(normWord).join(' ')), dn = wordsOf(destName).map(normWord);
+    let k = 0;
+    while (k < nw.length && k < dn.length && nw[k] === dn[k]) k++;
+    if (k >= 2 && k < w.length) return w.slice(k).join(' ');
+    return t;
   }
   // the CHANGED / REMOVED comparisons read a row without its IN OFFICE prefix only where the guess ignores it (a put-office row)
   const rowKey = (r) => { const k = kindOf(r.status).kind, px = prefixOf(r.supplier); return [norm(r.customer), norm(k === 'toOffice' ? px.text : r.supplier), norm(r.status)].join('|'); };
@@ -236,13 +277,14 @@
       // the item: replaced only where his job still holds the office's old words (his own words are kept)
       if (gO && norm(gO.item) !== norm(gN.item)) {
         const it = target || (gO.from.v && undone.find((x) => x.placeId === gO.from.v)) || (undone.length === 1 ? undone[0] : null);
-        if (it && norm(it.item) === norm(gO.item)) it.item = gN.item;
-        if (!(p.pickups || []).length && norm(p.inHandItem) === norm(gO.item)) p.inHandItem = gN.item;
+        const office = (x) => norm(x) === norm(gO.item) || (gO.rawItem != null && norm(x) === norm(gO.rawItem)); // road note 100: before or after the item-only rule
+        if (it && office(it.item)) it.item = gN.item;
+        if (!(p.pickups || []).length && office(p.inHandItem)) p.inHandItem = gN.item;
       }
     }
-    if (gN.tomorrow && !(gO && gO.tomorrow) && p.status === 'pending') p.status = 'parked';
+    if (gN.tomorrow && !(gO && gO.tomorrow) && p.status === 'pending') { p.status = 'parked'; p.parkedAt = new Date(ctx.now || Date.now()).toISOString(); } // road note 102: park time
     // 16 Dec 14:34: the office moved a tomorrow row to a today status: Accept brings his parked job into today (Decline keeps it parked)
-    if (gO && gO.tomorrow && !gN.tomorrow && p.status === 'parked') p.status = 'pending';
+    if (gO && gO.tomorrow && !gN.tomorrow && p.status === 'parked') { p.status = 'pending'; delete p.parkedAt; }
     const strip2 = (j) => JSON.stringify(Object.assign({}, j, { notionRow: null, notionTo: undefined }));
     const noEffect = !Object.keys(asks).length && strip2(p) === strip2(job);
     return { job: p, asks, missing, noEffect, guess: gN };
@@ -275,7 +317,7 @@
         if (!to) missing.push('to');
         const item = itemOfJob(job);
         const j = { id: ctx.uid('j'), pickups: [], deliveryPlaceId: to || null, notes: job.notes || '', urgent: false, urgentRank: 0, arriveBefore: null, arriveAfter: null,
-          status: g.tomorrow ? 'parked' : 'pending', doneAt: null, createdAt: nowIso, notionPageId: card.pageId, notionRow: Object.assign({}, card.row) };
+          status: g.tomorrow ? 'parked' : 'pending', doneAt: null, createdAt: nowIso, ...(g.tomorrow ? { parkedAt: nowIso } : {}), notionPageId: card.pageId, notionRow: Object.assign({}, card.row) };
         if (!to) j.notionTo = null;
         if (at === 'office' && office) j.pickups = [{ placeId: office, item, done: false }];
         else if (at === 'with') j.inHandItem = item;
@@ -296,7 +338,7 @@
     const asks = {}, missing = [], office = g.officeId;
     const from = val(pick, 'from', g.from.v), to = g.collectOnly ? null : val(pick, 'to', g.to.v);
     const j = { id: ctx.uid('j'), pickups: [], deliveryPlaceId: to || null, notes: g.notes || '', urgent: false, urgentRank: 0, arriveBefore: null, arriveAfter: null,
-      status: g.tomorrow ? 'parked' : 'pending', doneAt: null, createdAt: nowIso, notionPageId: card.pageId, notionRow: Object.assign({}, card.row) };
+      status: g.tomorrow ? 'parked' : 'pending', doneAt: null, createdAt: nowIso, ...(g.tomorrow ? { parkedAt: nowIso } : {}), notionPageId: card.pageId, notionRow: Object.assign({}, card.row) };
     const item = String(g.item || '').trim();
     if (g.kind === 'send') {
       asks.at = { pre: g.atPre };
@@ -402,6 +444,7 @@
     // to send (13:04; 16 Dec 14:55): a send card, once per row, never when another job already carries the row
     const onDone = (job, x) => {
       const k = kindOf(x.status).kind;
+      if (job.notionRow && !sameRow(job.notionRow, rowOf(x))) patch(job.id, { notionRow: rowOf(x) }); // slice 2: kept current (his option A)
       const others = jobs.some((o) => o.id !== job.id && o.notionPageId === job.notionPageId);
       if (k !== 'send' && k !== 'collectSend') { drop(job.notionPageId, (c) => !(c.fromDone && c.state === 'open')); return; } // the office took it back
       if (job.status === 'done' && (isCollectOnly(job) || isToOffice(job, office)) && !others) {
@@ -445,6 +488,7 @@
           if (ids.has(pageId)) return;
           const job = jobOf(st.links[pageId]);
           if (!liveJob(job) || cardsFor(pageId).some((c) => c.kind === 'removed')) return;
+          if (ctx.ownRow && ctx.ownRow(pageId)) return; // slice 2: Waypoint moved this row out of his statuses itself: not a removal
           drop(pageId);
           push('removed', pageId, Object.assign({ seq: answer.seq }, job.notionRow || {}), { jobId: job.id });
           delete st.links[pageId];
@@ -544,10 +588,286 @@
     if (!res.ok) return { ok: false, why: res.status === 401 || res.status === 503 ? 'key' : 'http', status: res.status };
     try { const j = await res.json(); return j && j.ok ? { ok: true } : { ok: false, why: 'refused' }; } catch (e) { return { ok: false, why: 'http' }; }
   }
+  // ---------- Slice 2: DONE writes the row's status back (decided 17 Dec 02:17–02:41; fixes 17 Dec morning) ----------
+  // The office's row (one per job, or one for several of his jobs) gets the "collected" status at the first collection, the
+  // "office" status when every job on it ended at the office, the "sent" status when every job on it was delivered. Written ~10 s
+  // after the change (a quick Undo never reaches Notion), only while the row still shows what Waypoint last knew (the status at
+  // Accept, or Waypoint's own write); a later undo puts the row back only if it still shows Waypoint's write. A row the office
+  // changed, deleted or already set is left as it is: the End day screen and the CSV say so. A cancelled job writes nothing.
+  // The relay maps each kind to the office's status name; no status name is written here.
+  // Cycles: every Accept on a row (a new job, a CHANGED card, Same as your job, a finished collection now to send) stamps the
+  // job with notionCycle; only the jobs of the row's newest cycle count, and a new cycle starts the row's record afresh.
+  const WRITE_HOLD_MS = 10000, WRITE_LOG_MAX = 200, WRITE_KEEP_DAYS = 21;
+  const WRITE_RANK = { collected: 1, office: 2, sent: 2 };
+  const RETRY_MS = [30000, 60000, 120000, 300000, 600000];
+  const emptyWrites = () => ({ v: 1, pages: {}, log: [] });
+  const newPage = (now, cycle) => ({ stack: [], want: null, stopped: null, tries: 0, retryAt: 0, jobIds: [], at: now, lastErr: '', cycle: cycle || 0, base: null, jobBase: null, mem: {}, doubt: null, floor: null });
+  function normaliseWrites(s) {
+    const e = emptyWrites();
+    if (!s || typeof s !== 'object') return e;
+    const pages = {};
+    if (s.pages && typeof s.pages === 'object') Object.keys(s.pages).forEach((k) => {
+      const p = s.pages[k];
+      if (!p || typeof p !== 'object') return;
+      pages[k] = { stack: Array.isArray(p.stack) ? p.stack.filter((x) => x && WRITE_RANK[x.kind]).map((x) => Object.assign({}, x)) : [],
+        want: p.want && (p.want.kind === null || WRITE_RANK[p.want.kind]) ? Object.assign({}, p.want) : null,
+        stopped: p.stopped ? Object.assign({}, p.stopped) : null, tries: Number(p.tries) || 0, retryAt: Number(p.retryAt) || 0,
+        jobIds: Array.isArray(p.jobIds) ? p.jobIds.slice() : [], at: Number(p.at) || 0, lastErr: p.lastErr || '',
+        cycle: Number(p.cycle) || 0, base: typeof p.base === 'string' ? p.base : null,
+        mem: p.mem && typeof p.mem === 'object' ? JSON.parse(JSON.stringify(p.mem)) : {}, follows: Number(p.follows) || 0, jobBase: typeof p.jobBase === 'string' ? p.jobBase : null, doubt: p.doubt && typeof p.doubt === 'object' ? Object.assign({}, p.doubt) : null, floor: WRITE_RANK[p.floor] ? p.floor : null };
+    });
+    return { v: 1, pages, log: Array.isArray(s.log) ? s.log.slice(-WRITE_LOG_MAX) : [] };
+  }
+  const cycleOf = (j) => Number(j && j.notionCycle) || 0;
+  const baseOf = (j) => (j.notionBase != null ? j.notionBase : j.notionRow && j.notionRow.status);
+  const msOf = (v) => { const t = typeof v === 'number' ? v : Date.parse(v); return isNaN(t) ? null : t; };
+  // where one job's item ended: 'customer' | 'office' | null (not delivered, taken back, cancelled, an errand)
+  function endOf(j, ctx) {
+    if (!j || j.status !== 'done' || j.errandPlaceId) return null;
+    const loose = ctx.loose || [], jobs = ctx.jobs || [], office = ctx.office;
+    const placeEnd = (x) => (office && x.deliveryPlaceId === office ? 'office' : 'customer');
+    if (j.deliveryPlaceId) {
+      const end = placeEnd(j);
+      // "Took back an item": not delivered, unless that item went out again by "Deliver to…" and was delivered to the same kind of place
+      for (const x of loose) {
+        if (!x || !x.takenBack || x.takenBack.jobId !== j.id) continue;
+        const cj = x.status === 'converted' ? jobs.find((o) => o && o.id === x.convertedJobId) : null;
+        if (!cj || cj.status !== 'done' || !cj.deliveryPlaceId || placeEnd(cj) !== end) return null;
+      }
+      return end;
+    }
+    const lo = loose.find((x) => x && x.id === 'loose_' + j.id); // a collect-only job: its item dropped off at the office
+    return lo && lo.status === 'dropped' && ctx.officeName && lo.droppedPlace === ctx.officeName ? 'office' : null;
+  }
+  // one job as the write rules see it. got = collected in this cycle: a pickup done somewhere other than the office (an item fetched
+  // from the office was already in L-Tech's hands) after the cycle began (a pickup done before a re-Accept is the office's to state),
+  // or — once End day carried it as an in-hand job — what it was before (prev, the remembered entry)
+  function entryOf(j, ctx, cycle, prev) {
+    const pk = j.pickups || [];
+    let got = j.status !== 'cancelled' && pk.some((p) => p && p.done && p.placeId !== ctx.office && (!cycle || msOf(p.doneAt) == null || msOf(p.doneAt) >= cycle));
+    if (!got && !pk.length && j.inHandItem && j.carriedFrom && prev && prev.got) got = true;
+    return { status: j.status || 'pending', errand: !!j.errandPlaceId, end: endOf(j, ctx), got };
+  }
+  function desiredOfEntries(list) {
+    if (!list.length || list.every((e) => e.status === 'cancelled')) return { freeze: true };
+    const work = list.filter((e) => !e.errand);
+    if (!work.length) return { kind: null };
+    if (work.every((e) => e.end === 'customer')) return { kind: 'sent' };
+    if (work.every((e) => e.end === 'office')) return { kind: 'office' };
+    return { kind: work.some((e) => e.got) ? 'collected' : null };
+  }
+  // the status kind Waypoint wants on one row now, from every job of the row's cycle; freeze: change nothing (all cancelled / none)
+  const desiredOf = (jobs, ctx) => desiredOfEntries((jobs || []).filter(Boolean).map((j) => entryOf(j, ctx, 0, null)));
+  const topOf = (p) => (p.stack.length ? p.stack[p.stack.length - 1] : null);
+  const filled = (s) => typeof s === 'string' && s.trim() !== '';
+  // plan(writes, jobs, ctx, now) -> {writes, due, next}: each linked row's wanted kind is noted (with the time it was first
+  // wanted); a row whose want has held for WRITE_HOLD_MS gets one action: {op: 'write', pageId, kind, expect, cycle} or {op:
+  // 'revert', pageId, expect, back, kind, cycle}. next = the earliest time another action falls due (null: nothing waits). A want no
+  // call can satisfy (no expected status known, or the office's own final status already there) is dropped, never retried.
+  // The row's cycle never goes back: a job of an older cycle (one he binned the newest job of, an old import) no longer counts.
+  // A finished job of the cycle that left the list (Clear done) still counts as it last was (mem). A write whose answer never
+  // came (doubt) is sent again before anything else, so an undo never meets a write it does not know about.
+  function plan(writes, jobs, ctx, now) {
+    const w = normaliseWrites(writes);
+    const by = {};
+    (jobs || []).forEach((j) => { if (j && j.notionPageId) (by[j.notionPageId] = by[j.notionPageId] || []).push(j); });
+    const due = [], next = [];
+    const ids = new Set(Object.keys(by).concat(Object.keys(w.pages)));
+    ids.forEach((pageId) => {
+      const all = by[pageId] || [];
+      let p = w.pages[pageId];
+      const top0 = all.length ? Math.max.apply(null, all.map(cycleOf)) : 0;
+      if (!p) { if (!all.length) return; p = w.pages[pageId] = newPage(now, top0); }
+      if (top0 > p.cycle) Object.assign(p, newPage(now, top0)); // a new Accept on the row: a fresh start (fixes 1-3)
+      const list = all.filter((j) => cycleOf(j) === p.cycle);
+      if (list.length) {
+        p.jobIds = Array.from(new Set(p.jobIds.concat(list.map((j) => j.id))));
+        const b = list.map(baseOf).find(filled);
+        if (b !== undefined && !p.stack.length && b !== p.jobBase) { p.base = b; p.jobBase = b; } // a newer base from the jobs (Accept, option A); one the relay showed stays until then
+      }
+      const entries = list.map((j) => { const e = entryOf(j, ctx, p.cycle, p.mem[j.id]); p.mem[j.id] = e; return e; });
+      const here = new Set(list.map((j) => j.id));
+      p.jobIds.forEach((id) => { if (!here.has(id) && p.mem[id] && p.mem[id].status === 'done') entries.push(p.mem[id]); }); // Clear done
+      if (p.stopped) { p.want = null; return; }
+      if (p.doubt && p.doubt.cycle === p.cycle) { // the earlier call's answer was lost: settle it first
+        if (now < (p.retryAt || 0)) { next.push(p.retryAt); return; }
+        const t0 = topOf(p), d0 = entries.length ? desiredOfEntries(entries) : { freeze: true };
+        // an undo whose answer was lost, and the DONE tapped again since: ask for Waypoint's write back (whichever way the undo went)
+        if (p.doubt.op === 'revert' && t0 && t0.own && !d0.freeze && d0.kind === t0.kind && filled(t0.prev)) due.push({ op: 'write', pageId, kind: t0.kind, expect: t0.prev, cycle: p.cycle, redo: true });
+        else due.push(Object.assign({}, p.doubt));
+        return;
+      }
+      // its jobs left the list (Clear done, bin) while a write waited: that write still goes (fix 6)
+      const d = entries.length ? desiredOfEntries(entries) : p.want ? { kind: p.want.kind } : { freeze: true };
+      if (d.freeze) { p.want = null; return; }
+      let top = topOf(p);
+      while (top && !top.own && (d.kind === null || WRITE_RANK[d.kind] < WRITE_RANK[top.kind])) { p.stack.pop(); top = topOf(p); }
+      const have = top ? top.kind : null;
+      // his answer 17 Dec 14:21: what was already done when this build first ran (floor, from baseline) is never written; only a
+      // DONE after the update moves the row (a later, higher status: written as usual, from the status he accepted)
+      // an undo after the update takes the floor down with it, so the DONE tapped again writes (cold checks 17 Dec ~14:50)
+      if (!top && p.floor && (d.kind === null || WRITE_RANK[d.kind] < WRITE_RANK[p.floor])) p.floor = d.kind;
+      if (!top && p.floor && d.kind === p.floor) { p.want = null; return; }
+      if (d.kind === have) { p.want = null; p.tries = 0; p.retryAt = 0; p.lastErr = ''; return; }
+      let act = null;
+      if (d.kind === null || (top && WRITE_RANK[d.kind] <= WRITE_RANK[top.kind])) {
+        // back below Waypoint's own write (an undo): put the row back to what it was before that write
+        if (top && top.own) act = filled(top.prev) ? { op: 'revert', pageId, expect: top.status, back: top.prev, kind: top.kind, cycle: p.cycle } : { op: 'noUndo', pageId, kind: top.kind };
+      } else {
+        const expect = top ? top.status : p.base;
+        if (filled(expect)) act = { op: 'write', pageId, kind: d.kind, expect, cycle: p.cycle };
+      }
+      if (!act) { p.want = null; return; }
+      if (!p.want || p.want.kind !== d.kind) { p.want = { kind: d.kind, since: now }; p.tries = 0; p.retryAt = 0; }
+      const ready = Math.max(p.want.since + WRITE_HOLD_MS, p.retryAt || 0);
+      if (now < ready) { next.push(ready); return; }
+      if (act.op === 'noUndo') { // nothing to put back (the row's earlier status is not known): left as it is, said so (fix 12)
+        p.stopped = { why: 'undo', now: top.status, at: now }; p.want = null;
+        w.log = w.log.concat([{ at: new Date(now).toISOString(), pageId, op: 'revert', kind: top.kind, expect: top.status, jobIds: p.jobIds.slice(), result: 'stopped', why: 'undo', now: top.status }]).slice(-WRITE_LOG_MAX);
+        return;
+      }
+      due.push(act);
+    });
+    // forget rows untouched for three weeks whose jobs are gone
+    Object.keys(w.pages).forEach((k) => { const p = w.pages[k]; if (!by[k] && !p.want && !p.doubt && now - (p.at || 0) > WRITE_KEEP_DAYS * 86400e3) delete w.pages[k]; });
+    return { writes: w, due, next: next.length ? Math.min.apply(null, next) : null };
+  }
+  // baseline(writes, jobs, ctx, now): run once, the first time this build opens with no write record (his answer 17 Dec 14:21:
+  // "only after the update"). Every row a job is linked to gets its record now, with floor = the status kind its jobs already
+  // reached (collected / office / sent), so plan() writes nothing for work done before the update.
+  function baseline(writes, jobs, ctx, now) {
+    const w = normaliseWrites(writes);
+    const by = {};
+    (jobs || []).forEach((j) => { if (j && j.notionPageId) (by[j.notionPageId] = by[j.notionPageId] || []).push(j); });
+    Object.keys(by).forEach((pageId) => {
+      if (w.pages[pageId]) return;
+      const all = by[pageId], top0 = Math.max.apply(null, all.map(cycleOf));
+      const p = w.pages[pageId] = newPage(now, top0);
+      const list = all.filter((j) => cycleOf(j) === top0);
+      p.jobIds = list.map((j) => j.id);
+      const b = list.map(baseOf).find(filled);
+      if (b !== undefined) { p.base = b; p.jobBase = b; }
+      const entries = list.map((j) => { const e = entryOf(j, ctx, p.cycle, null); p.mem[j.id] = e; return e; });
+      const d = desiredOfEntries(entries);
+      p.floor = !d.freeze && d.kind ? d.kind : null;
+    });
+    return w;
+  }
+  // the relay's answer folded in; res = {ok, result, now, prev} or {ok: false, why}
+  function applyWrite(writes, act, res, now) {
+    const w = normaliseWrites(writes);
+    const p = w.pages[act.pageId];
+    if (!p) return w;
+    const entry = { at: new Date(now).toISOString(), pageId: act.pageId, op: act.op, kind: act.kind, expect: act.expect == null ? null : act.expect, jobIds: p.jobIds.slice() };
+    if (act.cycle != null && act.cycle !== p.cycle) { // an answer for a cycle a new Accept has replaced: recorded, not applied
+      w.log = w.log.concat([Object.assign(entry, { result: 'stale', now: (res && res.now) || '' })]).slice(-WRITE_LOG_MAX);
+      return w;
+    }
+    if (!res || !res.ok) {
+      p.tries = (p.tries || 0) + 1;
+      p.lastErr = (res && res.why) || 'net';
+      // refused (the relay or Notion turned the call down): looked at again hourly; otherwise 30 s, 1, 2, 5, 10 min
+      p.retryAt = now + (p.lastErr === 'refused' ? 3600e3 : RETRY_MS[Math.min(p.tries - 1, RETRY_MS.length - 1)]);
+      if (p.lastErr !== 'setup' && p.lastErr !== 'key') p.doubt = { op: act.op, pageId: act.pageId, kind: act.kind, expect: act.expect, back: act.back, cycle: p.cycle };
+      // the same failure again replaces its own record (a long outage never pushes the day's results out of the last 200)
+      const last = w.log[w.log.length - 1];
+      const e2 = Object.assign(entry, { result: 'error', why: p.lastErr, n: 1 });
+      if (last && last.result === 'error' && last.pageId === e2.pageId && last.op === e2.op && last.kind === e2.kind && last.why === e2.why) { e2.n = (last.n || 1) + 1; w.log = w.log.slice(0, -1).concat([e2]); }
+      else w.log = w.log.concat([e2]).slice(-WRITE_LOG_MAX);
+      return w;
+    }
+    p.tries = 0; p.retryAt = 0; p.lastErr = ''; p.at = now; p.doubt = null;
+    const r = res.result;
+    if (act.redo) { // the lost undo settled: either it had gone through (written again now) or it never had (already there)
+      if (r === 'written') { const t = topOf(p); if (t) Object.assign(t, { status: res.now, prev: res.prev == null ? t.prev : res.prev, at: now }); }
+      else if (r === 'changed' || r === 'deleted') p.stopped = { why: r === 'deleted' ? 'deleted' : 'changed', now: res.now || '', at: now };
+      p.want = null;
+      w.log = w.log.concat([Object.assign(entry, { result: r, now: res.now || '', prev: res.prev == null ? null : res.prev })]).slice(-WRITE_LOG_MAX);
+      return w;
+    }
+    if (r === 'written' && act.op === 'write') p.stack.push({ kind: act.kind, status: res.now, prev: res.prev == null ? null : res.prev, own: true, at: now });
+    else if (r === 'written' || (r === 'already' && act.op === 'revert')) p.stack.pop();
+    else if (r === 'already') p.stack.push({ kind: act.kind, status: res.now, prev: null, own: false, at: now });
+    else if (r === 'changed' && act.op === 'write' && !p.stack.some((x) => x.own) && kindOf(res.now || '').kind !== 'other' && (p.follows || 0) < 3) {
+      // his option A: the office moved the row to another of HIS statuses before Waypoint wrote anything: follow it and write again
+      p.stack = []; p.base = res.now; p.follows = (p.follows || 0) + 1; p.retryAt = 0;
+      w.log = w.log.concat([Object.assign(entry, { result: 'followed', now: res.now })]).slice(-WRITE_LOG_MAX);
+      return w;
+    }
+    else if (r === 'changed') p.stopped = { why: act.op === 'revert' ? 'undo' : 'changed', now: res.now || '', at: now };
+    else if (r === 'deleted') p.stopped = { why: 'deleted', now: '', at: now };
+    if (r === 'written' || r === 'already') p.want = null;
+    w.log = w.log.concat([Object.assign(entry, { result: r, now: res.now || '', prev: res.prev == null ? null : res.prev })]).slice(-WRITE_LOG_MAX);
+    return w;
+  }
+  // a row Waypoint itself moved (its newest record is Waypoint's own write): a full re-list that misses it is not a removal (fix 7)
+  const ownRow = (writes, pageId) => { const p = writes && writes.pages && writes.pages[pageId]; const t = p && p.stack && p.stack.length ? p.stack[p.stack.length - 1] : null; return !!(t && t.own && !p.stopped); };
+  // his option A (17 Dec 10:50): the office moves a row between two of his own statuses with no card (nothing changes for him):
+  // Waypoint expects the new status from then on — unless Waypoint has already written to the row in this cycle (then any
+  // office change still stops the write) or the row is already left as the office had it. -> the new base, or null (unchanged)
+  function followBase(writes, job, status) {
+    if (!job || !job.notionPageId || !filled(status) || job.notionBase == null || job.notionBase === status) return null;
+    const p = writes && writes.pages && writes.pages[job.notionPageId];
+    if (p && (Number(job.notionCycle) || 0) === (p.cycle || 0) && (p.stopped || p.stack.some((x) => x.own))) return null;
+    return status;
+  }
+  const NONE = { cell: '', reason: '', waiting: false };
+  const noteOfEntry = (e) => {
+    if (e.result === 'written') return { cell: e.now || '', reason: '', waiting: false };
+    if (e.result === 'already') return e.op === 'revert' ? { cell: e.now || '', reason: '', waiting: false } : { cell: 'already ' + e.now, reason: 'already ' + e.now, waiting: false };
+    if (e.result === 'deleted') return { cell: 'row deleted', reason: 'row deleted', waiting: false };
+    if (e.result === 'changed' || e.result === 'stopped') { const t = (e.op === 'revert' ? 'undo not applied, row now ' : 'row now ') + (e.now || ''); return { cell: t, reason: t, waiting: false }; }
+    return NONE;
+  };
+  const stoppedNote = (st) => { const reason = st.why === 'deleted' ? 'row deleted' : st.why === 'undo' ? 'undo not applied, row now ' + st.now : 'row now ' + st.now; return { cell: reason, reason, waiting: false }; };
+  // what the End day screen and the CSV say about one job's row: {cell, reason, waiting}. range = [from, to, now] ms of the day
+  // shown: that day's last result for this job (a later day's result never reaches an earlier day's screen or CSV); a row left
+  // as the office had it is said again on any day the job was finished; "waiting" only on the day that holds now.
+  function writeNote(writes, job, range) {
+    if (!job || !job.notionPageId || job.status === 'cancelled') return NONE;
+    const p = writes && writes.pages && writes.pages[job.notionPageId];
+    if (!p) return NONE;
+    const inR = (t) => t != null && t >= range[0] && t < range[1];
+    if (p.want && !p.stopped && (!range || inR(range[2]))) return { cell: 'not yet in Notion', reason: '', waiting: true };
+    if (range) {
+      const e = (writes.log || []).filter((x) => x && x.pageId === job.notionPageId && x.result !== 'error' && x.result !== 'stale'
+        && (!Array.isArray(x.jobIds) || x.jobIds.indexOf(job.id) >= 0) && inR(msOf(x.at))).pop();
+      if (e) return noteOfEntry(e);
+      if (p.stopped && p.jobIds.indexOf(job.id) >= 0 && inR(msOf(job.doneAt))) return stoppedNote(p.stopped);
+      return NONE;
+    }
+    if (p.stopped) return stoppedNote(p.stopped);
+    const top = topOf(p);
+    if (!top) return NONE;
+    if (!top.own) return { cell: 'already ' + top.status, reason: 'already ' + top.status, waiting: false };
+    return { cell: top.status, reason: '', waiting: false };
+  }
+  // the End day card: rows still waiting (counted once per row) and one line per job whose row was not written that day
+  function endDayNotes(writes, jobs, range) {
+    const rows = new Set(), lines = [];
+    (jobs || []).forEach((j) => {
+      const n = writeNote(writes, j, range);
+      if (n.waiting) rows.add(j.notionPageId);
+      if (n.reason) lines.push({ jobId: j.id, reason: n.reason });
+    });
+    return { waiting: rows.size, lines };
+  }
+  async function writeRow(address, key, act) {
+    const base = String(address || '').trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[^\s/]+$/i.test(base) || !key) return { ok: false, why: 'setup' };
+    const body = act.op === 'revert' ? { op: 'revert', pageId: act.pageId, expect: act.expect, back: act.back } : { op: 'write', pageId: act.pageId, kind: act.kind, expect: act.expect };
+    let res;
+    try { res = await fetch(base + '/phone/write', { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' }); }
+    catch (e) { return { ok: false, why: 'net' }; }
+    if (!res.ok) return { ok: false, why: res.status === 401 || res.status === 503 ? 'key' : res.status === 400 ? 'refused' : 'http', status: res.status };
+    try { const j = await res.json(); return j && j.ok && ['written', 'already', 'changed', 'deleted'].includes(j.result) ? j : { ok: false, why: 'http' }; } catch (e) { return { ok: false, why: 'http' }; }
+  }
+
   const statusLine = (settings, state) => (!settings || !settings.relayAddress || !settings.relayKey || (state && state.lastErr === 'setup') ? 'Notion: not set up'
     : state && state.lastErr ? "Notion: can't reach the relay" : state && state.lastOk ? 'Notion: connected' : 'Notion: not set up');
 
   return { RECORDS_MAX, CARDS_MAX, POLL_MS, emptyState, normaliseState, strip, norm, prefixOf, keysOfPlace, match, kindOf, officeOf, guessOf, sameRow,
-    changeOf, outcome, learn, rebuildLinks, merge, decline, undoDecline, settle, setPick, openCount, record, recordOf, lineOf, routeOfJob, itemOfJob,
-    cleanAddress, fetchChanges, statusLine, TOKEN_EVERY_MS, tokenDue, sendToken };
+    itemOnly, qtyCut, changeOf, outcome, learn, rebuildLinks, merge, decline, undoDecline, settle, setPick, openCount, record, recordOf, lineOf, routeOfJob, itemOfJob,
+    cleanAddress, fetchChanges, statusLine, TOKEN_EVERY_MS, tokenDue, sendToken,
+    WRITE_HOLD_MS, WRITE_LOG_MAX, emptyWrites, normaliseWrites, endOf, desiredOf, baseline, plan, applyWrite, ownRow, followBase, writeNote, endDayNotes, writeRow };
 });

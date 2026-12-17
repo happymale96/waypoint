@@ -435,7 +435,7 @@ async function main() {
 
     // ---------- 6. the CSV ----------
     console.log('6. The CSV proof column');
-    const csv = await ev('(() => { const d = ' + todayLog + '; const s = DayLog.summarise(d, WaypointDebug.S.jobs, WaypointDebug.S.places); const rows = DayLog.csvRows(s); const lines = DayLog.toCSV(s).trim().split("\\r\\n"); return rows.map((r, k) => ({ id: r.jobId, cell: lines[k + 1].split(",").slice(13).join(",").replace(/^"|"$/g, "") })); })()');
+    const csv = await ev('(() => { const d = ' + todayLog + '; const s = DayLog.summarise(d, WaypointDebug.S.jobs, WaypointDebug.S.places); const rows = DayLog.csvRows(s); const lines = DayLog.toCSV(s).trim().split("\\r\\n"); return rows.map((r, k) => ({ id: r.jobId, cell: lines[k + 1].replace(/,$/, "").split(",").slice(13).join(",").replace(/^"|"$/g, "") })); })()');
     const cell = (id) => (csv.find((r) => r.id === id) || {}).cell;
     check(cell('jGas') === '1 item photo, 0 DO photos', 'Gas spring: its own cell (Delivered section)', csv);
     check(cell('jLights') === '1 item photo, 1 invoice photo', '2 lights (just collect at Tung Lim): the Collected section', csv);

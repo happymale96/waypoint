@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = 'ab21d8b3'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = 'f24905ee'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -65,7 +65,7 @@
   }
   const saveSettings = () => WPStore.set('settings', 'main', S.settings);
   const savePlace = (p) => { S.places[p.id] = p; return WPStore.set('places', p.id, p); };
-  const saveJob = (j) => WPStore.set('jobs', j.id, j);
+  const saveJob = (j) => { const p = WPStore.set('jobs', j.id, j); nwSoon(); return p; }; // slice 2: a saved job may change what its Notion row should say
 
   async function load() {
     const stored = (await WPStore.get('settings', 'main')) || {};
@@ -86,6 +86,8 @@
     try { const st = await WPStore.get('meta', 'scanTimes'); S.scanTimes = st && Array.isArray(st.list) ? st.list : []; } catch (e) { S.scanTimes = []; } // road note 85
     try { const pt = await WPStore.get('meta', 'proofTimes'); S.proofTimes = pt && Array.isArray(pt.list) ? pt.list : []; } catch (e) { S.proofTimes = []; } // block AG
     try { S.notion = Notion.normaliseState(await WPStore.get('meta', 'notion')); } catch (e) { S.notion = Notion.emptyState(); } // From Notion
+    let nwStored = true;
+    try { const nw0 = await WPStore.get('meta', 'notionWrites'); nwStored = !!nw0; S.nw = Notion.normaliseWrites(nw0); } catch (e) { nwStored = false; S.nw = Notion.emptyWrites(); } // slice 2: what was written back
     (await WPStore.list('places')).forEach((p) => { S.places[p.id] = p; });
     if (!s.seeded && !Object.keys(S.places).length) {
       await savePlace(newPlace({ id: 'home', name: 'Home (Bloomsvale)', address: 'Bloomsvale', lat: 3.0757673, lng: 101.6609445, type: 'home' }));
@@ -105,6 +107,11 @@
     await loadDays();
     S.loose = (await WPStore.list('loose')).filter((x) => x && x.id);
     await backfillLoose(); // once: today's / the latest closed day's collect-only jobs get their loose item
+    // slice 2, his answer 17 Dec 14:21: the first open of this build records what is already done, so only a DONE after the update
+    // writes to Notion (a phone with a write record, or one restored by Import JSON, keeps it)
+    // nothing is planned before this line (nwReady): a job saved by a migration above cannot start a write that skips the baseline
+    if (!nwStored) { try { S.nw = Notion.baseline(S.nw, S.jobs, nwCtx(), Date.now()); await saveNW(); } catch (e) { /* never in the way */ } }
+    nwReady = true; nwSoon();
     await restorePlan(); // the Route tab comes back exactly as it was left
     try { const pv = await WPStore.get('meta', Preview.STORE_KEY); S.preview = pv && pv.v === 1 && pv.plan ? pv : null; } catch (e) { S.preview = null; } // Plan for tomorrow
     try { await runCleanup29(); } catch (e) { /* retried next launch */ } // once: the 29 Nov 2026 test leaves no trace
@@ -662,6 +669,7 @@
     S.loose = next;
     for (const it of next) { const old = before.find((x) => x.id === it.id); if (!old || JSON.stringify(old) !== JSON.stringify(it)) await WPStore.set('loose', it.id, it); }
     for (const old of before) if (!next.some((x) => x.id === old.id)) await WPStore.remove('loose', old.id);
+    nwSoon(); // Took back / Dropped off change what a Notion row should say
   }
   let boardOpen = false;
   // after a job was edited on a day that has a plan: the route is NOT re-planned by itself; this line stays until the next PLAN
@@ -912,7 +920,16 @@
       // says it); not on an urgent row, where the URGENT badge leaves no room (his choice A1, 11 Dec)
       g.jobs.forEach((j) => v.append(jobCard(j, urgentList, { collect: g.place != null && !j.deliveryPlaceId && !j.errandPlaceId && !j.urgent })));
     });
-    if (parked.length) v.append(h('details', null, h('summary', null, 'Parked (' + parked.length + ')'), parked.map((j) => jobCard(j, urgentList))));
+    // road note 102 (17 Dec): parked jobs sit under the same "→ <destination> (N)" / "Just collect — stays with you" headings as the jobs above
+    if (parked.length) {
+      const pk = [];
+      // 17 Dec: groups and rows by park time (oldest parked first; a job parked before this build uses its created time)
+      JobEdit.planGroups(parked, [], { baseOf: baseId, atOf: (j) => String(j.parkedAt || j.createdAt || '') }).forEach((g) => {
+        pk.push(h('div', { class: 'job-group-h', 'data-place': g.place || '' }, (g.place == null ? 'Just collect — stays with you' : '→ ' + dName(pName(g.place))) + ' (' + g.jobs.length + ')'));
+        g.jobs.forEach((j) => pk.push(jobCard(j, urgentList, { collect: g.place != null && !j.deliveryPlaceId && !j.errandPlaceId && !j.urgent })));
+      });
+      v.append(h('details', null, h('summary', null, 'Parked (' + parked.length + ')'), pk));
+    }
     if (done.length) {
       v.append(h('details', null, h('summary', null, 'Done (' + done.length + ')'),
         done.map((j) => h('div', { class: 'card muted' }, jobTitle(j), h('div', null, 'Done ' + (j.doneAt ? new Date(j.doneAt).toLocaleString() : '')))),
@@ -963,11 +980,13 @@
       if (S.notion.cards.some(gone)) S.notion = Object.assign({}, S.notion, { cards: S.notion.cards.filter((c) => !gone(c)) });
       const r = await Notion.fetchChanges(S.settings.relayAddress, S.settings.relayKey, S.notion.since);
       if (r.ok) {
-        const m = Notion.merge(S.notion, r.answer, { now: Date.now(), jobs: S.jobs, places: S.places, aliases: S.notion.aliases });
+        const m = Notion.merge(S.notion, r.answer, { now: Date.now(), jobs: S.jobs, places: S.places, aliases: S.notion.aliases, ownRow: (pid) => Notion.ownRow(S.nw, pid) });
         for (const p of m.jobPatches) { // the row a job came from, kept up to date; a reused row lets go of a finished job
           const j = S.jobs.find((x) => x.id === p.jobId);
           if (!j) continue;
+          const nb = p.set.notionRow ? Notion.followBase(S.nw, j, p.set.notionRow.status) : null; // slice 2 (his option A, 17 Dec 10:50)
           Object.keys(p.set).forEach((k) => { if (p.set[k] === null && k === 'notionPageId') delete j.notionPageId; else j[k] = p.set[k]; });
+          if (nb != null) j.notionBase = nb;
           await saveJob(j);
         }
         S.notion = Object.assign(m.state, { lastOk: Date.now(), lastErr: '' });
@@ -976,7 +995,60 @@
       await saveNotion();
       if (before !== JSON.stringify([S.notion.cards, Notion.statusLine(S.settings, S.notion)])) notionRepaint();
     } catch (e) { /* never in the way of the day */ } finally { notionBusy = false; }
+    nwRun(); // slice 2: a write still waiting is tried again
   }
+  // ---------- Slice 2: DONE writes the Notion row back (notion.js holds the rules) ----------
+  // Any saved job or With you change asks for a plan a moment later; a row's write goes out once its wanted status has held for
+  // 10 s (so a quick Undo never reaches Notion), one row at a time; a failed write is tried again quietly (30 s, 1, 2, 5, 10 min,
+  // and at every poll). Nothing here is ever on screen except the End day lines and the CSV column.
+  const saveNW = () => WPStore.set('meta', 'notionWrites', S.nw).catch(() => {});
+  const nwCtx = () => { const o = officeId(); return { office: o, officeName: o && S.places[o] ? S.places[o].name : '', loose: S.loose, jobs: S.jobs }; };
+  let nwReady = false; // false while load() or Import JSON is still putting jobs in place (the baseline comes first)
+  let nwOnChange = null; // the open day summary redraws when a write lands (End day within the 10 s shows the right count)
+  let nwSoonT = null, nwRunT = null, nwBusy = false;
+  function nwSoon() {
+    if (!S.nw || !S.jobs) return;
+    clearTimeout(nwSoonT);
+    nwSoonT = setTimeout(() => { try { nwPlan(); } catch (e) { /* never in the way */ } }, 300);
+  }
+  function nwPlan() {
+    if (!nwReady || !notionSet()) return null;
+    const r = Notion.plan(S.nw, S.jobs, nwCtx(), Date.now());
+    if (JSON.stringify(r.writes) !== JSON.stringify(S.nw)) { S.nw = r.writes; saveNW(); }
+    if (r.due.length) nwRun(); else nwArm(r.next);
+    return r;
+  }
+  function nwArm(at, slow) { // the next look: when the earliest wanted write falls due (offline / not set up: every 30 s at most)
+    clearTimeout(nwRunT);
+    if (at == null && !slow) return;
+    const wait = slow ? 30000 : Math.max(1000, at - Date.now() + 300);
+    nwRunT = setTimeout(() => { nwRun(); }, wait);
+  }
+  async function nwRun() {
+    if (nwBusy || !nwReady) return;
+    if (!notionSet()) return; // nothing to write to: looked at again when the relay is set up
+    if (navigator.onLine === false) { if (Object.values(S.nw.pages).some((p) => p.want && !p.stopped)) nwArm(null, true); return; }
+    nwBusy = true;
+    const before = JSON.stringify(S.nw);
+    try {
+      for (let guard = 0; guard < 20; guard++) {
+        const r = Notion.plan(S.nw, S.jobs, nwCtx(), Date.now());
+        S.nw = r.writes;
+        if (!r.due.length) break;
+        const act = r.due[0];
+        const res = await Notion.writeRow(S.settings.relayAddress, S.settings.relayKey, act);
+        S.nw = Notion.applyWrite(S.nw, act, res, Date.now());
+        await saveNW();
+        if (!res.ok) continue; // tried again at its retry time; the other rows still go now
+      }
+      await saveNW();
+    } catch (e) { /* never in the way of the day */ } finally {
+      nwBusy = false;
+      try { const r = Notion.plan(S.nw, S.jobs, nwCtx(), Date.now()); if (r.due.length) { clearTimeout(nwRunT); nwRunT = setTimeout(() => { nwRun(); }, 1000); } else nwArm(r.next); } catch (e) { /* ignore */ }
+      if (nwOnChange && JSON.stringify(S.nw) !== before) try { nwOnChange(); } catch (e) { nwOnChange = null; }
+    }
+  }
+
   // relay 1B-2: the From Notion push. Only the real Waypoint tells the relay where to push (the relay keeps ONE phone): the emulator's
   // test copy (my.com.ltech.probe) never does, so it can never take the phone's place.
   const PUSH_APP_ID = 'my.com.ltech.waypoint';
@@ -1084,15 +1156,18 @@
     if (a.missing && a.missing.length) return;
     const links = Object.assign({}, S.notion.links);
     let moved = false;
+    const base = String(cur.row.status || ''); // slice 2: the row is written only while it still shows this (or Waypoint's own write)
+    const cycle = Date.now(); // slice 2: every Accept on a row starts a new write cycle on it (only this Accept's jobs count)
     if (a.op === 'add') {
+      a.job.notionBase = base; a.job.notionCycle = cycle;
       S.jobs.push(a.job); await saveJob(a.job); moved = true;
       if (a.job.looseId) await setLoose(OnBoard.convert(S.loose, a.job.looseId, a.job.id, Date.now())); // the item with him now rides on this job
     } else if (a.op === 'update') {
       const i = S.jobs.findIndex((j) => j.id === a.jobId);
-      if (i >= 0) { S.jobs[i] = a.job; await saveJob(a.job); moved = true; try { const day = S.days[planDayKey()]; if (day && S.plan && dayRunning()) { DL.refreshSnap(day, a.job, S.places); await saveDay(day); } } catch (e) { /* the job is saved */ } }
+      if (i >= 0) { a.job.notionBase = base; a.job.notionCycle = cycle; S.jobs[i] = a.job; await saveJob(a.job); moved = true; try { const day = S.days[planDayKey()]; if (day && S.plan && dayRunning()) { DL.refreshSnap(day, a.job, S.places); await saveDay(day); } } catch (e) { /* the job is saved */ } }
     } else if (a.op === 'link') {
       const j = S.jobs.find((x) => x.id === a.jobId);
-      if (j) { j.notionPageId = cur.pageId; j.notionRow = Object.assign({}, cur.row); await saveJob(j); }
+      if (j) { j.notionPageId = cur.pageId; j.notionRow = Object.assign({}, cur.row); j.notionBase = base; j.notionCycle = cycle; await saveJob(j); }
     } else if (a.op === 'remove') {
       const j = S.jobs.find((x) => x.id === a.jobId);
       if (j) await removeJob(j);
@@ -1156,7 +1231,9 @@
     const pk = j.pickups || [];
     const line1 = j.errandPlaceId ? 'ERRAND' : pk.length ? pk.map((p) => (p.done ? '✓ ' : '') + dName(pName(p.placeId))).join(' + ') : 'IN HAND';
     const dw = j.errandPlaceId ? (j.dwellMin != null ? j.dwellMin : (S.places[j.errandPlaceId] || {}).dwellMin) : null;
-    const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? pk.map((p) => String(p.item || '').trim()).filter(Boolean).join(', ') : String(j.inHandItem || '').trim();
+    // road note 100 (17 Dec): a job from Notion shows the item only (also a job accepted before the rule; the stored text is kept)
+    const io = (t) => (j.notionPageId ? Notion.itemOnly(t, j.deliveryPlaceId && S.places[j.deliveryPlaceId] ? S.places[j.deliveryPlaceId].name : '') : t);
+    const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? pk.map((p) => io(String(p.item || '').trim())).filter(Boolean).join(', ') : io(String(j.inHandItem || '').trim());
     const win = JobEdit.winLine(j, Clock.hmText); // "after 2:00 pm · before 4:00 pm"; a Collect window: "collect after 2:00 pm" (road note 83)
     const aft = JobEdit.afterLine(j, (id) => dName(pName(id))); // "collect after Camozzi, Autolub"
     const carried = j.carriedFrom ? 'Carried from ' + DayLog.fmtDate(j.carriedFrom) + (j.carryReason ? ' · ' + j.carryReason : '') : '';
@@ -1189,7 +1266,7 @@
       }
       row.classList.remove('confirming');
       const park = h('button', { class: 'icon-btn', 'aria-label': parked ? 'Unpark job' : 'Park job', title: parked ? 'Unpark' : 'Park',
-        onclick: async () => { j.status = parked ? 'pending' : 'parked'; await saveJob(j); render(); } }, svgIcon(parked ? ICON_UNPARK : ICON_PARK));
+        onclick: async () => { j.status = parked ? 'pending' : 'parked'; if (parked) delete j.parkedAt; else j.parkedAt = new Date().toISOString(); await saveJob(j); render(); } }, svgIcon(parked ? ICON_UNPARK : ICON_PARK));
       const del = h('button', { class: 'icon-btn danger', 'aria-label': 'Delete job', title: 'Delete', onclick: () => draw(true) }, svgIcon(ICON_TRASH));
       row.replaceChildren(main, h('div', { class: 'job-actions' },
         j.firstStop ? h('span', { class: 'pill first first-tag' }, 'FIRST') : null,
@@ -2245,11 +2322,14 @@
     if (!day) return;
     const sh = openSheet('Day summary · ' + DL.fmtDate(date));
     sh.sheet.classList.add('summary');
+    nwOnChange = () => { if (sh.sheet.isConnected) draw(); else nwOnChange = null; }; // slice 2: a write landing redraws the Notion card
     let routing = false;
     // STILL WITH YOU = what was with the driver when the day closed (now, while open): the day's own rows + loose items;
     // "Dropped off" = loose items dropped off on this date. Closed days are re-rendered with the same rule.
     const extraOf = () => dayExtra(day);
-    const sum = () => DL.summarise(day, S.jobs, S.places, extraOf());
+    const nRange = () => [DL.dayStartMs(day.date), DL.dayStartMs(DL.addDaysKey(day.date, 1)), Date.now()]; // slice 2: that day's results only
+    const notionOf = (jobId) => Notion.writeNote(S.nw, S.jobs.find((j) => j.id === jobId), nRange()).cell; // slice 2: the CSV's Notion column
+    const sum = () => Object.assign(DL.summarise(day, S.jobs, S.places, extraOf()), { notionOf });
     const ro = () => !!opts.readOnly;
     const hm = Clock.hm;
 
@@ -2400,6 +2480,14 @@
       const fuelLine = s.fuel ? h('div', { class: 'card sum-sec fuel', id: 'sumFuel' }, line('Fuel: ' + s.fuel.place + ' ' + hm(s.fuel.t))) : null;
       const droppedRows = (s.droppedOff || []).map((d) => h('div', { class: 'muted sum-dropped' }, 'Dropped off: ' + (d.item || '(item)') + ' ' + hm(d.t) + (d.place ? ' (' + dName(d.place) + ')' : '')));
       const droppedCard = droppedRows.length ? h('div', { class: 'card sum-sec inhand', id: 'sumDropped' }, droppedRows) : null;
+      // slice 2: rows still being written ("Not yet in Notion: N") and the jobs whose row was left as the office had it
+      const dayRows = (s.rows || []).concat(s.cancelledRows || []);
+      const nn = Notion.endDayNotes(S.nw, dayRows.map((r) => S.jobs.find((j) => j.id === r.jobId)).filter(Boolean), nRange());
+      const shortP = Summary.shortener(dayRows.map((r) => r.to || r.from));
+      const nLine = (l) => { const r = dayRows.find((x) => x.jobId === l.jobId) || {}; return h('div', { class: 'nl' }, '• ' + shortP(r.to || r.from) + ': ' + (String(r.item || '').trim() || '(item)') + ' – ' + l.reason); };
+      const notionCard = nn.waiting || nn.lines.length ? h('div', { class: 'card sum-sec notion', id: 'sumNotion' },
+        nn.waiting ? h('div', { class: 'retry' }, 'Not yet in Notion: ' + nn.waiting) : null,
+        nn.lines.length ? [h('div', { class: 'eyebrow' }, 'Not written to Notion'), nn.lines.map(nLine)] : null) : null;
 
       const notDone = sec('Not done', 'notdone', s.notDone.map((r) => {
         const dec = () => (day.decisions[r.jobId] = day.decisions[r.jobId] || {});
@@ -2446,7 +2534,7 @@
       sh.body.replaceChildren(...[
         h('div', { class: 'muted sum-sub' }, day.driverId + ' · ' + (day.closed ? 'closed ' + (day.endedAt ? DL.fmtDate(DL.dateKey(Date.parse(day.endedAt))) + ' ' + hm(Date.parse(day.endedAt)) : '') : 'open') + (ro() ? ' · read-only' : '')),
         linesCard, // End day and View summary: the summary lines (+ SEND TO GROUP) first
-        tiles, timeRow, replansLine, splitCard, errands, fuelLine, droppedCard, notDone,
+        tiles, timeRow, replansLine, splitCard, errands, fuelLine, droppedCard, notDone, notionCard,
         h('div', { class: 'sum-actions' }, h('div', { class: 'row' }, copyBtn, csvBtn), h('div', { class: 'row' }, main, h('button', { onclick: sh.close }, 'Back')))].filter(Boolean));
     }
     draw();
@@ -3749,7 +3837,7 @@
       stayBtn.disabled = busy || !photos.length;
     }
     // Item 66: every accepted photo is prepared once, in the background, one at a time, while he takes the next one: a DO / invoice
-    // photo -> Proof.composeDo (final), an item photo at a collection -> Proof.composePlain (final), an item photo at a delivery ->
+    // photo -> Proof.composeDo (final), every item photo (delivery or, since road note 101, collection) ->
     // Proof.shrink to 1600 px (the stamp is drawn at Save, because "Received by" is typed last). Save then only waits for what is
     // not ready yet and stamps the small copy. A photo restored from a draft is prepared on demand at Save.
     const prepQ = new Map();
@@ -3759,7 +3847,7 @@
       let p = prepQ.get(ph.id);
       if (!p) {
         const k = Proof.kindOf(ph);
-        const run = () => (k === 'do' ? Proof.composeDo(ph.blob) : coll || Proof.partOf(ph) === 'collect' ? Proof.composePlain(ph.blob) : Proof.shrink(ph.blob)); // a Collected item photo: plain, as at a collection
+        const run = () => (k === 'do' ? Proof.composeDo(ph.blob) : Proof.shrink(ph.blob)); // road note 101 (17 Dec): a collection's item photo is stamped too, at Save
         const tq = tnowP();
         const timed = () => { // block AG: queue wait (behind earlier photos) and the work itself
           const ts = tnowP();
@@ -3773,10 +3861,14 @@
       return p;
     }
     // the photo as it is sent: the prepared copy, stamped when it is a delivery's item photo; the photo as taken when it cannot be read
+    // road note 101 (17 Dec): a collection's item photo carries the stamp too: place, address, date and time, the collected items;
+    // never a "Received by" line (a combined stop's Collected section stamps the collected items)
+    const stampOf = (ph) => (Proof.partOf(ph) === 'collect' ? Object.assign({}, proof, { items: (proof.collect && proof.collect.items) || [], receiver: '' })
+      : coll ? Object.assign({}, proof, { receiver: '' }) : proof);
     async function finalOf(ph) {
       try {
         const src = await prepOf(ph);
-        return Proof.kindOf(ph) === 'do' || coll || Proof.partOf(ph) === 'collect' ? src : await Proof.compose(src, proof, { takenAt: ph.takenAt, gps: ph.gps || null }, { now: true }); // block AI: the stamp at Save is encoded at once
+        return Proof.kindOf(ph) === 'do' ? src : await Proof.compose(src, stampOf(ph), { takenAt: ph.takenAt, gps: ph.gps || null }, { now: true }); // block AI: the stamp at Save is encoded at once
       } catch (e) { return ph.blob; }
     }
     // a photo of kind k into the draft (IndexedDB) the moment it is taken; at = the capture time; src = {srcW, srcH}: the pixel
@@ -3802,7 +3894,7 @@
       try {
         const n = photos.filter((p) => Proof.kindOf(p) === Proof.kindOf(ph)).indexOf(ph) + 1 || 1; // counts across both sections: names never clash
         const name = Proof.galleryName(proof, Proof.kindOf(ph), n, ph.takenAt);
-        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : coll || Proof.partOf(ph) === 'collect' ? prepOf(ph) : prepOf(ph).then((b) => Proof.compose(b, Object.assign({}, proof, { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null }));
+        const make = Proof.kindOf(ph) === 'do' ? Promise.resolve(ph.blob) : prepOf(ph).then((b) => Proof.compose(b, Object.assign({}, stampOf(ph), { receiver: '' }), { takenAt: ph.takenAt, gps: ph.gps || null }));
         make.then((b) => downloadBlob(b, name)).catch(() => { /* no gallery copy; the proof photo is kept */ });
       } catch (e) { /* never block the proof */ }
     }
@@ -5201,6 +5293,7 @@
         proofTimes: S.proofTimes || [] }); // block AG: the last 30 proof sheets' waits (camera, shutter, corners, preparation, Save, send)
     data.notionRecords = (S.notion && S.notion.records) || []; // From Notion: each card, the guess, his picks and Accept / Decline (last 200)
     data.notionWords = (S.notion && S.notion.aliases) || {}; // the words he picked a place for (a reinstall keeps them)
+    data.notionWrites = S.nw || Notion.emptyWrites(); // slice 2: each row written back (what it expects next) + the last 200 results
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = 'waypoint-' + new Date().toISOString().slice(0, 10) + '.json';
     if (Native.inShell) { nativeSave(blob, name, true); return; } // the native app: into the phone's Download folder
     const a = h('a', { href: URL.createObjectURL(blob), download: name });
@@ -5213,6 +5306,7 @@
       if (data.app !== 'waypoint' || !Array.isArray(data.places) || !Array.isArray(data.jobs)) throw new Error('Not a Waypoint export.');
       const dl = DL.importPayload(data); // older exports have no day log: the current one is kept
       if (!confirm('Replace current places and jobs with ' + data.places.length + ' places and ' + data.jobs.length + ' jobs' + (dl.present ? ' and ' + dl.records.length + ' day record(s)' : '') + ' from this file?')) return;
+      nwReady = false; // no write is planned while the imported jobs go in (the baseline below comes first)
       await WPStore.clear('places'); await WPStore.clear('jobs');
       S.places = {}; S.jobs = [];
       for (const p of data.places) { normalizeWindows(p); await savePlace(p); }
@@ -5254,17 +5348,21 @@
       }
       if (Array.isArray(data.notionRecords)) S.notion = Object.assign(Notion.normaliseState(S.notion), { records: data.notionRecords.slice(-Notion.RECORDS_MAX) });
       await saveNotion();
+      if (data.notionWrites && typeof data.notionWrites === 'object') { S.nw = Notion.normaliseWrites(data.notionWrites); await saveNW(); } // older exports have none: the device's are kept
       const lo = OnBoard.importLoose(data); // older exports have no looseItems: the current ones are kept
       if (lo.present) {
         await WPStore.clear('loose'); S.loose = [];
         for (const it of lo.items) { S.loose.push(it); await WPStore.set('loose', it.id, it); }
       }
+      // an export with no write record (an older build's): what its jobs already reached is never written, as at the first open
+      try { if (!(data.notionWrites && typeof data.notionWrites === 'object')) { S.nw = Notion.baseline(S.nw, S.jobs, nwCtx(), Date.now()); await saveNW(); } } catch (e) { /* never in the way */ }
+      nwReady = true; nwSoon();
       S.plan = null;
       const mig = data.dwellMigrated === true ? null : await runDwellMigration(true); // data that predates the flag gets the same migration
       if (data.pinMigrated !== true) await runPinMigration(true); // ... and so does data that predates pinned places
       toast(mig && mig.changed ? 'Imported. ' + dwellToastText(mig) : 'Imported.');
       render();
-    } catch (e) { toast('Import failed: ' + e.message); }
+    } catch (e) { nwReady = true; toast('Import failed: ' + e.message); }
   }
 
   // ---------- shell ----------
@@ -5363,5 +5461,5 @@
     scheduleScanModel(); // the scanner's page finder: one download per phone, 5 s after load, when idle and online
   }).catch((e) => banner('Startup failed: ' + e.message, 'error'));
 
-  window.WaypointDebug = { S, bgWanted, todayRunning, doPlan, render, minuteTick, wake, banner, planBannerShow, markDone, markReached, skipStop, previewShowing, watchWanted, lockWanted, get lastRouted() { return lastRouted; } };
+  window.WaypointDebug = { S, bgWanted, todayRunning, doPlan, render, minuteTick, wake, banner, planBannerShow, markDone, markReached, skipStop, previewShowing, watchWanted, lockWanted, nwRun, nwPlan, importJson, get lastRouted() { return lastRouted; } };
 })();

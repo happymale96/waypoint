@@ -111,9 +111,7 @@
     const addr = cleanText(p.address);
     if (addr) L.push(addr);
     if (at != null && isFinite(at)) L.push(klDate(at) + ' ' + klHm12(at));
-    const g = s.gps !== undefined ? s.gps : p.gps;
-    const fresh = g && isFinite(g.lat) && isFinite(g.lon) && at != null && g.at != null && Math.abs(at - toMs(g.at)) <= GPS_MAX_AGE_MS;
-    L.push(fresh ? 'GPS ' + Number(g.lat).toFixed(5) + ', ' + Number(g.lon).toFixed(5) + (g.acc != null && isFinite(g.acc) ? ' ±' + Math.round(g.acc) + ' m' : '') : 'GPS not available');
+    // road note 101 (17 Dec): no GPS line on the stamp (the office has no use for it); the fix is still kept on the proof
     const rcv = cleanText(p.receiver);
     if (rcv) L.push('Received by: ' + rcv);
     const items = itemsText(p);

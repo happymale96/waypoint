@@ -125,7 +125,7 @@
   function planGroups(jobs, stops, opts) {
     const baseOf = (opts && opts.baseOf) || ((id) => String(id == null ? '' : id).split('#')[0]);
     const st = stops || [];
-    const cAt = (j) => String((j && j.createdAt) || '');
+    const cAt = (opts && opts.atOf) || ((j) => String((j && j.createdAt) || '')); // Parked (road note 102): the park time
     const keyOf = (j) => (j.errandPlaceId ? j.errandPlaceId : j.deliveryPlaceId ? j.deliveryPlaceId : null);
     const firstAt = (place) => st.findIndex((s) => s && !s.fuel && baseOf(s.placeId) === place);
     const dests = new Set((jobs || []).map(keyOf).filter((k) => k != null));

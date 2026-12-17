@@ -4,6 +4,7 @@
 // The clock is pinned (8 Dec 2026, 08:00 Malaysia time). Run: TZ=Asia/Kuala_Lumpur node test/blockw.test.js
 const Proof = require('../proof.js');
 const DL = require('../daylog.js');
+const csv14 = (s) => DL.toCSV(s).split('\r\n').map((l) => l.replace(/,notion$/, '').replace(/,$/, '')).join('\r\n'); // the CSV before slice 2's last column (notion): these checks read the proof cell as the last one
 
 let failures = 0, passes = 0;
 function ok(cond, name, extra) {
@@ -75,7 +76,7 @@ const evAA = DL.recordDone(day, { nowIso: isoAt(150), stopId: 'AA', actions: [{ 
 console.log('Part C: the CSV proof column');
 {
   const s = DL.summarise(day, jobs, places);
-  const lines = DL.toCSV(s).trim().split('\r\n');
+  const lines = csv14(s).trim().split('\r\n');
   eq(lines[0], 'date,driver,type,item,from,to,collected time,done time,status,reason,urgent,late,receiver,proof', 'C0 header unchanged (14 columns)');
   const line = (id) => lines[1 + DL.csvRows(s).findIndex((r) => r.jobId === id)];
   eq(line('PB'), '08 Dec 2026,Calvin,collect,Thermocouple sensor,Panelbase System Industries,,09:30,09:30,done,,no,no,,"1 item photo, 0 invoice photos"', 'C1 collect-only with an item photo');

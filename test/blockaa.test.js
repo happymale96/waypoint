@@ -7,6 +7,7 @@
 // no collection record. The clock is pinned (10 Dec 2026, 08:00 Malaysia time). Run: TZ=Asia/Kuala_Lumpur node test/blockaa.test.js
 const Proof = require('../proof.js');
 const DL = require('../daylog.js');
+const csv14 = (s) => DL.toCSV(s).split('\r\n').map((l) => l.replace(/,notion$/, '').replace(/,$/, '')).join('\r\n'); // the CSV before slice 2's last column (notion): these checks read the proof cell as the last one
 const Notify = require('../notify.js');
 
 let failures = 0, passes = 0;
@@ -131,7 +132,7 @@ DL.recordDone(day, { nowIso: isoAt(120), stopId: 'EP', places, proofKind: 'deliv
     actions: [{ jobId: 'Z', kind: 'pickup', item: 'z' }] });
   ok(!noCover[0].collectProof, 'E4 a pickup the Collected section does not cover: nothing attached');
   const s = DL.summarise(day, jobs, places);
-  const lines = DL.toCSV(s).trim().split('\r\n');
+  const lines = csv14(s).trim().split('\r\n');
   eq(lines[0], 'date,driver,type,item,from,to,collected time,done time,status,reason,urgent,late,receiver,proof', 'E5 CSV header unchanged (14 columns)');
   const rows = DL.csvRows(s);
   const cell = (id) => { const ln = lines[1 + rows.findIndex((r) => r.jobId === id)]; return ln ? ln.split(',').slice(13).join(',').replace(/^"|"$/g, '') : null; }; // the proof cell (the last column, quoted when it holds a comma)

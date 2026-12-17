@@ -12,7 +12,7 @@
  *   W4 a tap while the previous move is still fetching a missing leg (TomTom answers after 1.5 s): one place per tap.
  * World P (1 Dec 2026 14:00 MYT; afterStop auto; a supplier, an office pickup, three deliveries):
  *   Part 5: at the supplier REACHED -> 📷 PROOF; the collection sheet (Item photo, Invoice / DO photo, no Received by); an item photo
- *     (no stamp: the bottom-left pixel keeps the photo's yellow) and an invoice photo; Save & done -> the proof kind 'collect', the
+ *     (stamped since road note 101, 17 Dec: the band at the bottom) and an invoice photo; Save & done -> the proof kind 'collect', the
  *     caption "Collected: <supplier>, <items>"; ONE "Invoice: <supplier> · <time>" line under Supplier invoices; Handed in -> toast
  *     "Handed in · Undo", the line leaves; Undo -> it is back. The office pickup: plain ✓ DONE. A second supplier: No photo completes
  *     it at once (no reason chips, no send sheet).
@@ -363,7 +363,7 @@ async function main() {
       const pf = await ev('Proof.listProofs().then((a) => { const p = a.find((x) => x.stopKey === "sup" && x.state === "done"); return p ? { kind: p.kind, rcv: p.receiver, counts: p.counts, id: p.id } : null; })');
       check(pf && pf.kind === 'collect' && pf.rcv === '' && pf.counts.item === 1 && pf.counts.do === 1, 'the proof is stored with kind "collect" (1 item, 1 invoice photo)', pf);
       const px = await ev('Proof.photosOf(' + JSON.stringify(pf.id) + ').then(async (a) => { const it = a.find((p) => p.kind === "item"); return it ? window.__pixel(it.blob) : null; })');
-      check(px && px[0] > 200 && px[1] > 170 && px[2] < 90, 'the item photo at a collection has NO stamp (bottom-left stays yellow ' + JSON.stringify(px) + ')', px);
+      check(px && px[2] > px[0], 'road note 101 (17 Dec): the item photo at a collection is stamped too (the band at the bottom: ' + JSON.stringify(px) + ')', px);
       // the re-check's notice is there once the sheet is closed
       await ttQuiet(); // the re-check after DONE runs while the sheet is open
       await waitFor('document.getElementById("reorderChecked") || document.getElementById("reorderNotice")', 'the re-check\'s notice behind the sheet', 30000);

@@ -263,6 +263,9 @@ button.end-day { width: 100%; margin: 8px 0 0; min-height: 44px; }
 .sum-sec.inhand { background: var(--inhand-tint); border-left-color: var(--inhand); }
 .sum-sec.inhand .eyebrow { color: var(--inhand-ink); }
 .sum-sec.notdone { border-left-color: var(--warn); }
+.sum-sec.notion { border-left-color: var(--warn); }
+.sum-sec.notion .retry { font-weight: 700; margin-bottom: 8px; }
+.sum-sec.notion .nl { margin: 2px 0; line-height: 1.35; }
 .sum-line { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 4px 0; }
 .sum-line .sl-main { min-width: 0; overflow-wrap: anywhere; }
 .sum-line .sl-time { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }

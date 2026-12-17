@@ -5,6 +5,7 @@
 const Proof = require('../proof.js');
 const OnBoard = require('../onboard.js');
 const DL = require('../daylog.js');
+const csv14 = (s) => DL.toCSV(s).split('\r\n').map((l) => l.replace(/,notion$/, '').replace(/,$/, '')).join('\r\n'); // the CSV before slice 2's last column (notion): these checks read the proof cell as the last one
 
 let failures = 0, passes = 0;
 function ok(cond, name, extra) {
@@ -77,10 +78,11 @@ console.log('stampLines');
 {
   const gps = { lat: 3.123454, lon: 101.543206, acc: 12.4, at: T0 - 60000 };
   const p = Object.assign({}, base, { receiver: 'Encik Ali', gps });
-  eq(Proof.stampLines(p, { takenAt: T0, gps }), ['Beta Customer', 'Lot 5, Jalan Kebun', '26 Nov 2026 2:32 pm', 'GPS 3.12345, 101.54321 ±12 m', 'Received by: Encik Ali', 'Gasket'], 'all lines, in order');
-  eq(Proof.stampLines(Object.assign({}, base, { address: '' }), { takenAt: T0, gps: null }), ['Beta Customer', '26 Nov 2026 2:32 pm', 'GPS not available', 'Gasket'], 'no address, no fix, no receiver');
-  eq(Proof.stampLines(p, { takenAt: T0, gps: Object.assign({}, gps, { at: T0 - 121000 }) })[3], 'GPS not available', 'a fix older than 2 minutes at capture: GPS not available');
-  eq(Proof.stampLines(p, { takenAt: T0, gps: Object.assign({}, gps, { at: T0 - 120000 }) })[3], 'GPS 3.12345, 101.54321 ±12 m', 'a fix exactly 2 minutes old still counts');
+  eq(Proof.stampLines(p, { takenAt: T0, gps }), ['Beta Customer', 'Lot 5, Jalan Kebun', '26 Nov 2026 2:32 pm', 'Received by: Encik Ali', 'Gasket'], 'all lines, in order (road note 101: no GPS line)');
+  eq(Proof.stampLines(Object.assign({}, base, { address: '' }), { takenAt: T0, gps: null }), ['Beta Customer', '26 Nov 2026 2:32 pm', 'Gasket'], 'no address, no fix, no receiver');
+  eq(Proof.stampLines(p, { takenAt: T0, gps: Object.assign({}, gps, { at: T0 - 121000 }) }).some((t) => /GPS/.test(t)), false, 'road note 101: an old fix draws no GPS line');
+  eq(Proof.stampLines(p, { takenAt: T0, gps: Object.assign({}, gps, { at: T0 - 120000 }) }).some((t) => /GPS/.test(t)), false, 'road note 101: a fresh fix draws no GPS line either');
+  eq(Proof.stampLines({ placeName: 'Alpha Supplies', address: 'Lot 9', items: ['Belt', 'Ball'], receiver: '' }, { takenAt: T0, gps }), ['Alpha Supplies', 'Lot 9', '26 Nov 2026 2:32 pm', 'Belt, Ball'], 'road note 101: a collection stamp (place, address, date and time, items)');
   const long = Proof.stampLines(Object.assign({}, base, { items: ['Whole sample set with mech seal', 'Compressor assembly', 'Gasket kit'] }), { takenAt: T0, gps: null }).pop();
   ok(long.length === 60 && long.endsWith('…') && long.startsWith('Whole sample set with mech seal, Compressor'), 'items joined by ", " and cut to 60 characters', long);
 }
@@ -210,7 +212,7 @@ console.log('day log + CSV: receiver, proof');
   const pr = Proof.summaryOf({ id: 'pf9', photoIds: ['a', 'b', 'c'], counts: { item: 2, do: 1 }, noPhotoReason: '', receiver: ' Encik Ali ' });
   const evs = DL.recordDone(day, { nowIso: new Date(T0).toISOString(), stopId: 'C', actions: [{ jobId: 'J1', kind: 'deliver', item: 'Gasket' }, { jobId: 'J2', kind: 'deliver', item: '' }], places, proof: pr, proofJobIds: ['J1', 'J2'] });
   ok(evs.every((e) => e.proofId === 'pf9' && e.proof.photos === 3 && e.proof.itemPhotos === 2 && e.proof.doPhotos === 1), 'the done events of the delivery carry the proof id and the counts per kind', evs);
-  const lines = DL.toCSV(DL.summarise(day, jobs, places)).trim().split('\r\n');
+  const lines = csv14(DL.summarise(day, jobs, places)).trim().split('\r\n');
   ok(lines[0].endsWith(',late,receiver,proof'), 'CSV: receiver and proof are the last two columns', lines[0]);
   const row = (needle) => lines.find((l) => l.indexOf(needle) >= 0);
   ok(row(',delivery,').endsWith(',Encik Ali,"2 item photos, 1 DO photo"'),'delivery row: receiver + "2 item photos, 1 DO photo" (quoted: it has a comma)', row(',delivery,'));
@@ -218,12 +220,12 @@ console.log('day log + CSV: receiver, proof');
   ok(lines[0].split(',').length === 14 && lines.slice(1).every((l) => l.replace(/"[^"]*"/g, 'q').split(',').length === 14), 'still 14 columns in every row', lines);
   const oldDay = DL.newDay('2026-11-26', 'Calvin');
   DL.recordDone(oldDay, { nowIso: new Date(T0).toISOString(), stopId: 'C', actions: [{ jobId: 'J2', kind: 'deliver', item: '' }], places, proof: { id: 'old', photos: 2, noPhotoReason: '', receiver: '' } });
-  ok(DL.toCSV(DL.summarise(oldDay, [jobs[1]], places)).trim().split('\r\n')[1].endsWith(',"2 item photos, 0 DO photos"'), 'a day-log proof from before this build ({photos: 2}): "2 item photos, 0 DO photos"');
+  ok(csv14(DL.summarise(oldDay, [jobs[1]], places)).trim().split('\r\n')[1].endsWith(',"2 item photos, 0 DO photos"'), 'a day-log proof from before this build ({photos: 2}): "2 item photos, 0 DO photos"');
   ok(row(',errand,').endsWith(',,'), 'errand row: both empty', row(',errand,'));
   const noPh = Proof.summaryOf({ id: 'pf10', photoIds: [], noPhotoReason: 'Photos not allowed', receiver: '' });
   const d2 = DL.newDay('2026-11-26', 'Calvin');
   DL.recordDone(d2, { nowIso: new Date(T0).toISOString(), stopId: 'C', actions: [{ jobId: 'J2', kind: 'deliver', item: '' }], places, proof: noPh });
-  ok(DL.toCSV(DL.summarise(d2, [jobs[1]], places)).trim().split('\r\n')[1].endsWith(',,no photo: Photos not allowed'), 'no-photo proof: "no photo: <reason>"');
+  ok(csv14(DL.summarise(d2, [jobs[1]], places)).trim().split('\r\n')[1].endsWith(',,no photo: Photos not allowed'), 'no-photo proof: "no photo: <reason>"');
   eq(Proof.csvCell({ photos: 1, itemPhotos: 1, doPhotos: 0 }), '1 item, 0 DO photos', 'one photo: the same pattern');
 }
 

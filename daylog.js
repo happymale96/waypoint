@@ -35,7 +35,7 @@
   const REASONS = ['Place closed', 'Item not ready', 'Ran out of time', 'Customer postponed', 'Other'];
   const CANCELLED = 'cancelled'; // the CSV status of a job cancelled that day (Route: SKIP -> Cancel job; deleted on Plan while the day runs)
   // "receiver" / "proof" (proof of delivery, proof.js) are always the last two columns: the earlier ones keep their order
-  const CSV_HEADER = ['date', 'driver', 'type', 'item', 'from', 'to', 'collected time', 'done time', 'status', 'reason', 'urgent', 'late', 'receiver', 'proof'];
+  const CSV_HEADER = ['date', 'driver', 'type', 'item', 'from', 'to', 'collected time', 'done time', 'status', 'reason', 'urgent', 'late', 'receiver', 'proof', 'notion'];
   const SUFFIX_RE = /[\s,]+(?:sdn\.?\s*bhd\.?|s\/b\.?|bhd\.?)\s*$/i; // same display rule as the app's dName()
   const pad2 = (n) => (n < 10 ? '0' : '') + n;
   const clean = (n) => { const s = String(n == null ? '' : n); const t = s.replace(SUFFIX_RE, '').trim(); return t || s; };
@@ -1065,7 +1065,7 @@
       const pf = !r.cancelled && r.type !== 'errand' && r.type !== 'collect' && r.complete ? r.proof : null; // empty for non-deliveries
       const item = r.type !== 'errand' && !String(r.item || '').trim() ? '(item)' : r.item; // a blank item reads "(item)"
       lines.push([fmtDate(sum.date), sum.driverId, r.type, item, r.from, r.to, tm(r.collectedMs), tm(r.doneMs), status, r.reason, r.urgent ? 'yes' : 'no', r.late ? 'yes' : 'no',
-        pf ? pf.receiver || '' : '', r.cancelled ? '' : proofCellFor(r, pf)].map(csvCell).join(','));
+        pf ? pf.receiver || '' : '', r.cancelled ? '' : proofCellFor(r, pf), typeof sum.notionOf === 'function' ? sum.notionOf(r.jobId) || '' : ''].map(csvCell).join(',')); // notion: slice 2's write for the job's row
     });
     return lines.join('\r\n') + '\r\n';
   }
