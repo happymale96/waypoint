@@ -414,6 +414,42 @@ console.log('11. The call to the relay (writeRow)');
   global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, result: 'weird' }) });
   ok((await N.writeRow('https://relay.example', 'k1', { op: 'write', pageId: 'r', kind: 'sent' })).ok === false, 'an answer it does not know: not ok');
   ok((await N.writeRow('', 'k1', { op: 'write' })).why === 'setup', 'no relay set: setup');
+
+  console.log('14. Road note 107: a collect-and-send row, once collected, gets the "to send" status');
+  {
+    const CS = 'Mine - Collect & Send', TS = 'Mine To Send'; // invented
+    const j = (o) => job('a', Object.assign({ notionBase: CS }, o));
+    let jobs13 = [j({ pickups: [pk('pSup', true)] })];
+    let d13 = step(N.emptyWrites(), jobs13, ctx(), T0);
+    eq(nc(d13.due), [{ op: 'write', pageId: 'row1', kind: 'tosend', expect: CS }], 'collected on a collect-and-send row: tosend, from the status at Accept');
+    let W13 = N.applyWrite(d13.writes, d13.due[0], { ok: true, result: 'written', now: TS, prev: CS }, T0 + H);
+    jobs13 = [j({ status: 'done', pickups: [pk('pSup', true)] })];
+    d13 = step(W13, jobs13, ctx(), T0 + 60000);
+    eq(nc(d13.due), [{ op: 'write', pageId: 'row1', kind: 'sent', expect: TS }], 'then delivered: sent, from Waypoint\'s own "to send"');
+    jobs13 = [j({ pickups: [pk('pSup', false)] })];
+    d13 = step(W13, jobs13, ctx(), T0 + 60000);
+    eq(nc(d13.due), [{ op: 'revert', pageId: 'row1', expect: TS, back: CS, kind: 'tosend' }], 'collection undone: back to the status at Accept');
+    const jc = job('a', { notionBase: 'Mine To Collect', pickups: [pk('pSup', true)] });
+    eq(nc(step(N.emptyWrites(), [jc], ctx(), T0).due), [{ op: 'write', pageId: 'row1', kind: 'collected', expect: 'Mine To Collect' }], 'a collect-only row: collected as before');
+    const jo = job('a', { notionBase: 'Mine Collect Put Office', pickups: [pk('pSup', true)] });
+    eq(nc(step(N.emptyWrites(), [jo], ctx(), T0).due)[0].kind, 'collected', 'a put-office row: collected as before');
+    // a row Waypoint set to "collected" before this build (today's GN row): moves on to "to send" from its own write
+    let W2 = N.applyWrite(step(N.emptyWrites(), [j({ pickups: [pk('pSup', true)] })], ctx(), T0).writes,
+      { op: 'write', pageId: 'row1', kind: 'collected', expect: CS, cycle: 0 }, { ok: true, result: 'written', now: GOT, prev: CS }, T0 + H);
+    eq(nc(step(W2, [j({ pickups: [pk('pSup', true)] })], ctx(), T0 + 60000).due), [{ op: 'write', pageId: 'row1', kind: 'tosend', expect: GOT }], 'an earlier own "collected": moved on to tosend');
+    // work collected before slice 2 (the floor) is never written, also now that it would be "to send"
+    const Wf = N.baseline(N.emptyWrites(), [j({ pickups: [pk('pSup', true)] })], ctx(), T0);
+    eq(step(Wf, [j({ pickups: [pk('pSup', true)] })], ctx(), T0 + 1000).due, [], 'collected before the update (floor): nothing written');
+    eq(nc(step(Wf, [j({ status: 'done', pickups: [pk('pSup', true)] })], ctx(), T0 + 1000).due), [{ op: 'write', pageId: 'row1', kind: 'sent', expect: CS }], 'then delivered after the update: sent');
+    // an older Worker (or no CONFIG name) refuses "tosend": "collected" at once, for a day; no doubt kept (cold reviews 18 Dec)
+    let Wr = step(N.emptyWrites(), [j({ pickups: [pk('pSup', true)] })], ctx(), T0);
+    Wr = N.applyWrite(Wr.writes, Wr.due[0], { ok: false, why: 'refused', status: 400 }, T0 + H);
+    ok(!Wr.pages.row1.doubt && Wr.noToSendUntil === T0 + H + 86400e3, 'tosend refused: no doubt, fallback noted for a day', Wr.pages.row1);
+    eq(nc(step(Wr, [j({ pickups: [pk('pSup', true)] })], ctx(), T0 + 20000).due), [{ op: 'write', pageId: 'row1', kind: 'collected', expect: CS }], 'then "collected" as before');
+    eq(N.normaliseWrites(JSON.parse(JSON.stringify(Wr))).noToSendUntil, T0 + H + 86400e3, 'the fallback survives the export / import tidy');
+    const nw = N.normaliseWrites(JSON.parse(JSON.stringify(W13)));
+    eq(nw.pages.row1.stack.map((x) => x.kind), ['tosend'], 'a stored "tosend" survives the export / import tidy');
+  }
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();

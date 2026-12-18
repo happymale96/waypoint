@@ -3,7 +3,7 @@
 // No secret, place name or Notion text lives in this file.
 import { DurableObject } from 'cloudflare:workers';
 
-const BUILD = '2a-1';
+const BUILD = '2a-2';
 // Pages allowed to call the keyed API from a browser: the app's web view and the app's site.
 const ORIGINS = ['https://localhost', 'https://happymale96.github.io'];
 const NOTION = 'https://api.notion.com/v1';
@@ -16,7 +16,7 @@ const MAX_TRIES = 5;
 const DS_TTL = 24 * 3600e3;
 // slice 2: a status the relay itself wrote is never a change for the phone (8 Dec: Waypoint's own writes never ping him back)
 const OWN_MS = 6 * 3600e3;
-const WRITE_KINDS = ['collected', 'sent', 'office'];
+const WRITE_KINDS = ['collected', 'sent', 'office', 'tosend']; // tosend: road note 107 (18 Dec), a collect-and-send row once collected
 
 const enc = new TextEncoder();
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });

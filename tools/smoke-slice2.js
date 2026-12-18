@@ -113,7 +113,7 @@ const INIT = `(() => {
       window.__relayCalls.push({ url, auth: init && init.headers && init.headers.authorization });
       if (window.__relayDown) throw new TypeError('Failed to fetch');
       if (url.endsWith('/phone/write')) { // the relay's slice-2 route, played against a pretend Notion row
-        const b = JSON.parse(init.body), N = window.__nrow, NAMES = { collected: '${GOT}', sent: '${OVER}', office: 'At Base' };
+        const b = JSON.parse(init.body), N = window.__nrow, NAMES = { collected: '${GOT}', sent: '${OVER}', office: 'At Base', tosend: '${SEND}' };
         window.__writes.push(b);
         const cur = N[b.pageId], to = b.op === 'revert' ? b.back : NAMES[b.kind];
         if (cur === undefined) return json({ ok: true, result: 'deleted' });
@@ -232,14 +232,14 @@ async function main() {
     check((await W()).length === 0, 'DONE at Kestrel: nothing written in the first 10 s (a quick Undo would never reach Notion)', await W());
     await advance(6000); await run();
     let w = await W();
-    check(w.length === 1 && w[0].op === 'write' && w[0].pageId === 'p1' && w[0].kind === 'collected' && w[0].expect === CS, 'after 10 s: collected, expecting the status at Accept', w);
-    check(await ev('window.__nrow.p1') === GOT, 'the pretend row now reads ' + GOT);
+    check(w.length === 1 && w[0].op === 'write' && w[0].pageId === 'p1' && w[0].kind === 'tosend' && w[0].expect === CS, 'after 10 s: to send (block 5, a collect-and-send row), expecting the status at Accept', w);
+    check(await ev('window.__nrow.p1') === SEND, 'the pretend row now reads ' + SEND);
 
     console.log('3. The delivery: sent');
     await doneAt('asterion');
     await sleep(500); await advance(11000); await run();
     w = await W();
-    check(w.length === 2 && w[1].kind === 'sent' && w[1].expect === GOT, 'DONE at Asterion: sent, expecting its own collected', w[1]);
+    check(w.length === 2 && w[1].kind === 'sent' && w[1].expect === SEND, 'DONE at Asterion: sent, expecting its own to send', w[1]);
 
     console.log('4. A row the office changed: left as it is, said so');
     await ev('(async () => { const j = WaypointDebug.S.jobs.find((x) => x.id === "jIn"); j.notionPageId = "p9"; j.notionBase = ' + JSON.stringify(SEND) + '; return true; })()');
@@ -284,10 +284,10 @@ async function main() {
     await ev('window.__relayDown = false');
     await advance(31000); await run();
     w = await W();
-    check(w.length === 4 && w[3].op === 'revert' && w[3].expect === OVER && w[3].back === GOT && !(await ev('WaypointDebug.S.nw.pages.p1.doubt')), 'relay back: the held undo goes out (the collection was undone too, so it is still wanted)', w[3]);
+    check(w.length === 4 && w[3].op === 'revert' && w[3].expect === OVER && w[3].back === SEND && !(await ev('WaypointDebug.S.nw.pages.p1.doubt')), 'relay back: the held undo goes out (the collection was undone too, so it is still wanted)', w[3]);
     await advance(11000); await run(); // then the collection's own write is put back
     w = await W();
-    check(w.length === 5 && w[4].op === 'revert' && w[4].expect === GOT && w[4].back === CS, 'then the collection\'s undo: back to the status at Accept', w[4]);
+    check(w.length === 5 && w[4].op === 'revert' && w[4].expect === SEND && w[4].back === CS, 'then the collection\'s undo: back to the status at Accept', w[4]);
     await sleep(300);
     const after = await ev('(() => { const c = document.getElementById("sumNotion"); return c ? (c.querySelector(".retry") || {}).textContent || "" : null; })()');
     check(after === '', 'the open summary redraws when the write lands: "Not yet in Notion" gone', after);

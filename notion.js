@@ -224,51 +224,65 @@
   const SI_UNIT = new RegExp('^(?:id|od|dn|pn|m|g|r|rc|pt|npt|bsp|bspt|dc|ac)?' + SI_NUM + SI_U + '?(?:(?:-|~|x|\\u00d7)' + SI_NUM + SI_U + '?)*(?:pcs?|units?)?$', 'i');
   const SI_SPEC = /^(?:ss|sus)\d{3}l?$|^cat\d[a-z]?$|^rs\d{3}$|^pt\d{2,4}$|^wd-?40$|^m\d{1,2}(?:x[\d.]+)?$|^ip\d{2}k?$|^vg\d{2,3}$|^rg\d{1,3}$|^\d{1,2}w-?\d{2}$|^\d(?:no|nc)\d?(?:no|nc)?$|^\d+a\d+v(?:ac|dc)?$|^\d+(?:-\d+)?(?:zz|rs|2rs|ddu|llu|nr)$/i;
   const SI_TIME = /^\d{1,2}(?::\d{2})?(?:am|pm)$/i;
-  const SI_SKIP = /^(?:after|before|urgent|asap|pcs?|units?|sets?|box(?:es)?|nos?|x|to|and|or|for|with|of|c\/w|w\/)$/i;
+  const SI_SKIP = /^(?:after|before|urgent|asap|pcs?|units?|sets?|box(?:es)?|nos?|x|to|and|or|for|with|of|from|c\/w|w\/)$/i;
   const SI_JOIN = /^(?:for|to|with|c\/w|w\/|of|and|or)$/i;
   const siBare = (t) => t.replace(/^[(\[]+|[)\],.;:]+$/g, '');
   function siCode(t) {
     if (/^\(\d{4,}\)[,.;]?$/.test(t)) return true;
     const w = siBare(t);
-    if (/^\d{5,}[a-z]{1,2}$/i.test(w)) return true; // "12345A": too long for a size, a part number
+    if (/^\d{5,}[a-z]{0,2}$/i.test(w)) return true; // "12345A", "72510": too long for a size, a part number (block 5)
     if (!w || SI_UNIT.test(w) || SI_SPEC.test(w) || SI_TIME.test(w)) return false;
     return /[a-z]/i.test(w) && /\d/.test(w) && w.replace(/[^a-z0-9]/gi, '').length >= 4;
   }
   const siPlain = (toks) => toks.filter((t) => { const w = siBare(t); return w.length >= 2 && /^[a-z][a-z&'\u2019-]*$/i.test(w) && !SI_SKIP.test(w); }).length;
   // Signed DO and invoice lines carry a company name, never an item: left as they are
   const siLine = (t) => /^(?:signed do\s*-|invoice:)/i.test(t);
+  // block 5: everything before the one quantity goes when an item word follows it - a handler, supplier or brand typed in front
+  // is not the item ("Haixi 1 pc Festo Cylinder" -> "1 pc Festo Cylinder"); URGENT / AFTER x / BEFORE x at the start stay;
+  // a quantity at the end ("Cylinder Seal Kit 1 pc") cuts nothing
+  const ITEM_WORD = /^(?:motors?|drives?|amplifiers?|screws?|bolts?|nuts?|washers?|supply|supplies|screens?|boards?|panels?|curtains?|displays?|cards?|tapes?|cheques?|documents?|grease|oil|glands?|drills?|hmi|servos?|proximity|plates?|covers?|hoses?|cords?|cylinders?|valves?|bearings?|sensors?|relays?|switch(?:es)?|pumps?|fans?|filters?|cables?|belts?|hoses?|fittings?|regulators?|gearbox(?:es)?|inverters?|plcs?|modules?|controllers?|encoders?|couplings?|seals?|kits?|gauges?|nozzles?|springs?|chains?|sprockets?|solenoids?|contactors?|breakers?|transformers?|lamps?|timers?|counters?|meters?|thermocouples?|heaters?|brushes|blades?|rollers?|wheels?|shafts?|gears?|o-rings?|rings?|tubes?|pipes?|connectors?|terminals?|fuses?|batter(?:y|ies)|adapters?|brackets?|samples?)$/i;
+  function leadCut(text) {
+    const t = String(text || '').trim();
+    const all = [...t.matchAll(QTY_RE)];
+    if (all.length !== 1) return null;
+    const m = all[0], from = m.index + m[1].length;
+    const lead = (t.match(LEAD_RE) || [''])[0];
+    if (from <= lead.length) return null;
+    // an item word before the quantity is the item itself, not a name: nothing is cut ("Motor 2 unit 3HP TECO")
+    if (t.slice(lead.length, from).split(/[\s,;()\/]+/).some((w) => ITEM_WORD.test(w))) return null;
+    const after = t.slice(from + m[2].length);
+    // two plain words must follow the quantity (a brand and an item: "1 pc Festo Cylinder"); "1 unit Yaskawa" alone could be
+    // the brand of an item named before the quantity, so nothing is cut (cold reviews 18 Dec)
+    if (siPlain(after.split(/[\s,;()]+/).filter((w) => w && !siCode(w))) < 2) return null;
+    return (lead + t.slice(from)).trim();
+  }
   function shortItem(text) {
     const orig = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
     if (!orig || siLine(orig)) return orig;
     let t = orig.replace(SI_INV, '$1').replace(/\s+/g, ' ').trim();
     if (siPlain(t.split(' ')) === 0) t = orig;
     t = qtyCut(t) || t;
+    t = leadCut(t) || t;
     const toks = t.split(' ');
-    // a code right after "for" / "with" / "to" says which item it is for: kept (cold review 18 Dec, "seal kit for X123")
-    const cut = toks.map((x, i) => siCode(x) && !(i > 0 && SI_JOIN.test(siBare(toks[i - 1]))));
+    // block 5: a code after "for" / "with" / "to" goes too, with that word ("Seal kit for X123ABC" -> "Seal kit")
+    const cut = toks.map((x) => siCode(x));
     const kept = [];
     toks.forEach((x, i) => {
       if (!cut[i]) { kept.push(x); return; }
+      if (i === toks.length - 1 && kept.length && SI_JOIN.test(siBare(kept[kept.length - 1])) && siPlain(kept.slice(0, -1)) >= 1) kept.pop(); // only a code that ends the text
       const mark = /[,;]$/.test(x) ? x.slice(-1) : ''; // a cut code's comma stays with the word before it
       if (mark && kept.length && !/[,;]$/.test(kept[kept.length - 1])) kept[kept.length - 1] += mark;
     });
-    // the two plain words are counted after the one quantity when something follows it (a handler or company word before it is
-    // not the item); a quantity at the end: the words before it
-    const q = [...t.matchAll(QTY_RE)];
-    let count = kept;
-    if (q.length === 1) {
-      const qa = q[0].index + q[0][1].length, qe = qa + q[0][2].length;
-      const after = t.slice(qe).trim(), side = after ? after : t.slice(0, qa).trim();
-      count = side.split(' ').filter((x) => x && !siCode(x));
-    }
-    if (cut.some(Boolean) && siPlain(count) >= 2) t = kept.join(' ');
+    // block 5 (his words 18 Dec 02:34, "most general terms"): a part code always goes while one plain word stays
+    // ("Mitsubishi Q26UDEHCPU" -> "Mitsubishi"); a text that is only codes is left as it is
+    if (cut.some(Boolean) && siPlain(kept) >= 1) t = kept.join(' ');
     t = t.replace(/\s+([,;])/g, '$1').replace(/\s+(?:p\/n|part no\.?)[,;]?$/i, '').replace(/[\s,;&\-\u2013]+$/, '').replace(/^[\s,;&\-\u2013]+/, '').trim();
     return t || orig;
   }
   function shortItems(list) {
     const full = (list || []).map((x) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim());
-    const sh = full.map(shortItem);
-    return sh.map((v, i) => (sh.some((w, k) => k !== i && w === v && full[k] !== full[i]) ? full[i] : v));
+    // block 5 (18 Dec): look-alike items read the same ("bearings"); the full text stays in the edit sheet, Notion and the CSV
+    return full.map(shortItem);
   }
   // the CHANGED / REMOVED comparisons read a row without its IN OFFICE prefix only where the guess ignores it (a put-office row)
   const rowKey = (r) => { const k = kindOf(r.status).kind, px = prefixOf(r.supplier); return [norm(r.customer), norm(k === 'toOffice' ? px.text : r.supplier), norm(r.status)].join('|'); };
@@ -660,7 +674,9 @@
   // Cycles: every Accept on a row (a new job, a CHANGED card, Same as your job, a finished collection now to send) stamps the
   // job with notionCycle; only the jobs of the row's newest cycle count, and a new cycle starts the row's record afresh.
   const WRITE_HOLD_MS = 10000, WRITE_LOG_MAX = 200, WRITE_KEEP_DAYS = 21;
-  const WRITE_RANK = { collected: 1, office: 2, sent: 2 };
+  // road note 107 (18 Dec): on a collect-and-send row the collection writes the "to send" status, not "collected" (the item is now
+  // in L-Tech's hands, waiting to go out); its rank sits between the two, so a row Waypoint already set to "collected" moves on
+  const WRITE_RANK = { collected: 1, tosend: 1.5, office: 2, sent: 2 };
   const RETRY_MS = [30000, 60000, 120000, 300000, 600000];
   const emptyWrites = () => ({ v: 1, pages: {}, log: [] });
   const newPage = (now, cycle) => ({ stack: [], want: null, stopped: null, tries: 0, retryAt: 0, jobIds: [], at: now, lastErr: '', cycle: cycle || 0, base: null, jobBase: null, mem: {}, doubt: null, floor: null });
@@ -678,7 +694,7 @@
         cycle: Number(p.cycle) || 0, base: typeof p.base === 'string' ? p.base : null,
         mem: p.mem && typeof p.mem === 'object' ? JSON.parse(JSON.stringify(p.mem)) : {}, follows: Number(p.follows) || 0, jobBase: typeof p.jobBase === 'string' ? p.jobBase : null, doubt: p.doubt && typeof p.doubt === 'object' ? Object.assign({}, p.doubt) : null, floor: WRITE_RANK[p.floor] ? p.floor : null };
     });
-    return { v: 1, pages, log: Array.isArray(s.log) ? s.log.slice(-WRITE_LOG_MAX) : [] };
+    return { v: 1, pages, log: Array.isArray(s.log) ? s.log.slice(-WRITE_LOG_MAX) : [], noToSendUntil: Number(s.noToSendUntil) || 0 };
   }
   const cycleOf = (j) => Number(j && j.notionCycle) || 0;
   const baseOf = (j) => (j.notionBase != null ? j.notionBase : j.notionRow && j.notionRow.status);
@@ -760,16 +776,19 @@
         return;
       }
       // its jobs left the list (Clear done, bin) while a write waited: that write still goes (fix 6)
-      const d = entries.length ? desiredOfEntries(entries) : p.want ? { kind: p.want.kind } : { freeze: true };
-      if (d.freeze) { p.want = null; return; }
+      const d0 = entries.length ? desiredOfEntries(entries) : p.want ? { kind: p.want.kind } : { freeze: true };
+      if (d0.freeze) { p.want = null; return; }
+      // a relay that refused "tosend" (an older Worker, or no CONFIG name for it): "collected" as before, for a day
+      const d = d0.kind === 'collected' && filled(p.base) && kindOf(p.base).kind === 'collectSend' && !(w.noToSendUntil > now) ? { kind: 'tosend' } : d0;
+      const fk = d.kind === 'tosend' ? 'collected' : d.kind; // the floor (work done before slice 2) knows only the three first kinds
       let top = topOf(p);
       while (top && !top.own && (d.kind === null || WRITE_RANK[d.kind] < WRITE_RANK[top.kind])) { p.stack.pop(); top = topOf(p); }
       const have = top ? top.kind : null;
       // his answer 17 Dec 14:21: what was already done when this build first ran (floor, from baseline) is never written; only a
       // DONE after the update moves the row (a later, higher status: written as usual, from the status he accepted)
       // an undo after the update takes the floor down with it, so the DONE tapped again writes (cold checks 17 Dec ~14:50)
-      if (!top && p.floor && (d.kind === null || WRITE_RANK[d.kind] < WRITE_RANK[p.floor])) p.floor = d.kind;
-      if (!top && p.floor && d.kind === p.floor) { p.want = null; return; }
+      if (!top && p.floor && (fk === null || WRITE_RANK[fk] < WRITE_RANK[p.floor])) p.floor = fk;
+      if (!top && p.floor && fk === p.floor) { p.want = null; return; }
       if (d.kind === have) { p.want = null; p.tries = 0; p.retryAt = 0; p.lastErr = ''; return; }
       let act = null;
       if (d.kind === null || (top && WRITE_RANK[d.kind] <= WRITE_RANK[top.kind])) {
@@ -826,6 +845,11 @@
       return w;
     }
     if (!res || !res.ok) {
+      if (act.op === 'write' && act.kind === 'tosend' && res && res.why === 'refused') { // block 5: fall back to "collected" at once
+        w.noToSendUntil = now + 86400e3; p.retryAt = 0; p.want = null; p.doubt = null;
+        w.log = w.log.concat([Object.assign(entry, { result: 'error', why: 'refused', n: 1 })]).slice(-WRITE_LOG_MAX);
+        return w;
+      }
       p.tries = (p.tries || 0) + 1;
       p.lastErr = (res && res.why) || 'net';
       // refused (the relay or Notion turned the call down): looked at again hourly; otherwise 30 s, 1, 2, 5, 10 min

@@ -289,7 +289,7 @@ try {
   // 10. Slice 2: the phone's DONE writes the row's status (2a-1). Status names are invented, as everywhere in this file.
   {
     const GOT = 'Got It', OVER = 'Handed Over', BASE = 'At Base';
-    const FULLW = Object.assign({}, FULL, { CONFIG: JSON.stringify({ statuses: STATUSES, supplier: 'supplier', write: { collected: GOT, sent: OVER, office: BASE } }) });
+    const FULLW = Object.assign({}, FULL, { CONFIG: JSON.stringify({ statuses: STATUSES, supplier: 'supplier', write: { collected: GOT, sent: OVER, office: BASE, tosend: 'Mine To SEND' } }) });
     mf = make(FULL);
     let w = await post('/phone/write', { op: 'write', pageId: 'p6', kind: 'sent', expect: 'Mine To Collect' });
     check('write with no write statuses set: refused, nothing written', w.s === 400 && /Write status not set/.test(w.j.error) && !W.patches.length, w);
@@ -327,6 +327,18 @@ try {
     await post('/check-notion');
     x = await log();
     check('the row back in his statuses by its own write: still no card', !x.changes.some((c) => c.pageId === 'w1' && c.seq > s0) && W.sends.length === 0, x.changes.filter((c) => c.seq > s0));
+    // road note 107 (18 Dec): a collect-and-send row, once collected, gets the "to send" status - one of his own statuses
+    w = await post('/phone/write', { op: 'write', pageId: 'w1', kind: 'tosend', expect: 'Mine - Collect & Send' });
+    check('tosend: written with its CONFIG name', w.j.result === 'written' && w.j.now === 'Mine To SEND' && W.patches.at(-1) === 'w1=Mine To SEND', w.j);
+    await post('/check-notion'); await sleep(HOLD + 500); await post('/check-notion');
+    await post('/check-notion');
+    x = await log();
+    check('tosend: a move between his statuses by its own write rings nothing', !x.changes.some((c) => c.pageId === 'w1' && c.seq > s0) && W.sends.length === 0, x.changes.filter((c) => c.seq > s0));
+    w = await post('/phone/write', { op: 'write', pageId: 'w1', kind: 'sent', expect: 'Mine To SEND' });
+    check('then sent, from its own "to send"', w.j.result === 'written' && w.j.now === OVER, w.j);
+    w = await post('/phone/write', { op: 'revert', pageId: 'w1', expect: OVER, back: 'Mine - Collect & Send' });
+    check('(put back for the checks below)', w.j.result === 'written' && w.j.now === 'Mine - Collect & Send', w.j);
+    await post('/check-notion'); await sleep(HOLD + 500); await post('/check-notion');
     W.pages.get('w2').properties['Description '].status.name = 'Mine To Collect';
     w = await post('/phone/write', { op: 'write', pageId: 'w2', kind: 'sent', expect: 'Mine To SEND' });
     check('office changed the row: not written, says what it is now', w.j.result === 'changed' && w.j.now === 'Mine To Collect' && !W.patches.some((p) => p.startsWith('w2=')), w.j);
