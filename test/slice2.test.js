@@ -441,6 +441,12 @@ console.log('11. The call to the relay (writeRow)');
     const Wf = N.baseline(N.emptyWrites(), [j({ pickups: [pk('pSup', true)] })], ctx(), T0);
     eq(step(Wf, [j({ pickups: [pk('pSup', true)] })], ctx(), T0 + 1000).due, [], 'collected before the update (floor): nothing written');
     eq(nc(step(Wf, [j({ status: 'done', pickups: [pk('pSup', true)] })], ctx(), T0 + 1000).due), [{ op: 'write', pageId: 'row1', kind: 'sent', expect: CS }], 'then delivered after the update: sent');
+    // road note 114 (21 Dec): an IN OFFICE collect-and-send row - fetching the item from the office is the collection: "to send"
+    eq(nc(step(N.emptyWrites(), [j({ pickups: [pk(OFF, true)] })], ctx(), T0).due), [{ op: 'write', pageId: 'row1', kind: 'tosend', expect: CS }], '114: office pickup on a collect-and-send row: tosend');
+    eq(nc(step(N.emptyWrites(), [j({ status: 'done', pickups: [pk(OFF, true)] })], ctx(), T0).due), [{ op: 'write', pageId: 'row1', kind: 'sent', expect: CS }], '114: then delivered: sent');
+    eq(step(N.emptyWrites(), [j({ pickups: [pk(OFF, false)] })], ctx(), T0).due, [], '114: office pickup not yet done: nothing');
+    eq(step(N.emptyWrites(), [job('a', { notionBase: TS, pickups: [pk(OFF, true)] })], ctx(), T0).due, [], '114: a to-send row fetched from the office: nothing (as before)');
+    eq(step(N.emptyWrites(), [job('a', { notionBase: 'Mine To Collect', pickups: [pk(OFF, true)] })], ctx(), T0).due, [], '114: a collect-only row fetched from the office: nothing (as before)');
     // an older Worker (or no CONFIG name) refuses "tosend": "collected" at once, for a day; no doubt kept (cold reviews 18 Dec)
     let Wr = step(N.emptyWrites(), [j({ pickups: [pk('pSup', true)] })], ctx(), T0);
     Wr = N.applyWrite(Wr.writes, Wr.due[0], { ok: false, why: 'refused', status: 400 }, T0 + H);

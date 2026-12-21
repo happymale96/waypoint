@@ -375,6 +375,7 @@
       shortlist: (o.sorted || []).map((c, k) => ({
         rank: k + 1, name: (c.station && c.station.name) || '', placeId: (c.station && c.station.placeId) || null,
         address: (c.station && c.station.address) || '', lat: c.station && c.station.lat, lng: c.station && c.station.lng,
+        listId: c.station && c.station.listId !== undefined ? c.station.listId : undefined, // Caltex's list: its id, null = not on it
         from: ix(c.a), to: ix(c.b), between: [(c.a && c.a.name) || '', (c.b && c.b.name) || ''],
         inMin: r1(tm(c.a, c.station)), outMin: r1(tm(c.station, c.b)), directMin: r1(tm(c.a, c.b)),
         addedMin: r1(c.detourMin), estAddedMin: r1(typeof o.estAdded === 'function' ? o.estAdded(c) : null),
@@ -427,9 +428,14 @@
   // name comes before the brand ("ZUS Coffee - Caltex Pajam", "FamilyMart @ Caltex ..."). A name without the brand is kept
   // only when it says Stesen / Station / Petrol / Minyak.
   const STATION_WORDS = new Set(['stesen', 'station', 'petrol', 'minyak']);
+  // Road note 111: a name holding one of these whole words is the company or a workshop, not a station ("Caltex Oil Malaysia Ltd",
+  // "Caltex Havoline Bike Pro - …"). Never "Sdn Bhd", "Berhad" or "Trading": real dealer stations carry them; never "Office" or "HQ":
+  // a road can carry them.
+  const NOT_STATION_WORDS = new Set(['ltd', 'limited', 'havoline', 'lubricant', 'lubricants']);
   function isStationName(name, brand) {
     const low = String(name || '').trim().toLowerCase(), b = String(brand || '').trim().toLowerCase();
     if (!low) return false;
+    if (low.split(/[^a-z0-9]+/).some((w) => NOT_STATION_WORDS.has(w))) return false;
     const i = b ? low.indexOf(b) : -1;
     if (i === 0) return true;
     if (i > 0) return low.slice(0, i).split(/[^a-z0-9]+/).filter(Boolean).every((w) => STATION_WORDS.has(w));
@@ -447,17 +453,60 @@
     if (m <= DUP_NEAR_M) return true;
     return m <= DUP_M && dupName(a.name) !== '' && dupName(a.name) === dupName(b.name);
   }
+  // Caltex's own station list (caltex.com find-us, getStations.json, read 21 Dec 2026): 499 stations as "id,lat*1e5,lng*1e5" (one
+  // "coming soon" entry with a pin in the sea left out). It is the truth for the Caltex brand: a Google result within 150 m of a
+  // listed station IS that station and takes the list's pin (Google's name and address stay: the list names the dealer company);
+  // a Google result near no listed station stays only if its name passes isStationName, and keeps listId null so Claude sees it in
+  // the Export JSON and adds it at the next list refresh. Another brand: the list is not used. Updated by a block, never by the app.
+  const LIST_AT = '2026-12-21';
+  const LIST_KM = 0.15;
+  const LIST_CALTEX = '4000,236480,10220863;4001,188391,10339896;4003,539969,10040045;4004,607432,10050988;4006,607377,10220782;4007,239518,10222361;4010,313594,10160834;4011,148227,10377179;4012,538768,10027700;4013,541160,10054406;4014,208929,10394347;4015,220752,10226820;4016,301761,10177705;4017,595890,10224989;4019,477202,10092307;4020,306432,10164136;4021,576334,10222135;4024,613417,10226179;4025,164806,10362525;4028,248978,10285056;4029,602896,10048248;4031,205361,10335287;4032,422962,10342030;4033,224910,10304001;4034,411217,10128755;4035,321255,10163261;4036,154535,10365440;4040,511541,10048508;4041,305334,10146591;4042,310986,10159651;4043,584764,10252553;4044,494183,10063676;4045,581182,10189742;4046,568352,10185022;4047,477272,10076136;4049,223886,10223413;4050,460383,10111115;4052,404167,10095268;4053,601900,10197816;4058,532753,10313251;4059,350488,10110288;4062,545859,10021554;4064,501633,10043030;4065,548105,10050380;4066,639992,10029694;4067,565231,10050700;4068,307414,10150992;4071,319313,10161869;4072,644335,10020241;4074,521881,10049531;4075,457933,10105504;4076,307385,10165840;4077,177942,10330845;4078,307281,10158717;4079,578618,10215025;4080,464451,10112987;4081,273985,10192528;4082,535102,10045364;4083,183036,10295221;4084,420314,10066106;4086,543347,10053530;4087,272774,10195067;4088,630152,10025419;4089,396179,10097749;4090,221476,10270125;4092,281071,10241397;4093,484510,10073246;4094,200508,10260412;4095,553227,10054606;4097,321104,10175218;4098,522808,10310587;4099,559293,10219532;4100,536825,10044568;4102,614102,10066544;4103,246286,10223019;4104,317762,10173733;4107,203797,10333412;4108,482400,10196373;4109,568628,10043545;4110,401671,10102813;4111,567373,10091559;4112,527708,10047743;4113,221055,10224301;4114,202381,10268372;4115,481729,10107670;4116,535506,10047358;4117,564566,10049258;4119,634330,10018921;4120,528324,10025708;4121,603932,10231526;4122,302857,10157549;4124,151354,10365686;4125,460728,10112919;4126,180721,10348394;4127,615124,10045590;4128,640531,10020031;4129,526617,10317801;4131,585773,10041305;4132,227062,10238394;4136,227106,10254171;4137,408285,10114855;4138,536788,10042598;4140,540503,10028432;4142,182371,10331336;4143,616590,10050121;4144,562266,10050086;4145,647296,10028688;4146,152355,10367827;4147,462505,10111960;4149,422284,10069385;4151,536420,10045260;4153,563648,10049667;4154,271431,10194889;4155,392197,10238399;4158,144381,10391342;4160,641455,10042813;4161,465604,10332322;4163,609651,10037531;4164,475291,10341725;4165,577980,10255787;4166,323660,10153921;4167,282362,10189169;4169,199078,10325617;4171,530891,10228016;4173,552202,10042667;4175,566439,10050340;4176,221765,10354256;4177,512847,10099139;4182,152973,10375711;4183,534991,10301245;4187,317642,10169986;4188,459240,10106530;4190,299413,10166310;4191,532834,10314423;4192,532537,10075034;4193,447495,10104156;4194,239812,10221953;4195,415789,10117910;4196,542729,10046806;4197,321203,10343984;4199,504373,10057800;4200,294756,10147055;4201,458327,10108202;4203,149065,10376662;4204,225656,10223907;4205,543003,10038445;4206,312615,10172437;4207,590800,10246985;4209,299082,10180017;4210,584132,10237234;4211,521843,10060985;4212,477382,10075542;4213,532875,10044893;4214,608308,10223882;4215,423840,10068329;4216,153883,10362809;4217,393715,10236675;4218,315325,10155311;4219,586931,10216960;4221,559901,10047269;4222,464578,10109972;4224,596740,10219372;4225,561468,10048257;4226,532205,10047716;4227,632929,10036658;4228,315732,10172045;4229,416480,10071389;4232,611942,10228743;4233,613918,10229640;4235,311123,10162971;4236,307459,10160655;4237,665453,10030136;4238,258134,10261246;4239,465137,10107018;4242,300844,10159879;4244,504375,10065468;4246,513448,10058317;4247,468983,10200400;4248,552914,10273918;4250,533496,10029697;4251,573238,10051193;4252,320725,10172708;4253,432287,10115374;4254,544617,10030484;4255,597381,10050943;4256,370616,10237060;4257,154562,10368361;4258,611125,10036217;4259,538171,10039417;4260,396093,10336736;4261,324303,10166056;4266,614533,10031686;4268,320116,10155628;4269,222071,10229844;4270,309424,10158570;4271,554313,10220040;4272,581262,10204355;4273,575193,10207204;4274,302676,10171032;4275,156982,10380044;4276,460212,10106870;4277,596746,10057115;4278,583397,10048671;4279,629290,10064952;4280,459532,10112731;4281,330358,10129663;4285,549256,10042702;4286,191789,10318062;4287,243338,10383421;4289,570807,10174219;4290,314823,10176582;4291,308140,10165365;4292,540516,10041535;4294,219293,10264344;4295,613043,10225491;4297,514649,10042812;4298,615036,10040461;4299,545392,10044017;4301,376669,10098226;4303,149290,10391921;4305,286880,10150453;4308,517756,10048160;4309,625493,10060928;4312,458507,10108757;4313,527445,10310509;4314,281384,10150425;4316,668068,10018652;4317,326095,10243480;4318,225802,10222146;4319,320071,10159994;4320,472230,10112160;4321,507587,10039521;4323,324558,10241234;4325,575711,10228311;4326,531966,10028464;4327,614354,10032870;4328,308594,10174220;4330,358881,10337380;4331,156491,10361487;4332,206775,10336559;4333,162856,10363736;4334,158892,10381875;4335,453728,10112676;4336,462244,10108064;4337,319754,10167938;4338,154281,10379265;4339,154705,10379639;4340,576546,10254315;4341,264570,10362764;4342,291039,10160871;4345,148704,10376047;4347,459621,10108688;4349,522463,10068772;4351,501553,10053300;4352,304744,10170407;4353,538909,10031273;4354,604149,10214229;4355,370745,10312180;4357,645245,10020597;4358,300495,10140229;4360,561760,10046512;4364,529897,10310478;4367,551153,10055785;4368,487950,10196350;4371,608660,10211541;4376,374979,10319195;4377,223571,10228650;4379,545169,10038300;4380,547920,10038390;4382,237288,10267042;4384,542120,10033108;4385,543534,10055471;4387,149962,10386421;4388,622635,10210153;4389,618942,10216843;4391,149623,10353037;4392,537490,10031538;4394,601672,10224135;4395,584008,10211929;4396,298868,10146587;4398,150043,10374670;4399,611930,10219045;4401,525771,10303431;4403,583815,10053328;4405,258503,10276611;4406,491829,10200738;4407,527715,10046660;4409,200995,10306236;4411,593726,10036479;4413,446962,10090268;4414,315286,10177451;4415,374475,10097661;9039,518139,10048497;9052,516669,10323063;9053,221563,10220594;9054,305371,10165560;9380,313699,10171116;9381,270473,10195787;9382,308717,10139658;9383,508076,10308425;9431,598064,10229425;9432,577587,10218380;9772,315945,10151326;9773,568106,10049104;9774,555055,10049450;9775,613869,10233834;9904,325088,10147110;9905,308989,10164536;9906,200599,10304949;9907,469860,10112203;9908,513766,10049301;9909,546504,10029334;9910,584509,10222600;9911,585609,10045857;9913,540612,10224765;9914,389711,10093805;9915,183828,10332887;9916,340805,10119860;9917,618402,10040751;9918,159094,10380192;9919,637143,10032474;9920,507427,10050198;9921,651436,10024297;9922,154411,10376258;9923,563444,10046697;9924,281018,10180388;9925,651953,10023000;9926,165027,10357870;9928,237808,10302524;9933,583342,10212588;9935,563045,10048122;10074,485577,10073176;10075,281821,10344550;10076,558478,10044085;10077,626908,10041245;10093,401451,10195970;10097,148728,10374607;10098,563766,10056620;10099,387868,10249489;10100,395975,10243144;10101,611032,10035022;10102,613108,10034248;10103,495072,10062450;10105,268322,10257327;10107,428989,10074981;10111,379624,10186010;10112,563459,10053917;10113,563930,10274582;10114,445313,10099645;10119,528462,10048589;10120,482720,10107990;10124,337056,10161031;10132,158765,10364882;10133,567562,10257475;10134,571980,10043521;10135,535762,10288664;10137,338021,10141317;10138,604498,10239487;10174,204596,10256503;10175,650795,10020954;10176,533857,10311251;10178,299814,10142057;10179,335738,10157398;10180,300498,10169073;10181,580523,10061971;10200,611334,10230956;10201,553653,10038034;10202,535569,10041728;10203,306016,10161463;10221,607911,10224576;10222,564347,10051808;10223,298718,10162539;10224,139659,10363136;10225,573921,10248869;10226,379350,10324830;10227,152604,10366508;10243,290864,10146787;10244,535423,10041681;10245,301545,10143255;10247,331220,10153683;10254,613286,10036829;10262,313016,10174260;10263,604809,10215063;10264,252158,10182039;10265,314086,10175194;10266,539527,10030285;10267,403143,10339770;10268,536187,10054693;10269,469517,10339270;10270,644151,10042908;10271,537619,10055409;10272,348425,10235086;10288,488414,10073029;10289,228537,10220438;10290,559568,10063970;10291,597801,10045046;10504,607833,10234306;10549,147611,10367931;10550,571884,10048526;10551,331478,10127646;10552,562550,10052856;10553,528135,10027384;69037,153420,10368044;69038,381100,10333217;69039,542320,10041328;69040,250512,10281894;69041,312348,10146655;69042,151063,10383242;69043,259650,10271805;69044,255189,10276827;69048,207984,10256831;69049,212914,10270924;69050,184775,10293412;70198,516072,10047667;70203,602665,10038136;70218,545400,10041958;70219,281906,10145504;70220,308308,10169609;70224,314530,10153860;70225,606888,10036538;70226,627071,10041081;70227,551982,10048444;70258,158998,10363486;70260,377208,10088605;70406,345259,10166396;70503,292855,10167963;70850,418739,10205910;70851,367228,10098366;70852,311267,10162666;70853,502960,10043912;70854,230096,10221620;70855,218871,10237144;70856,559404,10282597;70857,570682,10054446;70859,609672,10223084;70860,533857,10311251;70882,608686,10228097;70883,643324,10043605;70884,323097,10145077;70890,271168,10188905;70892,313992,10136578;70894,143582,10361855;70895,420343,10067227;70896,151276,10382051;70897,274835,10194307;70932,286935,10168487;70933,343910,10163158;70953,208929,10394346;70957,229707,10224835;70985,320553,10147193;70988,309932,10164770;70991,565993,10046498;70992,526573,10045107;71038,317004,10146934;71052,548302,10045716;71055,308785,10143301;71056,297894,10160839;71079,571834,10051651;71080,625332,10041942;71087,149903,10363760;71088,268830,10191253;71096,331903,10154066;71103,303375,10157806;71179,535045,10052596;71203,308999,10147731;71213,313677,10140405;71304,306541,10166063;71312,267821,10192599;71315,147139,10358226;71316,146539,10362327;71516,321380,10164488;71517,367482,10153094;71522,291622,10162806;71523,523979,10043887;71531,289534,10146868;71532,295207,10172959;71556,248626,10218200;71557,357840,10107355;71559,280666,10173384;71560,280084,10168523;71586,151622,10363403;71587,305008,10170566;71588,297333,10140563;71601,224796,10230521;71605,576655,10242842;71608,144588,10360238;71613,311742,10158780;71631,394635,10222085;71807,284492,10183409;71814,603072,10216845;71815,273503,10209442;71816,311938,10174607;71819,535044,10043383;71832,522069,10049559;71833,319185,10150794;71838,150310,10362163;71839,343213,10239079;71841,295540,10154340;71845,377875,10099230';
+  // three Google pins 250-850 m from their station (checked 19 Dec against the list and OpenStreetMap): matched by place id
+  const LIST_BY_PLACE = { 'ChIJww_WzUDLzTERBJIW3mh-Zcc': 4016, 'ChIJb7kK4TFQzDER2KP0NmaRPeo': 9772, 'ChIJD_7QPEOlzTERtHSuMoH1uPc': 4305 };
+  let listPts = null;
+  function officialList(brand) {
+    if (String(brand || '').trim().toLowerCase() !== 'caltex') return null;
+    if (!listPts) listPts = LIST_CALTEX.split(';').map((x) => { const p = x.split(','); return { id: +p[0], lat: +p[1] / 1e5, lng: +p[2] / 1e5 }; });
+    return listPts;
+  }
+  // -> {id, lat, lng} of the listed station this entry is, or null (not on the list, or no list for this brand)
+  function listMatch(s, brand) {
+    const pts = officialList(brand);
+    if (!pts || !s) return null;
+    if (LIST_BY_PLACE[s.placeId] != null) { const p = pts.find((x) => x.id === LIST_BY_PLACE[s.placeId]); if (p) return p; }
+    if (!isFinite(s.lat) || !isFinite(s.lng)) return null;
+    let best = null, bd = Infinity;
+    pts.forEach((p) => { const d = haversineKm(s, p); if (d < bd) { bd = d; best = p; } });
+    return bd <= LIST_KM ? best : null;
+  }
+  // Each entry marked against the list: on it -> the list's pin and listId; not on it -> listId null. No list: unchanged.
+  function onList(list, brand) {
+    if (!officialList(brand)) return (list || []).slice();
+    const b0 = String(brand || '').trim().toLowerCase();
+    return (list || []).map((s) => {
+      if (!s) return s;
+      if (s.brand && String(s.brand).trim().toLowerCase() !== b0) return s; // another brand's entry is never matched to this list
+      const m = listMatch(s, brand);
+      return m ? Object.assign({}, s, { lat: m.lat, lng: m.lng, listId: m.id }) : Object.assign({}, s, { listId: null });
+    });
+  }
   // The station memory cleaned: entries that are not stations (isStationName with their own brand, else `brand`) go; of two
   // duplicate entries (isDupStation) one stays: the one whose name starts with the brand, else the one remembered first.
   // Inputs untouched.
   function cleanStations(list, brand) {
+    list = onList(list, brand);
     const startsBrand = (s) => { const b = String(s.brand || brand || '').trim().toLowerCase(); return !!b && String(s.name || '').trim().toLowerCase().startsWith(b); };
     const out = [];
+    // a listed station stays whatever its Google name (the list says it is one); an unlisted entry only when its name passes
+    const nameOk = (s) => isStationName(s.name, s.brand || brand);
+    const better = (s, k) => (nameOk(s) && !nameOk(k)) || (nameOk(s) === nameOk(k) && !startsBrand(k) && startsBrand(s));
     (list || []).forEach((s) => {
-      if (!s || !isStationName(s.name, s.brand || brand)) return;
-      const j = out.findIndex((k) => isDupStation(k, s));
+      if (!s || (s.listId == null && !nameOk(s))) return;
+      // one entry per listed station; two different listed stations are never folded, however close
+      const bOf = (x) => String(x.brand || brand || '').trim().toLowerCase();
+      const j = out.findIndex((k) => bOf(k) === bOf(s) && (k.listId != null && s.listId != null ? k.listId === s.listId : isDupStation(k, s))); // never across brands
       if (j < 0) { out.push(Object.assign({}, s)); return; }
-      if (!startsBrand(out[j]) && startsBrand(s)) out[j] = Object.assign({}, s);
+      if (better(s, out[j])) out[j] = Object.assign({}, s);
     });
     return out;
   }
@@ -476,8 +525,25 @@
     return { before: list.length, after: out.length, list: out };
   }
 
+  // Road notes 110 / 111 + the station list (21 Dec): a one-time clean of the memory (flag meta/migrations.<CLEAN_FLAG_LIST>):
+  // cleanStations again — the stricter isStationName drops offices and workshops, each entry is marked against the list and takes
+  // its pin, two entries of one listed station become one. cleanStations runs after every search and stationsOfBrand marks every
+  // offer, so Forget stations or an Import of an older export cannot bring the old pins back.
+  const CLEAN_FLAG_LIST = 'fuelStationsList2026_12_21';
+  async function cleanStationsOnceList(store, brand) {
+    const rec = (await store.get('meta', 'migrations')) || { done: [] };
+    if (rec[CLEAN_FLAG_LIST]) return null;
+    const fm = await store.get('meta', 'fuelStations');
+    const list = fm && Array.isArray(fm.list) ? fm.list : [];
+    const out = cleanStations(list, brand);
+    if (JSON.stringify(out) !== JSON.stringify(list)) await store.set('meta', 'fuelStations', Object.assign({}, fm, { list: out }));
+    rec[CLEAN_FLAG_LIST] = true;
+    await store.set('meta', 'migrations', rec);
+    return { before: list.length, after: out.length, list: out };
+  }
+
   // Remembered stations of the current brand (never a shop inside a station).
-  const stationsOfBrand = (list, brand) => (list || []).filter((s) => (nameHasBrand(s.name, brand) || (s.brand && String(s.brand).trim().toLowerCase() === String(brand || '').trim().toLowerCase())) && isStationName(s.name, s.brand || brand));
+  const stationsOfBrand = (list, brand) => onList(list, brand).filter((s) => s.listId != null || ((nameHasBrand(s.name, brand) || (s.brand && String(s.brand).trim().toLowerCase() === String(brand || '').trim().toLowerCase())) && isStationName(s.name, s.brand || brand)));
 
   // Run fn over items, at most `limit` at a time. fn(item, index) never throws into the pool (errors are collected).
   // onProgress(doneCount, total) after each. Returns {results, errors}. cancelled() true = stop starting new ones.
@@ -497,16 +563,57 @@
     return { results, errors };
   }
 
+  // 21 Dec: a station's Google name as shown on screen - a dealer company after " - " or in brackets at the end goes ("Caltex SS14
+  // Subang Jaya - Contoh Terkini Sdn Bhd" -> "Caltex SS14 Subang Jaya"); the stored name and the records keep it whole. Only when
+  // the cut part names a company (Sdn Bhd, Bhd, Berhad, S/B, PLT, Trading, Enterprise(s), Filling / Service Station) and something stays.
+  const DEALER_RE = /\b(?:sdn\.?\s*bhd\.?|bhd\.?|berhad|s\/b|plt|trading|enterprises?|(?:filling|service|petrol)\s+station)\b/i;
+  function shortStationName(name) {
+    const n = String(name || '').trim();
+    const m = n.match(/^(.+?)\s+-\s+(.+)$/) || n.match(/^(.+?)\s*\(([^()]+)\)$/);
+    return m && DEALER_RE.test(m[2]) && m[1].trim().length >= 3 ? m[1].trim() : n;
+  }
   // Road note 82: a station's Google address, shortened for one line. Drops the trailing "Malaysia", the state when a
-  // "NNNNN City" part names the city, and leading parts that are the station's name, hold the brand or are a bare number.
-  // Never returns empty when the address had a part: the last part stays.
+  // "NNNNN City" part names the city, and leading parts that are the station's name or a bare number. Never returns empty when the
+  // address had a part: the last part stays.
+  // Road note 110 (block 6): a comma between two digits does not split ("4,5 Mile"); every part holding the brand goes, wherever it
+  // sits in front, and a part that repeats an earlier one goes ("Caltex, 5906, Batu 6 1/2, Caltex, 5906, …"); a plus code ("H3HF+8C") goes;
+  // a stray "<place>. NNNNN <state>" part goes (the full stop is needed); a part that is only a road word ("Jalan") goes. A later
+  // part goes for the brand only when it starts with it ("Caltex, 5906" again), never "Jalan Caltex". When every part would go, the
+  // old rules run on the whole address.
   const STATE_RE = /^(wilayah persekutuan( kuala lumpur| putrajaya| labuan)?|federal territory of (kuala lumpur|putrajaya|labuan)|kuala lumpur|putrajaya|labuan|selangor|selangor darul ehsan|johor|johor darul ta'zim|kedah|kelantan|melaka|malacca|negeri sembilan|pahang|perak|perlis|pulau pinang|penang|sabah|sarawak|terengganu)$/i;
+  const PLUS_RE = /^[23456789cfghjmpqrvwx]{4,8}\+[23456789cfghjmpqrvwx]{2,3}(\s+|$)/i;
+  const ROAD_WORD_RE = /^(jalan|jln|lorong|persiaran|lebuh|lebuhraya)$/i;
+  // Commas split parts, except in "4,5 Mile" (a digit, a comma, then one or two digits and a non-digit).
+  function splitParts(addr) {
+    const raw = String(addr || '').split(',');
+    const out = [];
+    raw.forEach((x) => {
+      if (out.length && /\d$/.test(out[out.length - 1]) && /^\d{1,2}(\D|$)/.test(x)) out[out.length - 1] += ',' + x;
+      else out.push(x);
+    });
+    return out.map((x) => x.trim()).filter(Boolean);
+  }
   function cleanAddress(addr, name, brand) {
-    let parts = String(addr || '').split(',').map((x) => x.trim()).filter(Boolean);
+    let parts = splitParts(addr);
     if (parts.length > 1 && /^malaysia$/i.test(parts[parts.length - 1])) parts.pop();
+    const nm = String(name || '').trim().toLowerCase(), br = String(brand || '').trim().toLowerCase();
+    const brandWord = br ? new RegExp('^' + br.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\b|$)', 'i') : null;
+    const seen = new Set();
+    let lead = true;
+    const kept = [];
+    parts.forEach((x0) => {
+      const x = x0.replace(PLUS_RE, '').trim(); // a plus code in front of a place keeps the place
+      const lx = x.toLowerCase();
+      if (!x || ROAD_WORD_RE.test(x)) return;
+      const m = x.match(/\.\s+\d{5}\s+(.+)$/); // "Petaling. 47000 Selangor Darul Ehsan"
+      if (m && STATE_RE.test(m[1].trim())) return;
+      if (br && (lead ? lx.includes(br) : brandWord.test(x))) return; // in front: any part holding the brand; later: one starting with it
+      if (seen.has(lx)) return;
+      seen.add(lx); kept.push(x); lead = false;
+    });
+    if (kept.length) parts = kept;
     const pc = parts.findIndex((x) => /^\d{5}\s+\S/.test(x));
     if (pc >= 0) parts = parts.slice(0, pc + 1).concat(parts.slice(pc + 1).filter((x) => !STATE_RE.test(x)));
-    const nm = String(name || '').trim().toLowerCase(), br = String(brand || '').trim().toLowerCase();
     while (parts.length > 1) {
       const x = parts[0], lx = x.toLowerCase();
       if (/^\d+[a-z]?$/i.test(x) || lx === nm || (br && lx.includes(br))) parts.shift(); else break;
@@ -519,6 +626,6 @@
     ON_SIDE_KM, ON_SIDE_MIN, sideOf, onSide, groupRows, sideRankKey, SEARCHED_KM, SEARCHED_DAYS, unsearched, addSearched,
     pointSegKm, offRoadKm, alongPoints, thinShape, roadStore, offKmOf, estAddedOff, MAX_FUEL_ROWS, FUEL_EXTRA_REQUESTS,
     haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText, estAddedMin, rankByAdded,
-    searchBudget, searchRecord, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, stationsOfBrand, mapLimit,
+    searchBudget, searchRecord, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, LIST_AT, LIST_KM, LIST_BY_PLACE, shortStationName, officialList, listMatch, onList, CLEAN_FLAG_LIST, cleanStationsOnceList, stationsOfBrand, mapLimit,
   };
 });

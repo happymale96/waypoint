@@ -464,6 +464,12 @@ button.wa-big.sum-send { margin-top: 10px; }
 .card.job .job-l1 { font-size: 15px; font-weight: 700; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.job .job-l2 { color: var(--muted); font-size: 14px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card.job .job-l2 .job-notes { font-size: inherit; }
+/* road note 118: on his own collection lines, the part number and sizes after the short item */
+.item-code { color: var(--text); font-weight: 700; }
+.ob-name .item-code { color: var(--collect-ink); font-weight: 800; }
+/* road note 118: a collect line with the full item stays one line on the Route card (no card grows a line) */
+.act.collect { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.act.collect.has-contact .act-t, .act.collect.has-pills .act-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card.job .job-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; margin-left: 0; max-width: none; }
 .card.job .job-actions .pill { flex: 0 1 auto; }
 .card.job .job-actions .icon-btn { flex: none; width: 40px; height: 40px; min-height: 40px; }

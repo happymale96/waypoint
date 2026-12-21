@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '12486480'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '19131fd6'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -218,6 +218,8 @@
   async function runFuelStationsClean() {
     const r = await Fuel.cleanStationsOnce(WPStore, fuelBrand());
     if (r) S.fuelStations = r.list;
+    const r2 = await Fuel.cleanStationsOnceList(WPStore, fuelBrand()); // 21 Dec: offices / workshops out, every entry marked against Caltex's own list
+    if (r2) S.fuelStations = r2.list;
   }
   const dwellToastText = (r) => 'Updated: ' + r.suppliers + ' supplier places to 10 min, ' + r.customers + ' customer places to 30 min, ETA padding to 10 min';
   // An active plan: the stops not done take the new place dwell; the next re-time (existing path) moves the times. The order is kept.
@@ -777,7 +779,7 @@
       : it.from ? 'from ' + dName(it.from) + (when ? ' · ' + when : '') : (it.kind === 'inhand' ? 'in hand' : '');
     const sub = [src, it.to ? '→ ' + dName(it.to) : ''].filter(Boolean).join(' ');
     return h('div', { class: 'ob-row', 'data-kind': it.kind },
-      h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, si(it.item) || '(item)'), sub ? h('div', { class: 'muted ob-sub' }, sub) : null),
+      h('div', { class: 'ob-text' }, h('div', { class: 'ob-name' }, (it.item && (it.kind === 'inhand' ? si(it.item) : fullNode(it.item))) || '(item)'), sub ? h('div', { class: 'muted ob-sub' }, sub) : null), // road note 118: full
       boardBtns(it));
   }
   // Handed in (an invoice line): ONLY from his tap; it leaves With you, Undo puts it back
@@ -1245,11 +1247,14 @@
     // road note 100 (17 Dec): a job from Notion shows the item only (also a job accepted before the rule; the stored text is kept)
     const io0 = (t) => (j.notionPageId ? Notion.itemOnly(t, j.deliveryPlaceId && S.places[j.deliveryPlaceId] ? S.places[j.deliveryPlaceId].name : '') : t);
     const io = (t) => si(io0(t));
-    const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? siList(pk.map((p) => io0(String(p.item || '').trim()))).filter(Boolean).join(', ') : io(String(j.inHandItem || '').trim());
+    // road note 118: a job with a pickup is a collection line: the full item; an in-hand job is a delivery: the short form
+    const items = j.errandPlaceId ? (dw != null ? dw + ' min there' : '') : pk.length ? pk.map((p) => io0(String(p.item || '').trim())).filter(Boolean).map(fullNode).reduce((a, x) => (a.length ? a.concat([', ', x]) : [x]), []) : io(String(j.inHandItem || '').trim());
     const win = JobEdit.winLine(j, Clock.hmText); // "after 2:00 pm · before 4:00 pm"; a Collect window: "collect after 2:00 pm" (road note 83)
     const aft = JobEdit.afterLine(j, (id) => dName(pName(id))); // "collect after Camozzi, Autolub"
     const carried = j.carriedFrom ? 'Carried from ' + DayLog.fmtDate(j.carriedFrom) + (j.carryReason ? ' · ' + j.carryReason : '') : '';
-    const bits = [[items, 'items'], [aft, 'after-line'], [win, 'win'], [j.notes, 'job-notes'], [carried, 'job-notes carried']].filter((x) => x[0]);
+    // road note 118: on a collection row the time window comes first, so a long full item cannot push it off the row
+    const bits = (pk.length && !j.errandPlaceId ? [[win, 'win'], [items, 'items'], [aft, 'after-line']] : [[items, 'items'], [aft, 'after-line'], [win, 'win']])
+      .concat([[j.notes, 'job-notes'], [carried, 'job-notes carried']]).filter((x) => x[0] && (!Array.isArray(x[0]) || x[0].length));
     const line2 = [];
     bits.forEach(([t, c], n) => { if (n) line2.push(' · '); line2.push(h('span', { class: c }, t)); });
     const main = h('div', { class: 'job-main', role: 'button', tabindex: '0', onclick: editIt, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editIt(); } } },
@@ -2609,6 +2614,26 @@
   function deliverItem(a) { return si(deliverRaw(a)); }
   function si(t) { return Notion.shortItem(t); }
   const siList = (arr) => Notion.shortItems(arr);
+  // Road note 118 (21 Dec): his own collection lines (Plan rows of a job with a pickup, the Route card's collect line, the With you
+  // rows) show the full item - part numbers and sizes - so he knows what to ask for at the counter. FULL_STYLE (his pick):
+  // 'C' = the short item, then what the short form leaves out in bold (span.item-code); 'A' = the full text as it is.
+  // (his pick 21 Dec: C) the item as typed, with the part numbers and sizes the short form leaves out in bold where they stand
+  // (Notion.itemMarks; an invoice number and a company before the quantity still go), so each code stays beside its own item.
+  function fullNode(t) {
+    const marks = Notion.itemMarks(t);
+    if (!marks.length) return '';
+    if (!marks.some((m) => m.cut)) return marks.map((m) => m.w).join(' ');
+    const out = [];
+    marks.forEach((m, i) => {
+      if (i) out.push(' ');
+      if (!m.cut) { out.push(m.w); return; }
+      const mk = /[,;]$/.test(m.w) ? m.w.slice(-1) : ''; // a comma stays plain, after the bold code
+      out.push(h('b', { class: 'item-code' }, mk ? m.w.slice(0, -1) : m.w));
+      if (mk) out.push(mk);
+    });
+    // join the plain runs back into text nodes
+    return out.reduce((a, x) => { if (typeof x === 'string' && typeof a[a.length - 1] === 'string') a[a.length - 1] += x; else a.push(x); return a; }, []);
+  }
   function stopMessage(stop, shiftMs) {
     const place = S.plan.ctx.places[stop.placeId] || S.places[stop.placeId];
     const items = siList(stop.actions.filter((a) => a.kind === 'deliver').map(deliverRaw)).filter(Boolean).join(', ');
@@ -2786,9 +2811,10 @@
     if (!pills.length || !lines.length) return pills;
     const l0 = lines[0];
     const tail = l0.querySelector('.contact-tail');
-    const text = l0.querySelector('.act-t') ? l0.querySelector('.act-t').textContent : l0.textContent;
+    if (tail) tail.remove();
+    const kids = Array.from((l0.querySelector('.act-t') || l0).childNodes); // road note 118: the bold code is kept
     const cls = l0.className.split(' ').filter((c) => c && c !== 'has-contact').join(' ');
-    lines[0] = h('div', { class: cls + ' has-pills' }, h('span', { class: 'act-t' }, text), tail, h('span', { class: 'act-pills' }, pills));
+    lines[0] = h('div', { class: cls + ' has-pills' }, h('span', { class: 'act-t' }, kids), tail, h('span', { class: 'act-pills' }, pills));
     return [];
   }
   function previewCard(stop, i, pv) { // the stop card's own layout (same lines), every control disabled
@@ -2799,11 +2825,11 @@
     const line = (cls, t) => h('div', { class: 'act ' + cls }, t);
     const pkT = siList(ofKind('pickup').map((a) => a.item)), dlT = siList(ofKind('deliver').map((a) => a.item || ((jobOf(a.jobId) || {}).inHandItem)));
     const lines = [].concat(
-      ofKind('pickup').map((a, k) => line('collect', (pkT[k] || 'items') + ' → ' + dName(customerOf(a)))),
+      ofKind('pickup').map((a, k) => line('collect', [a.item ? fullNode(a.item) : (pkT[k] || 'items'), ' → ' + dName(customerOf(a))])),
       ofKind('deliver').map((a, k) => line('deliver', dlT[k] || '—')),
       ofKind('errand').map((a) => line('errand', a.item || 'Errand')));
     const contactName = String(((S.places[baseId(stop.placeId)] || place || {}).contactName) || '').trim();
-    if (contactName && lines.length) { const l0 = lines[0]; lines[0] = h('div', { class: l0.className + ' has-contact' }, h('span', { class: 'act-t' }, l0.textContent), h('span', { class: 'muted contact-tail' }, ' · ' + contactName)); }
+    if (contactName && lines.length) { const l0 = lines[0]; lines[0] = h('div', { class: l0.className + ' has-contact' }, h('span', { class: 'act-t' }, Array.from(l0.childNodes)), h('span', { class: 'muted contact-tail' }, ' · ' + contactName)); }
     const pills = [];
     if (stop.detour) pills.push(h('span', { class: 'pill detour' }, 'DETOUR'));
     if (stop.closedWarning) pills.push(h('span', { class: 'pill closed' }, 'CLOSED'));
@@ -2958,7 +2984,7 @@
     // road note 106: one stop's items are shortened together, so two that differ only by a code keep their full text
     const pkT = siList(ofKind('pickup').map((a) => a.item)), dlT = siList(ofKind('deliver').map((a) => deliverRaw(a)));
     const lines = [].concat(
-      ofKind('pickup').map((a, k) => line('collect', (pkT[k] || 'items') + ' → ' + dName(customerOf(a)))),
+      ofKind('pickup').map((a, k) => line('collect', [a.item ? fullNode(a.item) : (pkT[k] || 'items'), ' → ' + dName(customerOf(a))])),
       ofKind('deliver').map((a, k) => line('deliver', dlT[k] || '—')),
       ofKind('errand').map((a) => line('errand', a.item || 'Errand')));
     // the place's contact name: small muted text at the end of the card's second line (the first job line), " · " before it,
@@ -2966,7 +2992,7 @@
     const contactName = String(((S.places[baseId(stop.placeId)] || place || {}).contactName) || '').trim();
     if (contactName && lines.length) {
       const l0 = lines[0];
-      lines[0] = h('div', { class: l0.className + ' has-contact' }, h('span', { class: 'act-t' }, l0.textContent), h('span', { class: 'muted contact-tail' }, ' · ' + contactName));
+      lines[0] = h('div', { class: l0.className + ' has-contact' }, h('span', { class: 'act-t' }, Array.from(l0.childNodes)), h('span', { class: 'muted contact-tail' }, ' · ' + contactName));
     }
     const pills = [];
     if (stop.detour) pills.push(h('span', { class: 'pill detour' }, 'DETOUR'));
@@ -3188,7 +3214,7 @@
       const jobs = {}; // the jobs as they are NOW (a pickup's done flag is set by DONE at that pickup): Reached.canAutoReach
       ((P.ctx && P.ctx.jobs) || []).forEach((j) => { jobs[j.id] = j; });
       S.jobs.forEach((j) => { jobs[j.id] = j; });
-      // within the Auto-Reached distance AND still (below 1.4 m/s, or no speed) for 25 s; never while he is within the distance of a stop he
+      // within the Auto-Reached distance AND still (below 1.4 m/s, or no speed) for 20 s; never while he is within the distance of a stop he
       // reached and has not marked DONE: Reached.autoReachStep (item 62). The Reached time is when he stopped (step.at).
       const step = Reached.autoReachStep(S.arTrack, fix, stops, { enabled: S.settings.autoReach !== false, visible: document.visibilityState === 'visible' || Native.bg.running(), now: Date.now(), jobs, radiusM: Reached.radiusOf(S.settings.autoReachM) });
       S.arTrack = step.track;
@@ -4828,7 +4854,7 @@
           const run = await Fuel.mapLimit(targets, 5, async (pt) => {
             const res = await Providers.searchGoogle(brand, s.googleKey, bumpPlacesCalls, { bias: { lat: pt.lat, lng: pt.lng, radius: FUEL_RADIUS_M } });
             asked.push(pt); stages.found += res.length;
-            const kept = res.filter((r) => Fuel.nameHasBrand(r.name, brand) && Fuel.isStationName(r.name, brand));
+            const kept = res.filter((r) => Fuel.listMatch(r, brand) || (Fuel.nameHasBrand(r.name, brand) && Fuel.isStationName(r.name, brand))); // a listed station whatever its name (21 Dec)
             stages.afterFilter += kept.length;
             kept.forEach((r) => found.push({ placeId: r.id || ('ll:' + llKey(r)), name: r.name, address: r.address, lat: r.lat, lng: r.lng, brand }));
           }, (d, n) => { status.textContent = 'Searching ' + d + ' of ' + n + '…'; }, () => cancelled);
@@ -4881,7 +4907,7 @@
           const k = sorted.indexOf(c), on = k === cur;
           return h('div', { class: 'fuel-row' + (on ? ' sel' : ''), 'data-k': String(k) },
             h('button', { class: 'fuel-pick', 'aria-pressed': on ? 'true' : 'false', onclick: () => { if (cur !== k) { cur = k; lg.cur = k; lg.taps++; draw(); } } },
-              h('span', Object.assign({ class: 'fuel-nm' }, on ? { id: 'fuelName' } : {}), c.station.name),
+              h('span', Object.assign({ class: 'fuel-nm' }, on ? { id: 'fuelName' } : {}), Fuel.shortStationName(c.station.name)),
               h('span', Object.assign({ class: 'fuel-dt muted' }, on ? { id: 'fuelDetour' } : {}), detailOf(c))),
             h('a', { class: 'btn small fuel-map', href: gmapsUrl(null, c.b, [c.station]), target: '_blank', rel: 'noopener', 'aria-label': 'Open in Google Maps' }, '\u{1F5FA}\uFE0E'));
         };
@@ -4947,7 +4973,7 @@
     const rin = reachedInline(stop, i); // shares the card's address line (no extra row)
     const addr = Fuel.cleanAddress(place.address, place.name, fuelBrand()); // road note 82
     return h('div', { class: 'card stop fuel' + (rin ? ' reached' : '') },
-      h('div', { class: 'stop-head' }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'nm' }, dName(place.name)), h('span', { class: 'pill fuel' }, 'FUEL'), h('span', { class: 'times' }, fmt(stop.arriveAt) + estMark(curEst.stops.has(stop.placeId)))),
+      h('div', { class: 'stop-head' }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'nm' }, dName(Fuel.shortStationName(place.name))), h('span', { class: 'pill fuel' }, 'FUEL'), h('span', { class: 'times' }, fmt(stop.arriveAt) + estMark(curEst.stops.has(stop.placeId)))),
       addr || rin ? h('div', { class: 'muted fuel-addr' }, addr || '', addr && rin ? ' · ' : '', rin) : null,
       h('div', { class: 'stop-btns' }, btns));
   }

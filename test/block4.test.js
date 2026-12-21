@@ -32,10 +32,10 @@ eq(S('Please do 1000 labels'), 'Please do 1000 labels', 'DO / PO are not cut');
 eq(S('Invoice: Acme Trading'), 'Invoice: Acme Trading', 'an invoice line with no number stays');
 
 console.log('Part 3. Words before the quantity');
-eq(S('Acme Hardware Ms Ann 1 pc Stand Fan 26”'), '1 pc Stand Fan 26”', 'company + contact (note 100 rule)');
+eq(S('Acme Hardware Ms Ann 1 pc Stand Fan 26”'), '1 pc Stand Fan', 'company + contact (note 100 rule); the size goes (road note 118)');
 eq(S('Acme Electrical & Hardware 6 pcs Fan'), '6 pcs Fan', 'company word before the quantity');
 eq(S('Festo 1 pc Cylinder Seal Kit'), '1 pc Cylinder Seal Kit', 'block 5: a brand before the quantity goes when an item word follows');
-eq(S('Motor 2 unit 3HP TECO AEEF'), 'Motor 2 unit 3HP TECO AEEF', 'the item before the quantity stays');
+eq(S('Motor 2 unit 3HP TECO AEEF'), 'Motor 2 unit TECO AEEF', 'the item before the quantity stays; 3HP goes (road note 118)');
 eq(S('Zenko 1 pc Festo Cylinder ABC-50-40-PPV-A (123456) Inv12002'), '1 pc Festo Cylinder', 'block 5: a handler word before the quantity goes; code, order number and invoice go');
 eq(S('Zenko 1 pc Festo ABC-50-40-PPV-A'), 'Zenko 1 pc Festo', 'block 5: one plain word after the quantity: nothing before it is cut (it may be the item); the code goes');
 eq(S('Servo drive 1 unit Acme'), 'Servo drive 1 unit Acme', 'block 5: the item before the quantity stays (cold reviews 18 Dec)');
@@ -54,28 +54,28 @@ eq(S('SMC 2 pcs air cylinder CDX2B32-20DZ'), '2 pcs air cylinder', 'block 5: bra
 eq(S('Mitsubishi Q99XYZCPU'), 'Mitsubishi', 'block 5: one plain word stays: the code goes');
 eq(S('Q99XYZCPU'), 'Q99XYZCPU', 'block 5: a text that is only a code is left as it is');
 eq(S('AFTER 8AM Zenko 2 pcs SMC Valve SY5120'), 'AFTER 8AM 2 pcs SMC Valve', 'block 5: AFTER x stays at the front, the handler before the quantity goes');
-eq(S('Acme Hardware Sdn Bhd 1 pc Stand Fan 26in'), '1 pc Stand Fan 26in', 'block 5: sizes stay');
+eq(S('Acme Hardware Sdn Bhd 1 pc Stand Fan 26in'), '1 pc Stand Fan', 'road note 118: sizes go (block 5 kept them)');
 eq(S('Cylinder Seal Kit 1 pc'), 'Cylinder Seal Kit 1 pc', 'block 5: a quantity at the end cuts nothing');
 eq(Notion.shortItems(['1 pc Bearing NSK7205', '1 pc Bearing NSK7206']), ['1 pc Bearing', '1 pc Bearing'], 'block 5: look-alike items read the same');
 eq(S('Q99XYZCPU'), 'Q99XYZCPU', 'code only: kept');
 eq(S('Fotek'), 'Fotek', 'one word: as it is');
-eq(Notion.shortItems(['SKF Bearing 6204-2RS', 'SKF Bearing 6205-2RS', '1 pc Acmeflow Regulator X174BRP']), ['SKF Bearing 6204-2RS', 'SKF Bearing 6205-2RS', '1 pc Acmeflow Regulator'], 'items with different sizes keep their sizes');
+eq(Notion.shortItems(['SKF Bearing 6204-2RS', 'SKF Bearing 6205-2RS', '1 pc Acmeflow Regulator X174BRP']), ['SKF Bearing', 'SKF Bearing', '1 pc Acmeflow Regulator'], 'road note 118: look-alikes read the same (bearing codes go); the full text is on his collection lines');
 
-console.log('Part 5. Sizes, units, ranges, materials, standards and times stay');
-eq(S('PVC Rigid Hose Grey 5M ID63mm'), 'PVC Rigid Hose Grey 5M ID63mm', '5M, ID63mm');
-eq(S('1 pc Stand Fan 26”'), '1 pc Stand Fan 26”', '26 inch');
-eq(S('24VDC relay M8'), '24VDC relay M8', '24VDC, M8');
-eq(S('Fuse 6.3x32mm 4A'), 'Fuse 6.3x32mm 4A', 'fuse size and rating');
-eq(S('Cable 4C x 2.5mm2 100m'), 'Cable 4C x 2.5mm2 100m', 'cable size');
-eq(S('Pressure gauge 0-10bar 63mm'), 'Pressure gauge 0-10bar 63mm', 'a range');
-eq(S('Sensor PNP 3-wire 10-30VDC'), 'Sensor PNP 3-wire 10-30VDC', '3-wire, a voltage range');
-eq(S('Ball valve 1/2" SS304'), 'Ball valve 1/2" SS304', 'material');
+console.log('Part 5. Road note 118: sizes, units and ranges go; standards, materials, names and times stay');
+eq(S('PVC Rigid Hose Grey 5M ID63mm'), 'PVC Rigid Hose Grey 5M', 'ID63mm goes, the 5M length stays');
+eq(S('1 pc Stand Fan 26”'), '1 pc Stand Fan', '26 inch goes');
+eq(S('24VDC relay M8'), 'relay', '24VDC, M8 go');
+eq(S('Fuse 6.3x32mm 4A'), 'Fuse', 'fuse size and rating go');
+eq(S('Cable 4C x 2.5mm2 100m'), 'Cable 100m', 'cable size goes, with its x; the 100m length stays');
+eq(S('Pressure gauge 0-10bar 63mm'), 'Pressure gauge', 'a range goes');
+eq(S('Sensor PNP 3-wire 10-30VDC'), 'Sensor PNP', '3-wire, a voltage range go');
+eq(S('Ball valve 1/2" SS304'), 'Ball valve SS304', 'the size goes, the material stays');
 eq(S('USB to RS232 cable'), 'USB to RS232 cable', 'RS232');
 eq(S('CAT6 UTP cable'), 'CAT6 UTP cable', 'CAT6');
 eq(S('PT100 sensor probe'), 'PT100 sensor probe', 'PT100');
-eq(S('Fitting PT1/4 x 8mm'), 'Fitting PT1/4 x 8mm', 'thread size');
+eq(S('Fitting PT1/4 x 8mm'), 'Fitting', 'thread size goes');
 eq(S('WD-40 spray can 2 cans'), 'WD-40 spray can 2 cans', 'WD-40');
-eq(S('Filter element 10micron'), 'Filter element 10micron', 'micron');
+eq(S('Filter element 10micron'), 'Filter element', 'micron goes');
 eq(S('BEFORE 10am Gas spring'), 'BEFORE 10am Gas spring', 'a time');
 
 console.log('Part 6. Blank and plain');
@@ -105,16 +105,18 @@ eq(/X174BRP/.test(csv), true, 'the CSV rows keep the stored text');
 console.log('Part 8. Second review cases');
 eq(S('Regulator AB20-02BG-A, Filter AF20-02-A'), 'Regulator, Filter', 'a cut code keeps its comma');
 eq(S('SMC cylinder CDX2B32-20D 2 pcs'), 'SMC cylinder 2 pcs', 'quantity at the end: words before it counted');
-eq(S('Omron relay MX2N 24VDC 2 pcs'), 'Omron relay 24VDC 2 pcs', 'quantity at the end, a voltage kept');
+eq(S('Omron relay MX2N 24VDC 2 pcs'), 'Omron relay 2 pcs', 'quantity at the end stays, the voltage goes');
 eq(S('1 pc Acmeflow regulator 17104A'), '1 pc Acmeflow regulator', 'five digits + a letter is a part number');
-eq(S('Filter element 10um P/N 937399Q'), 'Filter element 10um', 'a "P/N" label goes with its number');
+eq(S('Filter element 10um P/N 937399Q'), 'Filter element', 'a "P/N" label goes with its number; 10um goes');
 eq(S('Cylinder seal kit for CDX2B32-20D'), 'Cylinder seal kit', 'block 5: a code after "for" goes with the word');
 eq(S('Acme regulator (Inv 12001, 12002)'), 'Acme regulator', 'a list of invoice numbers in brackets');
 eq(S('Inv. No. 12001 Pump seal'), 'Pump seal', '"Inv. No."');
 eq(S('Signed DO - Tech2000 Engineering Works'), 'Signed DO - Tech2000 Engineering Works', 'a Signed DO line is left alone');
 eq(S('Invoice: Tech2000 Trading'), 'Invoice: Tech2000 Trading', 'an invoice line is left alone');
-['DC24V relay coil', 'AC220V contactor', 'Hose 1/4"x10m', 'Pipe 110mmx300m', 'Cable 1.5mm² 100m', 'Fuse 10A250VAC', 'Aux contact 1NO1NC', 'Oil 10W40', 'Oil VG68', 'Box IP65', 'Bearing 6204ZZ', 'Bearing 6204-2RS', 'Contactor 32A']
+['Fuse 10A250VAC', 'Aux contact 1NO1NC', 'Oil 10W40', 'Oil VG68', 'Box IP65']
   .forEach((x) => eq(S(x), x, 'kept: ' + x));
+[['DC24V relay coil', 'relay coil'], ['AC220V contactor', 'contactor'], ['Hose 1/4"x10m', 'Hose'], ['Pipe 110mmx300m', 'Pipe'], ['Cable 1.5mm² 100m', 'Cable 100m'], ['Grease 5kg', 'Grease 5kg'], ['20L Hydraulic Oil VG68', '20L Hydraulic Oil VG68'], ['3M Tape', '3M Tape'], ['Battery 12V 7Ah', 'Battery'], ['Bearing 6204ZZ', 'Bearing'], ['Bearing 6204-2RS', 'Bearing'], ['Contactor 32A', 'Contactor'], ['3 invoice do', '3 invoice do'], ['Please do 1000 labels', 'Please do 1000 labels'], ['10 pcs Switch & 100 pcs Nozzle', '10 pcs Switch & 100 pcs Nozzle']]
+  .forEach(([x, y]) => eq(S(x), y, 'road note 118: ' + x + ' -> ' + y));
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

@@ -276,9 +276,75 @@
     // block 5 (his words 18 Dec 02:34, "most general terms"): a part code always goes while one plain word stays
     // ("Mitsubishi Q26UDEHCPU" -> "Mitsubishi"); a text that is only codes is left as it is
     if (cut.some(Boolean) && siPlain(kept) >= 1) t = kept.join(' ');
+    t = sizeCut(t);
     t = t.replace(/\s+([,;])/g, '$1').replace(/\s+(?:p\/n|part no\.?)[,;]?$/i, '').replace(/[\s,;&\-\u2013]+$/, '').replace(/^[\s,;&\-\u2013]+/, '').trim();
     return t || orig;
   }
+  // Road note 118 (21 Dec, his design): what anyone but him reads, and his delivery lines, is quantity + brand + item - sizes,
+  // units, ranges and standards go too ("2 pcs Gas Spring 350N 400mm" -> "2 pcs Gas Spring", "Stand Fan 26\u201d" -> "Stand Fan",
+  // "SS304 Hose 1/2\"" -> "Hose"). The quantity ("2 pcs", "10pcs") and a leading AFTER 8AM / BEFORE 10am stay. Only while one
+  // plain word stays; a lone "x" between two cut sizes goes with them. His collection lines show the full text (fullItem).
+  const SI_X = /^(?:x|\u00d7|-|~|to)$/i;
+  // a size has a unit or a mark ("400mm", "26\u201d", "1/2\"", "5.5kW", "7Ah", "M12", "6204ZZ"); a bare number ("3", "1000") may be a
+  // count and stays; standards and names stay ("RS232", "CAT6", "PT100", "SS304", "WD-40", "IP65", "VG68", "10W40", "1NO1NC")
+  // an amount the customer gets stays ("5kg", "20L", "100m", "5M" of hose), as does the brand 3M; a dimension or a rating goes
+  const SZ_AMOUNT = /^(?:\d+(?:[.,]\d+)?(?:kg|g|l|ml|ltr|m|mtr|km)|3m)$/i;
+  const SZ_KEEP = /^(?:ss|sus)\d{3}l?$|^cat\d[a-z]?$|^rs\d{3}$|^pt\d{2,4}$|^wd-?40$|^ip\d{2}k?$|^vg\d{2,3}$|^rg\d{1,3}$|^\d{1,2}w-?\d{2}$|^\d(?:no|nc)\d?(?:no|nc)?$/i;
+  const SZ_EXTRA = /^m\d{1,2}(?:x[\d.]+)?$|^\d+(?:-\d+)?(?:zz|rs|2rs|ddu|llu|nr)$|^\d+(?:\.\d+)?(?:ah|mah|wh|kwh|nm|n|kn|t|tons?|cfm|m3\/?h)$/i;
+  const isSize = (x) => { const w = siBare(x); return /\d/.test(w) && /[^\d.,\/]/.test(w) && !SI_TIME.test(w) && !SZ_KEEP.test(w) && !SZ_AMOUNT.test(w) && (SI_UNIT.test(w) || SZ_EXTRA.test(w)); };
+  // which words of t are sizes to cut: never a word of a leading AFTER x / URGENT, never a quantity (every one: "10pcs ... & 100pcs")
+  function sizeMarks(t) {
+    const toks = t.split(' ').filter(Boolean);
+    const keep = new Set();
+    let pos = 0;
+    const spans = toks.map((x) => { const i = t.indexOf(x, pos); pos = i + x.length; return [i, pos]; });
+    const lead = (t.match(LEAD_RE) || [''])[0];
+    spans.forEach(([a], i) => { if (a < lead.length) keep.add(i); });
+    [...t.matchAll(QTY_RE)].forEach((qm) => { const qa = qm.index + qm[1].length, qb = qa + qm[2].length; spans.forEach(([a, b], i) => { if (a < qb && b > qa) keep.add(i); }); });
+    const cut = toks.map((x, i) => !keep.has(i) && isSize(x));
+    toks.forEach((x, i) => { if (!cut[i] && !keep.has(i) && SI_X.test(siBare(x)) && i > 0 && i < toks.length - 1 && cut[i - 1] && cut[i + 1]) cut[i] = true; }); // "10 x 20mm"
+    return { toks, cut };
+  }
+  // Road note 118 (21 Dec, his design): what anyone but him reads, and his delivery lines, is quantity + brand + item - sizes,
+  // units, ranges go too ("2 pcs Gas Spring 350N 400mm" -> "2 pcs Gas Spring", "Stand Fan 26\u201d" -> "Stand Fan"). The quantities
+  // and a leading AFTER 8AM / BEFORE 10am stay. Only while one plain word stays. His collection lines show the full item (itemMarks).
+  function sizeCut(text) {
+    const t = String(text || '');
+    const { toks, cut } = sizeMarks(t);
+    if (!cut.some(Boolean)) return t;
+    const kept = [];
+    toks.forEach((x, i) => {
+      if (!cut[i]) { kept.push(x); return; }
+      const mark = /[,;]$/.test(x) ? x.slice(-1) : '';
+      if (mark && kept.length && !/[,;]$/.test(kept[kept.length - 1])) kept[kept.length - 1] += mark;
+    });
+    return siPlain(kept) >= 1 ? kept.join(' ') : t;
+  }
+  // Road note 118, style C (his pick 21 Dec): his own collection lines show the item as typed (an invoice number, and a company or
+  // handler before the quantity, still go - they are not what he asks for at the counter), with the part numbers and sizes that
+  // the short form leaves out marked cut: [{w, cut}] in order, so each code stays beside its item ("Regulator AB20-02BG-A, Filter
+  // AF20-02-A"). Nothing is marked when the short form keeps every word.
+  function itemMarks(text) {
+    const orig = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!orig) return [];
+    if (siLine(orig)) return [{ w: orig, cut: false }];
+    let t = orig.replace(SI_INV, '$1').replace(/\s+/g, ' ').trim();
+    if (siPlain(t.split(' ')) === 0) t = orig;
+    t = qtyCut(t) || t;
+    t = leadCut(t) || t;
+    const toks = t.split(' ');
+    let cut = toks.map((x) => siCode(x));
+    const n = toks.length;
+    if (cut[n - 1] && n > 1 && !cut[n - 2] && SI_JOIN.test(siBare(toks[n - 2])) && siPlain(toks.slice(0, n - 2).filter((x, i) => !cut[i])) >= 1) cut[n - 2] = true; // "Seal kit for X123ABC"
+    if (!(cut.some(Boolean) && siPlain(toks.filter((x, i) => !cut[i])) >= 1)) cut = toks.map(() => false);
+    const sm = sizeMarks(t);
+    const both = cut.map((c, i) => c || !!sm.cut[i]);
+    if (siPlain(toks.filter((x, i) => !both[i])) >= 1) cut = both;
+    return toks.map((w, i) => ({ w, cut: cut[i] }));
+  }
+  // Road note 118: his own collection lines (Plan, Route, With you) show the full item - part numbers and sizes - so he knows
+  // what to ask for at the counter; only spaces are tidied. The short form (shortItem) is everything else.
+  function fullItem(text) { return String(text == null ? '' : text).replace(/\s+/g, ' ').trim(); }
   function shortItems(list) {
     const full = (list || []).map((x) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim());
     // block 5 (18 Dec): look-alike items read the same ("bearings"); the full text stays in the edit sheet, Notion and the CSV
@@ -722,7 +788,10 @@
   // or — once End day carried it as an in-hand job — what it was before (prev, the remembered entry)
   function entryOf(j, ctx, cycle, prev) {
     const pk = j.pickups || [];
-    let got = j.status !== 'cancelled' && pk.some((p) => p && p.done && p.placeId !== ctx.office && (!cycle || msOf(p.doneAt) == null || msOf(p.doneAt) >= cycle));
+    // road note 114 (21 Dec): on a collect-and-send row (its status at Accept), fetching the item from the office IS the collection
+    // the row waits for (an IN OFFICE row): it writes the "to send" status as a supplier pickup does; other rows as before
+    const officeCounts = kindOf(baseOf(j)).kind === 'collectSend';
+    let got = j.status !== 'cancelled' && pk.some((p) => p && p.done && (officeCounts || p.placeId !== ctx.office) && (!cycle || msOf(p.doneAt) == null || msOf(p.doneAt) >= cycle));
     if (!got && !pk.length && j.inHandItem && j.carriedFrom && prev && prev.got) got = true;
     return { status: j.status || 'pending', errand: !!j.errandPlaceId, end: endOf(j, ctx), got };
   }
@@ -953,7 +1022,7 @@
     : state && state.lastErr ? "Notion: can't reach the relay" : state && state.lastOk ? 'Notion: connected' : 'Notion: not set up');
 
   return { RECORDS_MAX, CARDS_MAX, POLL_MS, emptyState, normaliseState, strip, norm, prefixOf, keysOfPlace, match, kindOf, officeOf, guessOf, sameRow,
-    itemOnly, qtyCut, shortItem, shortItems, changeOf, outcome, learn, rebuildLinks, merge, decline, undoDecline, settle, setPick, openCount, record, recordOf, lineOf, routeOfJob, itemOfJob,
+    itemOnly, qtyCut, shortItem, shortItems, sizeCut, fullItem, itemMarks, changeOf, outcome, learn, rebuildLinks, merge, decline, undoDecline, settle, setPick, openCount, record, recordOf, lineOf, routeOfJob, itemOfJob,
     cleanAddress, fetchChanges, statusLine, TOKEN_EVERY_MS, tokenDue, sendToken,
     WRITE_HOLD_MS, WRITE_LOG_MAX, emptyWrites, normaliseWrites, endOf, desiredOf, baseline, plan, applyWrite, ownRow, followBase, writeNote, endDayNotes, writeRow };
 });
