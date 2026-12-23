@@ -509,7 +509,7 @@ async function main() {
     await click('.card.stop.done button.send-group');
     await waitFor('document.getElementById("proofViewer") && document.querySelectorAll("#proofViewerList img").length === 1', 'Part 6: the photo viewer');
     const pv = await ev('(() => { const v = document.getElementById("proofViewer"); return { title: v.querySelector("h3").textContent, kinds: [...v.querySelectorAll("#proofViewerList img")].map((i) => i.dataset.kind), loaded: [...v.querySelectorAll("#proofViewerList img")].every((i) => /^blob:/.test(i.src)), btns: [...v.querySelectorAll("button")].map((b) => b.textContent) }; })()');
-    check(pv.title === 'Beta Customer' && pv.kinds.join() === 'item' && pv.loaded && pv.btns.join() === 'Delete this proof,Close', 'Part 6: SENT ✓ -> the viewer: the proof\'s photo, the "Delete this proof" link (block 30) and Close, nothing else', pv);
+    check(pv.title === 'Beta Customer' && pv.kinds.join() === 'item' && pv.loaded && pv.btns.join() === 'Delete this proof,SEND TO GROUP,Close', 'Part 6: SENT ✓ -> the viewer: the proof\'s photo, the "Delete this proof" link (block 30), SEND TO GROUP (road note 112) and Close, nothing else', pv);
     check(await ev('window.__shares.length') === 1 && (await proofs()).find((p) => p.id === p2.id).sentAt === sent1, 'Part 6: viewing shares nothing and changes nothing');
     await click('#proofViewerClose');
     await waitFor('!document.getElementById("proofViewer")', 'the viewer closed');

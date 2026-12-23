@@ -83,6 +83,17 @@
     return 'https://api.tomtom.com/routing/1/calculateRoute/' + ll(from) + ':' + ll(to) + '/json?key=' + encodeURIComponent(key) +
       '&travelMode=car&traffic=true&routeType=fastest&routeRepresentation=' + (shape ? 'polyline' : 'summaryOnly') + '&computeTravelTimeFor=all&departAt=' + encodeURIComponent(departParam(departAtMs, nowMs));
   }
+  // Road note 120: one short trip from > via > to, traffic off (only its length counts, and a jam must not send it another way), the
+  // car already pointing along its road at the start. The request shape tested on 23 Dec.
+  function hopUrl(from, via, to, heading, key) {
+    return 'https://api.tomtom.com/routing/1/calculateRoute/' + ll(from) + ':' + ll(via) + ':' + ll(to) + '/json?key=' + encodeURIComponent(key) +
+      '&travelMode=car&routeType=fastest&routeRepresentation=summaryOnly&traffic=false' + (heading != null ? '&vehicleHeading=' + Math.round(heading) : '');
+  }
+  // -> metres, or null when TomTom has no route for it
+  async function hopMetres(from, via, to, heading, key, onCount) {
+    try { return (await routeLeg(from, to, null, key, onCount, { url: hopUrl(from, via, to, heading, key) })).metres; }
+    catch (e) { if (e && e.kind === 'limit') throw e; return null; }
+  }
   // The request as TomTom sees it (from, to, departAt as sent): two calls with the same key get the same answer.
   const legKey = (from, to, departAtMs, nowMs) => ll(from) + ':' + ll(to) + '@' + departParam(departAtMs, nowMs);
   // -> {seconds, metres, typicalSeconds|null[, shape]}. departAtMs null / not in the future = "now".
@@ -93,7 +104,7 @@
   async function routeLeg(from, to, departAtMs, key, onCount, opts) {
     if (!key) throw new ProviderError('TomTom', 'API key missing — add it in Settings.');
     const wantShape = !!(opts && opts.shape);
-    const url = routeUrl(from, to, departAtMs, key, Date.now(), wantShape);
+    const url = (opts && opts.url) || routeUrl(from, to, departAtMs, key, Date.now(), wantShape);
     for (let attempt = 0; ; attempt++) {
       let res;
       // every attempt (a retry too) is a request START the limiter paces; the fetch itself is called only when it lets it
@@ -252,5 +263,5 @@
     return { seconds: r.m[0][1], metres: r.d[0][1], typicalSeconds: null };
   }
 
-  return { ProviderError, RETRY_MS, createLimiter, setLimiter, getLimiter, departParam, routeUrl, legKey, routeLeg, shapeOf, searchGoogle, tomtomMatrix, getMatrices, getMatricesOrEstimate, estimateMatrices, matrixLeg, clearCache, setTomTomHook };
+  return { ProviderError, RETRY_MS, createLimiter, setLimiter, getLimiter, departParam, routeUrl, hopUrl, hopMetres, legKey, routeLeg, shapeOf, searchGoogle, tomtomMatrix, getMatrices, getMatricesOrEstimate, estimateMatrices, matrixLeg, clearCache, setTomTomHook };
 });

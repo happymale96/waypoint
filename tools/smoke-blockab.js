@@ -83,7 +83,16 @@ const INIT = `(() => {
     }
     if (url.includes('api.tomtom.com')) {
       window.__calls.tomtom++;
-      if (url.includes('/calculateRoute/')) { // the Routing API: one leg per request, coordinates in the path
+      if (url.includes('/calculateRoute/')) { 
+        // road note 120: a hop (from : station : to) is its straight pieces long, plus W.hops' extra metres for that station; -1 = no route
+        const hp = url.split('/calculateRoute/')[1].split('/')[0].split(':').map((x) => ({ lat: +x.split(',')[0], lng: +x.split(',')[1] }));
+        if (hp.length === 3) {
+          window.__calls.hops = (window.__calls.hops || 0) + 1;
+          const hx = W && W.hops && W.hops.find((o) => km(o.at, hp[1]) < 0.2);
+          if (hx && hx.extra === -1) return new Response('{}', { status: 400 });
+          const hm = (km(hp[0], hp[1]) + km(hp[1], hp[2])) * 1000 + (hx ? hx.extra : 0);
+          return json({ routes: [{ summary: { travelTimeInSeconds: 120, lengthInMeters: Math.round(hm) } }] });
+        } // the Routing API: one leg per request, coordinates in the path
         const q = [0].concat(url.split('/calculateRoute/')[1].split('/')[0].split(/[,:]/).map(Number));
         const qa = { lat: +q[1], lng: +q[2] }, qb = { lat: +q[3], lng: +q[4] };
         const k = km(qa, qb);

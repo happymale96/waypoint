@@ -84,6 +84,15 @@ const INIT = `(() => {
       window.__calls.tomtom++;
       if (url.includes('/calculateRoute/')) { // the Routing API: one leg per request, coordinates in the path
         (window.__urls = window.__urls || []).push(url);
+        // road note 120: a hop (from : station : to) is its straight pieces long, plus W.hops' extra metres for that station; -1 = no route
+        const hp = url.split('/calculateRoute/')[1].split('/')[0].split(':').map((x) => ({ lat: +x.split(',')[0], lng: +x.split(',')[1] }));
+        if (hp.length === 3) {
+          window.__calls.hops = (window.__calls.hops || 0) + 1;
+          const hx = W && W.hops && W.hops.find((o) => km(o.at, hp[1]) < 0.2);
+          if (hx && hx.extra === -1) return new Response('{}', { status: 400 });
+          const hm = (km(hp[0], hp[1]) + km(hp[1], hp[2])) * 1000 + (hx ? hx.extra : 0);
+          return json({ routes: [{ summary: { travelTimeInSeconds: 120, lengthInMeters: Math.round(hm) } }] });
+        }
         const q = [0].concat(url.split('/calculateRoute/')[1].split('/')[0].split(/[,:]/).map(Number));
         const qa = { lat: +q[1], lng: +q[2] }, qb = { lat: +q[3], lng: +q[4] };
         const k = km(qa, qb);
@@ -313,6 +322,28 @@ async function main() {
     check(r4[0].sel && r4[0].name === 'Caltex Leg One Right', 'the first other row is picked', r4.map((r) => r.name + (r.sel ? '*' : '')));
     const sheet4 = await sheetText();
     check(!/null|undefined|NaN/.test(sheet4), 'the sheet prints no missing value');
+    await cancel();
+
+    console.log('5. road note 120: a left station he cannot turn into (its hop is 900 m longer) goes to Other stations');
+    await seedWorld(Object.assign({}, W, { hops: [{ at: A, extra: 900 }] }));
+    await staleStart();
+    await ev('window.__calls.hops = 0; window.__urls = []; true');
+    await openFuel();
+    const h5 = await heads(), r5 = await rows();
+    check(h5.join(' | ') === 'fuelOnSide:On your side (1) | fuelOther:Other stations (3)' && r5[0].name === 'Caltex Leg One Left', 'only the one he can turn into is on his side', { h5, r5: r5.map((r) => r.name) });
+    const hopU = (await ev('window.__urls')).filter((u) => u.split('/calculateRoute/')[1].split('/')[0].split(':').length === 3);
+    check((await ev('window.__calls.hops')) === 2 && hopU.length === 2 && hopU.every((u) => /traffic=false/.test(u) && /vehicleHeading=/.test(u)), 'one hop request each for the two left stations, traffic off', hopU);
+    await cancel();
+    const rec5 = (await searches()).slice(-1)[0], sA5 = rec5.shortlist.find((x) => x.name === 'Caltex Leg Zero Left');
+    check(sA5.side.on === false && sA5.side.by === 'tomtom' && sA5.side.extraKm > 0.85 && rec5.stages.hops === 2, 'record: not on, by TomTom, the extra km', sA5.side);
+    await staleStart();
+    await openFuel();
+    check((await ev('window.__calls.hops')) === 3 && (await heads()).join(' | ') === h5.join(' | '), 'the next search: B is remembered; A (its run-up is cut at his position) is asked again', await ev('window.__calls.hops'));
+    await cancel();
+    await seedWorld(Object.assign({}, W, { hops: [{ at: A, extra: -1 }, { at: B, extra: -1 }] }));
+    await staleStart();
+    await openFuel();
+    check((await heads()).join(' | ') === 'fuelOther:Other stations (4)', 'no answer from TomTom: all four are still listed, under Other stations', await heads());
     await cancel();
 
     check(page.logs.length === 0, 'no page errors', page.logs);

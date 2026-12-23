@@ -348,6 +348,30 @@ async function main() {
     const dEv = await ev('(() => { const d = WaypointDebug.S.days["2026-11-29"]; return d.events.filter((e) => e.type === "dropoff").length; })()');
     check(sC.status === 'handed' && sC.handedAt && !(await ev('!!(' + rowOf('Signed DO: Carrier International') + ')')) && /^Handed in/.test(hTo || '') && dEv === 0, 'Handed in: stored, the line leaves With you, the "Handed in · Undo" toast, no drop-off', { sC, hTo, dEv });
 
+    console.log('Road note 112: SEND TO GROUP in the viewer of a sent proof sends it all again, from step 1');
+    const sentD = (await proofOf('pD')).sentAt;
+    const viewD = async () => { await ev('(' + sendD + ').click()'); await waitFor('document.getElementById("proofViewerSend")', 'the viewer with SEND TO GROUP'); };
+    await ev('window.__shares = []; window.__shareReject = true; true');
+    await viewD();
+    if (process.env.SHOT) { await send('Emulation.setDeviceMetricsOverride', { width: 384, height: 800, deviceScaleFactor: 2, mobile: true }); await sleep(300); const im = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(process.env.SHOT, Buffer.from(im.data, 'base64')); await send('Emulation.clearDeviceMetricsOverride'); }
+    await click('#proofViewerSend');
+    await waitFor('window.__shares.length === 1 && !document.getElementById("proofViewer")', 'the share opened, the viewer closed');
+    await sleep(200);
+    check((await proofOf('pD')).sentAt === sentD && (await ev('(' + sendD + ').dataset.send')) === 'sent', 'backed out of the share sheet: still sent, nothing changed');
+    await ev('window.__shares = []; window.__shareReject = false; true');
+    await viewD();
+    await click('#proofViewerSend');
+    await waitFor('window.__shares.length === 1', 'step 1 again');
+    const again1 = await ev('window.__shares[0]');
+    check(again1.files && again1.files.length === 1 && /^Delivered: /.test(again1.text || ''), 'step 1 again: the first photo with the caption', again1);
+    await waitFor('document.getElementById("sendSheet") && document.getElementById("sendSheet").dataset.step === "2"', 'the step-2 sheet comes back');
+    check((await proofOf('pD')).sentAt == null, 'not sent until step 2 goes');
+    await click('#sendSheetGo');
+    await waitFor('window.__shares.length === 2', 'step 2 again');
+    const again2 = await ev('window.__shares[1]');
+    check(again2.files && again2.files.length === 1 && again2.text == null, 'step 2 again: the rest, no text', again2);
+    await waitFor('(' + sendD + ' || { dataset: {} }).dataset.send === "sent" && !document.getElementById("sendSheet")', 'sent again');
+
     console.log('Part 4: Delete this proof (D, from SENT ✓)');
     const u0 = await ev('Proof.usage()');
     await ev('(' + sendD + ').click()');

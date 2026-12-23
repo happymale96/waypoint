@@ -3,7 +3,7 @@
   'use strict';
 
   const APP_VERSION = '1.0.0';
-  const BUILD_STAMP = '19131fd6'; // written by tools/stamp-sw.js (content hash of the app shell)
+  const BUILD_STAMP = '76e94fa8'; // written by tools/stamp-sw.js (content hash of the app shell)
   const TYPES = ['factory', 'supplier', 'office', 'home', 'other'];
   const DEFAULT_DWELL = { factory: 30, supplier: 10, other: 10, office: 10, home: 0 };
 
@@ -82,6 +82,8 @@
     S.fuelStations = fm && Array.isArray(fm.list) ? fm.list : [];
     const fsl = await WPStore.get('meta', 'fuelSearched'); // block AD: where Google was already asked (60 days)
     S.fuelSearched = fsl && Array.isArray(fsl.list) ? fsl.list : [];
+    const fsd = await WPStore.get('meta', 'fuelSide'); // road note 120: TomTom's answers on which stations he can turn into (180 days)
+    S.fuelSide = fsd && Array.isArray(fsd.list) ? fsd.list : [];
     try { S.fuelLastSearch = (await WPStore.get('meta', 'fuelLastSearch')) || null; } catch (e) { S.fuelLastSearch = null; }
     try { const st = await WPStore.get('meta', 'scanTimes'); S.scanTimes = st && Array.isArray(st.list) ? st.list : []; } catch (e) { S.scanTimes = []; } // road note 85
     try { const pt = await WPStore.get('meta', 'proofTimes'); S.proofTimes = pt && Array.isArray(pt.list) ? pt.list : []; } catch (e) { S.proofTimes = []; } // block AG
@@ -3637,15 +3639,17 @@
       WPStore.set('meta', 'proofTimes', { list: S.proofTimes }).catch(() => {});
     } catch (e) { /* never block the send */ }
   }
-  function sendTap(id) {
+  // again (road note 112, the photo viewer's SEND TO GROUP): the whole send from step 1, also after it was marked sent - he may have
+  // discarded the message inside WhatsApp, which the phone cannot tell. Backed out: the proof stays as it was.
+  function sendTap(id, again) {
     const m = PF.meta.get(id);
     if (!m) return;
     let t0 = tnowP(); // block AG
-    if (Proof.extrasDue(m)) { sendExtras(m); return; } // Add photos after the send: only those files go
+    if (!again && Proof.extrasDue(m)) { sendExtras(m); return; } // Add photos after the send: only those files go
     const text = Proof.caption(m);
     const cached = PF.files.get(id);
     const two = !!S.settings.proofCaptionFirst;
-    const step = m.sendStep === 1 ? 1 : 0;
+    const step = !again && m.sendStep === 1 ? 1 : 0;
     const go = (files) => {
       const st = Proof.sendStep(files.length, two, step);
       if (st.copy) copyText(text).then((ok) => { if (ok) toast('Caption copied - paste it if WhatsApp shows none'); });
@@ -3667,6 +3671,7 @@
         const nx = Proof.afterShare(files.length, two, step, true);
         const p = (await Proof.getProof(id).catch(() => null)) || m;
         p.sendStep = nx.step; m.sendStep = nx.step;
+        if (again) { p.extraIds = []; m.extraIds = []; PF.extra.delete(id); if (!nx.sent) { p.sentAt = null; m.sentAt = null; } } // all photos go; step 2 is due again
         if (nx.sent) { p.sentAt = new Date().toISOString(); m.sentAt = p.sentAt; PF.files.delete(id); clearStep2(m); } // the rest went: its notification goes
         else { PF.files.set(id, files); delete p.laterAt; delete m.laterAt; } // tap 2 shares from memory, inside the tap; step 1 again: the sheet comes back
         await Proof.putProof(p).catch(() => {});
@@ -3675,7 +3680,7 @@
         if (!nx.sent && PF.sendSheet && PF.sendSheet.id === id) closeSendSheet(); // the step-1 sheet becomes the step-2 one
         if (S.tab === 'route') render();
         if (!nx.sent) step2Check(); // step 1 settled: step 2 of 2 (hidden now: when the page is visible again)
-      }).catch(() => { note(false); /* backed out: nothing changes (the same step; an open step-2 sheet stays) */ });
+      }).catch(() => { note(false); if (again && m.sentAt) clearStep2(m); /* backed out: nothing changes (the same step; an open step-2 sheet stays) */ });
     };
     if (cached || !(m.photoIds || []).length) { go(cached || []); return; } // inside the tap: share() runs before any await
     proofFiles(m).then(go).catch(() => banner('Could not read the photos on this phone', 'error'));
@@ -4201,7 +4206,10 @@
     sh.body.append(
       phs.length ? h('div', { class: 'pv-list', id: 'proofViewerList' }, phs.map(img)) : h('div', { class: 'muted' }, 'No photos on this phone for this delivery.'),
       del,
-      h('div', { class: 'sticky-actions' }, h('button', { id: 'proofViewerClose', type: 'button', onclick: close }, 'Close')));
+      h('div', { class: 'sticky-actions' },
+        m && m.state === 'done' && phs.length ? h('button', { class: 'wa-big', id: 'proofViewerSend', type: 'button', onclick: () => { close(); sendTap(id, true); } }, // road note 112: send again
+          h('img', { class: 'wa-glyph', src: WA_GLYPH, alt: '', 'aria-hidden': 'true' }), 'SEND TO GROUP') : null,
+        h('button', { id: 'proofViewerClose', type: 'button', onclick: close }, 'Close')));
   }
   // Delete this proof (confirmed in the viewer): the proof becomes void, its photos leave storage, its Signed DO line goes (unless
   // handed in), it leaves the Settings counts (Proof.usage counts done proofs only). The delivery's done record, its job and the
@@ -4630,6 +4638,7 @@
   let forgetAsk = false;
   const llKey = (p) => Number(p.lat).toFixed(5) + ',' + Number(p.lng).toFixed(5);
   const saveStations = () => WPStore.set('meta', 'fuelStations', { list: S.fuelStations });
+  const saveSide = () => WPStore.set('meta', 'fuelSide', { list: S.fuelSide || [] }).catch(() => {});
   const saveSearched = () => WPStore.set('meta', 'fuelSearched', { list: S.fuelSearched || [] }).catch(() => {});
   const fuelBrand = () => (S.settings.fuelBrand || '').trim() || 'Caltex';
   const fuelDwell = () => { const d = Number(S.settings.fuelDwellMin); return isFinite(d) && d >= 0 ? d : 7; };
@@ -4881,14 +4890,23 @@
       // now: in, out and (unless 4a already has it) the direct leg; the whole search stays within legs + 20 requests
       const offKm = (c) => Fuel.offKmOf(c, shapes);
       const addedMin = (c) => Fuel.estAddedOff(offKm(c), c.a, c.b, Budget.speedFor, Budget.ROAD_FACTOR);
-      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b, c) => { const r = await ttLeg(a, b, depOf(c ? c.a : a)); return r && r.seconds != null ? r.seconds / 60 : null; }, Fuel.MAX_FUEL_ROWS, Math.max(0, capReq - usedReq), { rankKey: (c) => Fuel.sideRankKey(c, shapes), known: legNow });
-      const infoOf = (c) => Fuel.sideOf(c.station, shapes[c.legIndex]);
-      const geoOn = new Set(cands.filter((c) => Fuel.sideRankKey(c, shapes) < 1e6).map((c) => c.station.placeId));
+      // road note 120: which of the left-and-near stations he can turn into and straight out of - his own answer, a kept one, or one
+      // short trip asked now (at most Fuel.MAX_HOPS, beside the cap above). Before the pricing, so a "no" takes no on-side place.
+      let hopReq = 0;
+      const vd = await Fuel.sideVerdicts(cands, shapes, S.fuelSide, (hop, st) => (cancelled ? null : Providers.hopMetres(hop.from, st, hop.to, hop.heading, s.tomtomKey, (n) => { hopReq += n; })), Date.now());
+      if (vd.log !== S.fuelSide) { S.fuelSide = vd.log; saveSide(); }
+      if (cancelled) return;
+      const vOf = (c) => vd.verdicts.get(c.station.placeId + '|' + c.legIndex) || null;
+      const okOf = (c) => { const v = vOf(c); return v ? v.ok : null; };
+      stages.hops = vd.asked; stages.hopsUnasked = vd.unasked;
+      const pick = await Fuel.realTimeShortlist(cands, estMin, async (a, b, c) => { const r = await ttLeg(a, b, depOf(c ? c.a : a)); return r && r.seconds != null ? r.seconds / 60 : null; }, Fuel.MAX_FUEL_ROWS, Math.max(0, capReq - usedReq), { rankKey: (c) => Fuel.sideRankKey(c, shapes, okOf), known: legNow });
+      const infoOf = (c) => { const i = Fuel.sideOf(c.station, shapes[c.legIndex]), v = vOf(c); return i ? Object.assign(i, v ? { ok: v.ok, by: v.by, extraKm: v.extraKm } : { ok: null }) : null; };
+      const geoOn = new Set(cands.filter((c) => Fuel.sideRankKey(c, shapes, okOf) < 1e6).map((c) => c.station.placeId));
       pick.sorted.forEach((c) => geoOn.delete(c.station.placeId));
-      stages.onSideUnpriced = geoOn.size; // stations on the left within 200 m that the 10-station limit left out
-      stages.shortlisted = pick.sorted.length; stages.timed = pick.sorted.filter((c) => c.detourMin != null).length; stages.requests = pick.requests + usedReq;
+      stages.onSideUnpriced = geoOn.size; // stations on his side that the 10-station limit left out
+      stages.shortlisted = pick.sorted.length; stages.timed = pick.sorted.filter((c) => c.detourMin != null).length; stages.requests = pick.requests + usedReq + hopReq;
       const grp = Fuel.groupRows(pick.sorted, infoOf);
-      lg.sorted = grp.on.concat(grp.other); lg.times = pick.times; lg.estAdded = addedMin; lg.offKm = offKm; lg.side = (c) => (c.info ? { side: c.info.side, alongKm: c.info.alongKm, on: grp.on.indexOf(c) >= 0 } : null);
+      lg.sorted = grp.on.concat(grp.other); lg.times = pick.times; lg.estAdded = addedMin; lg.offKm = offKm; lg.side = (c) => (c.info ? { side: c.info.side, alongKm: c.info.alongKm, on: grp.on.indexOf(c) >= 0, by: c.info.by, extraKm: c.info.extraKm } : null);
       saveStages();
       if (cancelled) return;
       const fzs = {};
@@ -4995,7 +5013,7 @@
     const forget = forgetAsk
       ? h('div', { class: 'row', id: 'forgetConfirm', style: 'margin-top:8px' }, h('span', { class: 'grow' }, 'Forget ' + n + ' remembered stations?'),
         h('button', { class: 'small', id: 'forgetNo', onclick: () => { forgetAsk = false; render(); } }, 'Cancel'),
-        h('button', { class: 'small danger', id: 'forgetYes', onclick: async () => { S.fuelStations = []; S.fuelSearched = []; fuelRun = null; await saveStations(); await saveSearched(); forgetAsk = false; toast('Stations forgotten'); render(); } }, 'Forget'))
+        h('button', { class: 'small danger', id: 'forgetYes', onclick: async () => { S.fuelStations = []; S.fuelSearched = []; S.fuelSide = []; fuelRun = null; await saveStations(); await saveSearched(); await saveSide(); forgetAsk = false; toast('Stations forgotten'); render(); } }, 'Forget'))
       : h('button', { id: 'forgetBtn', style: 'margin-top:8px', disabled: !n, onclick: () => { forgetAsk = true; render(); } }, 'Forget stations');
     return h('div', { class: 'card', id: 'fuelCard' }, h('h2', { style: 'margin-top:0' }, 'Fuel'),
       field('Fuel brand', brand),

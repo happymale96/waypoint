@@ -82,7 +82,16 @@ const INIT = `(() => {
     }
     if (url.includes('api.tomtom.com')) {
       window.__calls.tomtom++;
-      if (url.includes('/calculateRoute/')) { // the Routing API: one leg per request, coordinates in the path
+      if (url.includes('/calculateRoute/')) { 
+        // road note 120: a hop (from : station : to) is its straight pieces long, plus W.hops' extra metres for that station; -1 = no route
+        const hp = url.split('/calculateRoute/')[1].split('/')[0].split(':').map((x) => ({ lat: +x.split(',')[0], lng: +x.split(',')[1] }));
+        if (hp.length === 3) {
+          window.__calls.hops = (window.__calls.hops || 0) + 1;
+          const hx = W && W.hops && W.hops.find((o) => km(o.at, hp[1]) < 0.2);
+          if (hx && hx.extra === -1) return new Response('{}', { status: 400 });
+          const hm = (km(hp[0], hp[1]) + km(hp[1], hp[2])) * 1000 + (hx ? hx.extra : 0);
+          return json({ routes: [{ summary: { travelTimeInSeconds: 120, lengthInMeters: Math.round(hm) } }] });
+        } // the Routing API: one leg per request, coordinates in the path
         const q = [0].concat(url.split('/calculateRoute/')[1].split('/')[0].split(/[,:]/).map(Number));
         const qa = { lat: +q[1], lng: +q[2] }, qb = { lat: +q[3], lng: +q[4] };
         const k = km(qa, qb);
@@ -225,8 +234,8 @@ async function main() {
     check(await ev('document.querySelectorAll("#fuelAdd,#fuelCancel").length') === 2 && !(await ev('!!document.querySelector("#fuelNext")')), 'block AD: Add and Cancel are there, no Next best');
     // Part 7 (29 Nov 2026): the last fuel search's stage counts, kept for Export JSON (no UI)
     const st7 = await ev('WaypointDebug.S.fuelLastSearch');
-    check(st7 && st7.searched === expected && st7.found >= st7.afterFilter && st7.afterFilter > 0 && st7.afterMerge > 0 && st7.shortlisted > 0 && st7.timed > 0 && st7.timed <= st7.shortlisted && st7.shortlisted <= 10 && st7.requests <= st7.routePoints - 1 + 20,
-      'Part 7: stage counts recorded (searched ' + (st7 && st7.searched) + ', found ' + (st7 && st7.found) + ', after filter ' + (st7 && st7.afterFilter) + ', after merge ' + (st7 && st7.afterMerge) + ', shortlisted ' + (st7 && st7.shortlisted) + ', timed ' + (st7 && st7.timed) + ', ' + (st7 && st7.requests) + ' TomTom requests <= legs + 20 = ' + (st7 && st7.routePoints - 1 + 20) + ')', st7);
+    check(st7 && st7.searched === expected && st7.found >= st7.afterFilter && st7.afterFilter > 0 && st7.afterMerge > 0 && st7.shortlisted > 0 && st7.timed > 0 && st7.timed <= st7.shortlisted && st7.shortlisted <= 10 && st7.requests <= st7.routePoints - 1 + 20 + (st7.hops || 0) && st7.hops <= 12,
+      'Part 7: stage counts recorded (searched ' + (st7 && st7.searched) + ', found ' + (st7 && st7.found) + ', after filter ' + (st7 && st7.afterFilter) + ', after merge ' + (st7 && st7.afterMerge) + ', shortlisted ' + (st7 && st7.shortlisted) + ', timed ' + (st7 && st7.timed) + ', ' + (st7 && st7.requests) + ' TomTom requests <= legs + 20 + ' + (st7 && st7.hops) + ' hops = ' + (st7 && st7.routePoints - 1 + 20 + (st7.hops || 0)) + ')', st7);
     const exp7 = await ev(`(async () => { let blob = null; const real = URL.createObjectURL; URL.createObjectURL = (b) => { blob = b; return 'blob:x'; };
       const realClick = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (!this.hasAttribute('download')) return realClick.call(this); };
       try { const S = WaypointDebug.S, tab = S.tab; S.tab = 'settings'; WaypointDebug.render(); [...document.querySelectorAll('button')].find((b) => b.textContent === 'Export JSON').click();

@@ -456,6 +456,9 @@ button.wa-big .wa-glyph { height: 28px; width: 28px; flex: none; }
 .sum-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; }
 .sum-text .sum-tap { text-decoration: underline; text-decoration-color: var(--teal, #0d7a73); text-underline-offset: 3px; cursor: pointer; }
 button.wa-big.sum-send { margin-top: 10px; }
+/* road note 112: beside Close in the photo viewer, on one line */
+button.wa-big#proofViewerSend { min-height: 48px; font-size: 15px; letter-spacing: 0; gap: 8px; padding: 0 8px; white-space: nowrap; width: auto; flex: 1.4; }
+button.wa-big#proofViewerSend .wa-glyph { height: 22px; width: 22px; }
 
 /* block I: Plan list rows (one per job, grouped by destination), the two-line Route strip, Add photos */
 .job-group-h { margin: 14px 2px 4px; font-size: 14px; font-weight: 800; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

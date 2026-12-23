@@ -103,6 +103,7 @@
   const officeOf = (places) => { const l = Object.values(places || {}).filter((p) => p && p.type === 'office'); l.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(a.name).localeCompare(String(b.name))); return l.length ? l[0].id : null; };
   const liveJob = (j) => !!j && (!j.status || j.status === 'pending' || j.status === 'parked');
   const finished = (j) => !!j && (j.status === 'done' || j.status === 'cancelled');
+  const withHim = (j) => !!j && !!j.deliveryPlaceId && (j.pickups || []).every((p) => p && p.done); // everything for this delivery is in his hands
   const isCollectOnly = (j) => !!j && !j.errandPlaceId && !j.deliveryPlaceId && (j.pickups || []).length > 0;
   // a job whose item ended at the office: collected and delivered to the office (a put-office job)
   const isToOffice = (j, office) => !!j && !!office && !j.errandPlaceId && j.deliveryPlaceId === office && (j.pickups || []).length > 0 && j.pickups.every((p) => p.placeId !== office);
@@ -576,7 +577,7 @@
       const row = rowOf(x);
       const kept = cardsFor(job.notionPageId).find((c) => c.kind === 'changed' && sameRow(c.row, row)) || null;
       drop(job.notionPageId, (c) => c.kind === 'removed');
-      if (job.notionRow && sameRow(job.notionRow, row)) { if (job.notionRow.tracking !== row.tracking) patch(job.id, { notionRow: row }); return; }
+      if (job.notionRow && sameRow(job.notionRow, row)) { if (job.notionRow.tracking !== row.tracking || job.notionRow.gone) patch(job.id, { notionRow: row }); return; }
       const ch = changeOf(job, row, c2, {});
       if (ch.noEffect) { patch(job.id, { notionRow: row }); return; }
       if (kept) { st.cards.push(kept); return; }
@@ -630,6 +631,7 @@
           if (ids.has(pageId)) return;
           const job = jobOf(st.links[pageId]);
           if (!liveJob(job) || cardsFor(pageId).some((c) => c.kind === 'removed')) return;
+          if (withHim(job) && job.notionRow && job.notionRow.gone === 'collected') return; // road note 122
           if (ctx.ownRow && ctx.ownRow(pageId)) return; // slice 2: Waypoint moved this row out of his statuses itself: not a removal
           drop(pageId);
           push('removed', pageId, Object.assign({ seq: answer.seq }, job.notionRow || {}), { jobId: job.id });
@@ -642,7 +644,11 @@
         if (!(c.seq > st.since)) return;
         const job = jobOf(st.links[c.pageId]);
         if (c.kind === 'removed') {
-          if (liveJob(job)) { drop(c.pageId); push('removed', c.pageId, c, { jobId: job.id, now: c.now || '' }); delete st.links[c.pageId]; } // decision 11: the link leaves at once
+          // road note 122 (23 Dec): the item is already with him and the office set "collected": the job is still his to deliver, so
+          // no REMOVED card and the row stays linked (DONE writes "sent"). An item not collected yet keeps its card.
+          // (.gone: a later full list, which misses the row too, stays quiet as well)
+          if (liveJob(job) && isCollected(c.now) && withHim(job)) { drop(c.pageId); patch(job.id, { notionRow: Object.assign({}, job.notionRow, { gone: 'collected' }) }); }
+          else if (liveJob(job)) { drop(c.pageId); push('removed', c.pageId, c, { jobId: job.id, now: c.now || '' }); delete st.links[c.pageId]; } // decision 11: the link leaves at once
           else if (job) { drop(c.pageId); if (c.now === 'reused') { delete st.links[c.pageId]; patch(job.id, { notionPageId: null }); } } // 12B
           else { drop(c.pageId, (x) => x.kind === 'removed'); delete st.links[c.pageId]; }
         } else if (liveJob(job)) onLive(job, c);
@@ -806,6 +812,7 @@
   // the status kind Waypoint wants on one row now, from every job of the row's cycle; freeze: change nothing (all cancelled / none)
   const desiredOf = (jobs, ctx) => desiredOfEntries((jobs || []).filter(Boolean).map((j) => entryOf(j, ctx, 0, null)));
   const topOf = (p) => (p.stack.length ? p.stack[p.stack.length - 1] : null);
+  const isCollected = (s) => norm(s) === 'collected'; // the office's own word for it, nothing longer
   const filled = (s) => typeof s === 'string' && s.trim() !== '';
   // plan(writes, jobs, ctx, now) -> {writes, due, next}: each linked row's wanted kind is noted (with the time it was first
   // wanted); a row whose want has held for WRITE_HOLD_MS gets one action: {op: 'write', pageId, kind, expect, cycle} or {op:
@@ -853,6 +860,8 @@
       let top = topOf(p);
       while (top && !top.own && (d.kind === null || WRITE_RANK[d.kind] < WRITE_RANK[top.kind])) { p.stack.pop(); top = topOf(p); }
       const have = top ? top.kind : null;
+      // road note 122 covers the "sent" status only: an item that ends at the office leaves the office's own "collected" as it is
+      if (top && top.office && d.kind === 'office') { p.stopped = { why: 'changed', now: top.status, at: now }; p.want = null; return; }
       // his answer 17 Dec 14:21: what was already done when this build first ran (floor, from baseline) is never written; only a
       // DONE after the update moves the row (a later, higher status: written as usual, from the status he accepted)
       // an undo after the update takes the floor down with it, so the DONE tapped again writes (cold checks 17 Dec ~14:50)
@@ -949,6 +958,14 @@
       w.log = w.log.concat([Object.assign(entry, { result: 'followed', now: res.now })]).slice(-WRITE_LOG_MAX);
       return w;
     }
+    else if (r === 'changed' && act.op === 'write' && (act.kind === 'sent' || act.kind === 'tosend') && isCollected(res.now) && !p.stack.some((x) => x.office)) {
+      // road note 122 (his yes 23 Dec 00:21): the office set the row to "collected" itself. Its value is noted (own: false, ranked as
+      // "tosend", so a collection writes nothing over it) and DONE still writes the "sent" status, now expecting that value; an undo
+      // of DONE puts it back. Any other office value still stays.
+      p.stack.push({ kind: 'tosend', status: res.now, prev: null, own: false, office: true, at: now });
+      w.log = w.log.concat([Object.assign(entry, { result: 'followed', now: res.now })]).slice(-WRITE_LOG_MAX);
+      return w;
+    }
     else if (r === 'changed') p.stopped = { why: act.op === 'revert' ? 'undo' : 'changed', now: res.now || '', at: now };
     else if (r === 'deleted') p.stopped = { why: 'deleted', now: '', at: now };
     if (r === 'written' || r === 'already') p.want = null;
@@ -985,7 +1002,7 @@
     const inR = (t) => t != null && t >= range[0] && t < range[1];
     if (p.want && !p.stopped && (!range || inR(range[2]))) return { cell: 'not yet in Notion', reason: '', waiting: true };
     if (range) {
-      const e = (writes.log || []).filter((x) => x && x.pageId === job.notionPageId && x.result !== 'error' && x.result !== 'stale'
+      const e = (writes.log || []).filter((x) => x && x.pageId === job.notionPageId && x.result !== 'error' && x.result !== 'stale' && x.result !== 'followed'
         && (!Array.isArray(x.jobIds) || x.jobIds.indexOf(job.id) >= 0) && inR(msOf(x.at))).pop();
       if (e) return noteOfEntry(e);
       if (p.stopped && p.jobIds.indexOf(job.id) >= 0 && inR(msOf(job.doneAt))) return stoppedNote(p.stopped);

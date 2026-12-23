@@ -177,9 +177,110 @@
     }
     return best;
   }
-  // Is a priced row "on your side"? info = sideOf(station, its leg's road); a leg with no road is never on-side.
-  function onSide(row, info) {
-    return !!(info && !info.behind && info.side === 'left' && info.offKm <= ON_SIDE_KM + 1e-9 && row); // road notes 103 / 104: whatever the minutes
+  // Left of travel, not behind, within ON_SIDE_KM of the road: only such a station can be "on your side" (road note 120: it must
+  // also have a yes, info.ok, from one of the three sources below).
+  const leftNear = (info) => !!(info && !info.behind && info.side === 'left' && info.offKm <= ON_SIDE_KM + 1e-9);
+  // Is a priced row "on your side"? info = sideOf(station, its leg's road) with .ok (true / false / null = not known) from sideVerdict.
+  function onSide(row, info) { return !!(row && leftNear(info) && info.ok === true); } // whatever the minutes (road notes 103 / 104)
+
+  // ---------- road note 120 (23 Dec): can he turn in from his own road and drive straight back out onto it? ----------
+  // One short trip start > station > end against the same stretch of road without it. Start HOP_BEFORE_KM before the station on the
+  // leg's own road (a rest area's slip road begins well before it), end HOP_AFTER_KM after it, both cut at the leg's ends; the trip
+  // may be at most HOP_MAX_KM longer. A trip more than HOP_SHORT_KM SHORTER than the road took another road: not trusted.
+  // Checked 23 Dec against his own answers: 15 of 16 stations, then 6 of 6 he had not judged before.
+  const HOP_BEFORE_KM = 1.5, HOP_AFTER_KM = 0.7, HOP_MAX_KM = 0.3, HOP_SHORT_KM = 0.05;
+  const MAX_HOPS = 12; // hop requests per search, beside the (legs + 20) of the rest of the search
+  function shapeKm(shape) { let k = 0; for (let i = 0; i + 1 < (shape || []).length; i++) k += haversineKm(shape[i], shape[i + 1]); return k; }
+  function pointAt(shape, km) { // the point km along a shape (its first / last point outside it)
+    let run = 0;
+    for (let i = 0; i + 1 < shape.length; i++) {
+      const a = shape[i], b = shape[i + 1], L = haversineKm(a, b);
+      if (L > 0 && run + L >= km) { const f = Math.max(0, (km - run) / L); return { lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f }; }
+      run += L;
+    }
+    const z = shape[shape.length - 1];
+    return { lat: z.lat, lng: z.lng };
+  }
+  function bearing(a, b) { // whole degrees, 0 = north, 90 = east
+    const y = Math.sin((b.lng - a.lng) * rad) * Math.cos(b.lat * rad);
+    const x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) - Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos((b.lng - a.lng) * rad);
+    return Math.round((Math.atan2(y, x) / rad + 360) % 360) % 360;
+  }
+  const turnOf = (a, b) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+  // the driving direction on the road just before the station
+  function dirAt(shape, info) { const k = Math.max(0, info.alongKm - 0.1); return bearing(pointAt(shape, k), pointAt(shape, k + 0.04)); }
+  // -> {from, to, heading (at from), roadKm, full (neither end was cut)} or null without a road
+  function hopOf(info, shape) {
+    if (!info || !Array.isArray(shape) || shape.length < 2) return null;
+    const len = shapeKm(shape), a = Math.max(0, info.alongKm - HOP_BEFORE_KM), b = Math.min(len, info.alongKm + HOP_AFTER_KM);
+    if (!(b > a)) return null;
+    const from = pointAt(shape, a);
+    return { from, to: pointAt(shape, b), heading: bearing(from, pointAt(shape, a + 0.04)), roadKm: b - a, full: info.alongKm >= HOP_BEFORE_KM && len - info.alongKm >= HOP_AFTER_KM };
+  }
+  // metres = the length of the trip through the station -> {ok: true / false / null (no answer, or not trusted), extraKm}
+  function hopVerdict(hop, metres) {
+    if (!hop || metres == null || !isFinite(metres)) return { ok: null, extraKm: null };
+    const x = metres / 1000 - hop.roadKm;
+    return { ok: x < -HOP_SHORT_KM - 1e-9 ? null : x <= HOP_MAX_KM + 1e-9, extraKm: x };
+  }
+  // His own answers (22 - 23 Dec): "listId, driving direction, metres from that road, 1 = on my side / 0 = not". An answer holds for
+  // that station, that direction and that road, and wins over TomTom. The distance tells two roads apart that run the same way
+  // (4291: his road 12 m, the highway next to it 23 m), so it must match within 8 m; otherwise TomTom decides. Left out: 4076 (a no),
+  // which stands on the right, never on his side. Updated by a block only.
+  const HIS_SIDE = '71587,177,40,1;71587,2,132,0;4274,131,43,0;4352,357,134,0;70220,330,136,0;4071,353,41,1;4291,271,12,1;70988,165,96,1;4078,266,29,0;4396,190,13,1;4020,0,25,1;4328,174,37,1;4342,332,171,1;4218,17,59,0;9380,127,4,1;4194,336,134,1;4007,149,104,1;4335,136,71,1;4125,244,33,1;4047,269,70,1;4212,89,52,1'
+    .split(';').map((x) => { const p = x.split(',').map(Number); return { id: p[0], dir: p[1], offM: p[2], ok: p[3] === 1 }; });
+  function hisAnswer(station, dir, offKm) {
+    if (!station || station.listId == null) return null;
+    const e = HIS_SIDE.find((x) => x.id === station.listId && turnOf(x.dir, dir) <= 45 && Math.abs(x.offM - offKm * 1000) <= 8);
+    return e ? e.ok : null;
+  }
+  // TomTom's answers kept on the phone: [{k (station), dir, offM, ok, x (extra km), at (ms)}], one per station, direction and road,
+  // for SIDE_DAYS (roads change). Only a full hop is kept: a start or end cut short may read differently from further back.
+  const SIDE_DAYS = 180, SIDE_MAX = 400;
+  const sideKey = (st) => (st.listId != null ? 'L' + st.listId : Number(st.lat).toFixed(4) + ',' + Number(st.lng).toFixed(4));
+  const sameSide = (e, k, dir, offKm) => !!e && e.k === k && turnOf(e.dir, dir) <= 30 && Math.abs(e.offM - offKm * 1000) <= 5;
+  function keptSide(log, station, dir, offKm, nowMs) {
+    const k = sideKey(station);
+    return (log || []).find((e) => sameSide(e, k, dir, offKm) && nowMs - e.at <= SIDE_DAYS * 86400000 && e.at <= nowMs + 60000) || null;
+  }
+  function addSide(log, station, dir, offKm, ok, extraKm, nowMs) {
+    const k = sideKey(station);
+    const out = (log || []).filter((e) => e && nowMs - e.at <= SIDE_DAYS * 86400000 && !sameSide(e, k, dir, offKm));
+    out.push({ k, dir, offM: Math.round(offKm * 1000), ok: !!ok, x: Math.round(extraKm * 100) / 100, at: nowMs });
+    return out.slice(-SIDE_MAX);
+  }
+  // The verdict of every left-and-near candidate of one search, in driving order: his own answer, else a kept one, else one hop
+  // request (askHop(hop, station) -> metres, or null / a throw = no answer) while maxHops last. No answer, or not trusted: not on
+  // his side (the row goes to "Other stations"), nothing kept. An error of kind 'limit' (TomTom refused) stops the asking.
+  // -> {verdicts: Map "placeId|legIndex" -> {ok, by: 'own' | 'kept' | 'tomtom' | 'none', extraKm}, log, asked, unasked}
+  async function sideVerdicts(cands, shapes, log, askHop, nowMs, maxHops) {
+    const verdicts = new Map(), todo = [];
+    let out = log || [], asked = 0, unasked = 0, down = false;
+    (cands || []).map((c) => ({ c, shape: shapes && shapes[c.legIndex], info: sideOf(c.station, shapes && shapes[c.legIndex]) }))
+      .filter((x) => leftNear(x.info)).sort((x, y) => (x.c.legIndex - y.c.legIndex) || (x.info.alongKm - y.info.alongKm))
+      .forEach((x) => {
+        const st = x.c.station, id = st.placeId + '|' + x.c.legIndex;
+        if (verdicts.has(id)) return;
+        x.dir = dirAt(x.shape, x.info);
+        const his = hisAnswer(st, x.dir, x.info.offKm);
+        if (his != null) { verdicts.set(id, { ok: his, by: 'own', extraKm: null }); return; }
+        const kept = keptSide(out, st, x.dir, x.info.offKm, nowMs);
+        if (kept) { verdicts.set(id, { ok: kept.ok, by: 'kept', extraKm: kept.x }); return; }
+        verdicts.set(id, { ok: null, by: 'none', extraKm: null });
+        x.hop = hopOf(x.info, x.shape);
+        if (!x.hop) return;
+        if (todo.length < (maxHops == null ? MAX_HOPS : maxHops)) todo.push(Object.assign(x, { id })); else unasked++;
+      });
+    await mapLimit(todo, 4, async (x) => {
+      if (down) return;
+      asked++;
+      let m = null;
+      try { m = await askHop(x.hop, x.c.station); } catch (e) { if (e && e.kind === 'limit') down = true; }
+      const v = hopVerdict(x.hop, m);
+      if (m != null) verdicts.set(x.id, { ok: v.ok, by: 'tomtom', extraKm: v.extraKm });
+      if (v.ok != null && x.hop.full) out = addSide(out, x.c.station, x.dir, x.info.offKm, v.ok, v.extraKm, nowMs);
+    });
+    return { verdicts, log: out, asked, unasked };
   }
   // The sheet's two lists from the priced rows. infoOf(row) -> sideOf(...) or null.
   // on: on-side rows in DRIVING order (leg, then distance along that leg's road). other: the rest by added minutes (rows with
@@ -195,11 +296,11 @@
     });
     return { on, other };
   }
-  // The ranking key that prices likely on-side stations first, in driving order: left of travel and within ON_SIDE_KM of the
-  // road -> (leg, distance along it); every other candidate after them, by distance off the road as before.
-  function sideRankKey(c, shapes) {
+  // The ranking key that prices the on-side stations first, in driving order: left, near and with a yes (okOf(c) === true) ->
+  // (leg, distance along it); every other candidate after them, by distance off the road as before.
+  function sideRankKey(c, shapes, okOf) {
     const sh = shapes && shapes[c.legIndex], info = sideOf(c.station, sh);
-    if (info && !info.behind && info.side === 'left' && info.offKm <= ON_SIDE_KM + 1e-9) return c.legIndex * 1000 + Math.min(999, info.alongKm);
+    if (leftNear(info) && okOf && okOf(c) === true) return c.legIndex * 1000 + Math.min(999, info.alongKm);
     return 1e6 + offKmOf(c, shapes);
   }
   // What Google was already asked: [{lat, lng, at (ms)}]. A search point within SEARCHED_KM of one asked in the last
@@ -380,7 +481,7 @@
         inMin: r1(tm(c.a, c.station)), outMin: r1(tm(c.station, c.b)), directMin: r1(tm(c.a, c.b)),
         addedMin: r1(c.detourMin), estAddedMin: r1(typeof o.estAdded === 'function' ? o.estAdded(c) : null),
         offRoadKm: typeof o.offKm === 'function' ? r2(o.offKm(c)) : undefined,
-        side: typeof o.side === 'function' ? ((x) => (x ? { side: x.side, alongKm: r2(x.alongKm), on: !!x.on } : null))(o.side(c)) : undefined, // block AD
+        side: typeof o.side === 'function' ? ((x) => (x ? { side: x.side, alongKm: r2(x.alongKm), on: !!x.on, by: x.by || undefined, extraKm: x.extraKm == null ? undefined : r2(x.extraKm) } : null))(o.side(c)) : undefined, // block AD; by / extraKm: road note 120
       })),
       roads: Array.isArray(o.roads) ? o.roads.map((r) => ({ leg: r.leg, src: r.src, points: r.points || 0 })) : undefined,
       outcome: null, addedRank: null, nextBestTaps: 0, note: '', endedAt: null, actual: null,
@@ -479,6 +580,13 @@
     pts.forEach((p) => { const d = haversineKm(s, p); if (d < bd) { bd = d; best = p; } });
     return bd <= LIST_KM ? best : null;
   }
+  // Road note 121: Google names four listed stations only "Caltex"; they read with their place (his yes 23 Dec). By list id, the last
+  // one by its address. A station Google names in full keeps that name.
+  const LIST_NAMES = { 9380: 'Caltex Jalan Pudu', 4236: 'Caltex PJS 10', 9054: 'Caltex Bandar Kinrara 9' };
+  function bareName(s, id, brandLow) {
+    if (String(s.name || '').trim().toLowerCase() !== brandLow) return s.name;
+    return LIST_NAMES[id] || (/\busj\s*16\b/i.test(String(s.address || '')) ? 'Caltex USJ 16' : s.name);
+  }
   // Each entry marked against the list: on it -> the list's pin and listId; not on it -> listId null. No list: unchanged.
   function onList(list, brand) {
     if (!officialList(brand)) return (list || []).slice();
@@ -487,7 +595,7 @@
       if (!s) return s;
       if (s.brand && String(s.brand).trim().toLowerCase() !== b0) return s; // another brand's entry is never matched to this list
       const m = listMatch(s, brand);
-      return m ? Object.assign({}, s, { lat: m.lat, lng: m.lng, listId: m.id }) : Object.assign({}, s, { listId: null });
+      return m ? Object.assign({}, s, { lat: m.lat, lng: m.lng, listId: m.id, name: bareName(s, m.id, b0) }) : Object.assign({}, s, { listId: null });
     });
   }
   // The station memory cleaned: entries that are not stations (isStationName with their own brand, else `brand`) go; of two
@@ -623,7 +731,7 @@
 
   return {
     DAILY_GUARD, REUSE_MS, FUEL_ID, cleanAddress,
-    ON_SIDE_KM, ON_SIDE_MIN, sideOf, onSide, groupRows, sideRankKey, SEARCHED_KM, SEARCHED_DAYS, unsearched, addSearched,
+    ON_SIDE_KM, ON_SIDE_MIN, sideOf, onSide, leftNear, HOP_BEFORE_KM, HOP_AFTER_KM, HOP_MAX_KM, HOP_SHORT_KM, MAX_HOPS, shapeKm, pointAt, dirAt, hopOf, hopVerdict, HIS_SIDE, hisAnswer, keptSide, addSide, sideVerdicts, LIST_NAMES, groupRows, sideRankKey, SEARCHED_KM, SEARCHED_DAYS, unsearched, addSearched,
     pointSegKm, offRoadKm, alongPoints, thinShape, roadStore, offKmOf, estAddedOff, MAX_FUEL_ROWS, FUEL_EXTRA_REQUESTS,
     haversineKm, corridorDetourKm, evenIndices, thinEvenly, samplePoints, remainingPoints, allowedLegs, shortlist, pickInsertion, allCandidates, realTimeShortlist, detourText, estAddedMin, rankByAdded,
     searchBudget, searchRecord, mergeStations, sameRouteKey, nameHasBrand, isStationName, cleanStations, CLEAN_FLAG, cleanStationsOnce, LIST_AT, LIST_KM, LIST_BY_PLACE, shortStationName, officialList, listMatch, onList, CLEAN_FLAG_LIST, cleanStationsOnceList, stationsOfBrand, mapLimit,
